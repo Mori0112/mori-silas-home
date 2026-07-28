@@ -17,11 +17,20 @@ async function readReply(response) {
     throw new Error('Chat API returned invalid JSON.', { cause: error });
   }
 
-  if (!data || Array.isArray(data) || typeof data !== 'object' || typeof data.reply !== 'string') {
-    throw new Error('Chat API response must include a string reply.');
+  if (
+    !data
+    || Array.isArray(data)
+    || typeof data !== 'object'
+    || data.ok !== true
+    || !data.data
+    || Array.isArray(data.data)
+    || typeof data.data !== 'object'
+    || typeof data.data.reply !== 'string'
+  ) {
+    throw new Error('Chat API response must include data.reply as a string.');
   }
 
-  return data.reply;
+  return data.data.reply;
 }
 
 const apiChatProvider = {

@@ -100,6 +100,19 @@ The backend listens locally on port `8000`. During development,
 server to that backend port. The front end therefore calls `/api/chat` as a
 same-origin relative URL.
 
+## Back-end tests
+
+Run the API contract tests from the project root:
+
+```powershell
+Set-Location backend
+./.venv/Scripts/python.exe -m unittest discover -s tests -v
+```
+
+The tests use Python's standard library and the ASGI application directly. They
+do not require real configuration, an external model, a database, or a running
+server.
+
 ## Files that must not be committed
 
 Never commit:
@@ -122,4 +135,16 @@ POST /api/chat
 ```
 
 `POST /api/chat` currently accepts a JSON object with a string `message` field
-and returns a fixed JSON reply. It does not store the message or call a model.
+and returns a fixed reply. Both endpoints use the same response envelope:
+
+```json
+{
+  "ok": true,
+  "data": {},
+  "error": null
+}
+```
+
+Errors use the inverse form: `ok` is `false`, `data` is `null`, and `error`
+contains stable `code` and `message` strings. The fixed-reply endpoint does not
+store the message or call a model.
