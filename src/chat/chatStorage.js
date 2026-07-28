@@ -5,6 +5,7 @@ const KEYS = {
   messages: 'mori-silas-chat-messages-v1',
   settings: 'mori-silas-chat-settings-v1',
   draft: 'mori-silas-chat-draft-v1',
+  generation: 'mori-silas-chat-generation-v1',
 };
 
 export function loadMessages() {
@@ -36,4 +37,16 @@ export function loadDraft() {
 
 export function saveDraft(value) {
   writeJson(KEYS.draft, { value, savedAt: Date.now() });
+}
+
+export function loadGeneration() {
+  return readJson(KEYS.generation);
+}
+
+export function saveGeneration(generation) {
+  writeJson(KEYS.generation, generation);
+}
+
+export function clearGeneration() {
+  writeJson(KEYS.generation, null);
 }

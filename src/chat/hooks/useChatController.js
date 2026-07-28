@@ -3,6 +3,12 @@ import { createNudgeMessage } from '../chatEvents.js';
 import { CHAT_ROLES, DEFAULT_AI_NAME, MESSAGE_STATUS, MESSAGE_TYPES, createId } from '../chatTypes.js';
 import apiChatProvider from '../providers/apiChatProvider.js';
 import localChatRepository from '../repositories/localChatRepository.js';
+import {
+  addGenerationReplyIds,
+  createRegenerateGenerationTransaction,
+  createSubmitGenerationTransaction,
+  recoverInterruptedGeneration,
+} from '../generationRecovery.js';
 
 function senderNameFor(message, aiName) {
   if (!message) return '';
@@ -69,7 +75,16 @@ function isAbortError(error) {
 }
 
 export default function useChatController({ repository = localChatRepository, provider = apiChatProvider } = {}) {
-  const [messages, setMessages] = useState(() => repository.loadMessages());
+  const [messages, setMessages] = useState(() => {
+    const storedMessages = repository.loadMessages();
+    const interruptedGeneration = repository.loadGeneration();
+    if (!interruptedGeneration) return storedMessages;
+
+    const recoveredMessages = recoverInterruptedGeneration(storedMessages, interruptedGeneration);
+    repository.saveMessages(recoveredMessages);
+    repository.clearGeneration();
+    return recoveredMessages;
+  });
   const [settings, setSettings] = useState(() => repository.loadSettings());
   const [draft, setDraft] = useState(() => repository.loadDraft());
   const [replyToId, setReplyToId] = useState('');
@@ -80,16 +95,13 @@ export default function useChatController({ repository = localChatRepository, pr
   const generationTimersRef = useRef([]);
   const generationAbortRef = useRef(null);
   const activeGenerationRef = useRef(null);
+  const messagesRef = useRef(messages);
   const lastNudgeAtRef = useRef(0);
   const scrollTopRef = useRef(null);
 
   const aiName = settings.remark || DEFAULT_AI_NAME;
   const replyTo = useMemo(() => messages.find((message) => message.id === replyToId), [messages, replyToId]);
   const replySender = senderNameFor(replyTo, aiName);
-
-  useEffect(() => {
-    repository.saveMessages(messages);
-  }, [messages]);
 
   useEffect(() => {
     repository.saveSettings(settings);
@@ -110,8 +122,16 @@ export default function useChatController({ repository = localChatRepository, pr
     setSettings((current) => ({ ...current, ...patch }));
   };
 
+  const updateMessages = (updater) => {
+    const nextMessages = typeof updater === 'function' ? updater(messagesRef.current) : updater;
+    messagesRef.current = nextMessages;
+    repository.saveMessages(nextMessages);
+    setMessages(nextMessages);
+    return nextMessages;
+  };
+
   const addMessages = (nextMessages) => {
-    setMessages((current) => [...current, ...nextMessages]);
+    updateMessages((current) => [...current, ...nextMessages]);
   };
 
   const handleSendText = (content) => {
@@ -126,7 +146,7 @@ export default function useChatController({ repository = localChatRepository, pr
   };
 
   const handleRetry = (message) => {
-    setMessages((current) =>
+    updateMessages((current) =>
       current.map((item) =>
         item.id === message.id
           ? {
@@ -141,36 +161,8 @@ export default function useChatController({ repository = localChatRepository, pr
 
   const restoreGeneration = (generation) => {
     if (!generation) return;
-
-    if (generation.type === 'submit') {
-      const pendingIds = new Set(generation.pendingIds);
-      const replyIds = generation.replyIds ?? new Set();
-      setMessages((current) =>
-        current
-          .filter((message) => !replyIds.has(message.id))
-          .map((message) =>
-            pendingIds.has(message.id)
-              ? {
-                  ...message,
-                  pendingModelSubmission: true,
-                }
-              : message,
-          ),
-      );
-      return;
-    }
-
-    if (generation.type === 'regenerate') {
-      const snapshotIds = new Set(generation.snapshot.map((message) => message.id));
-      const contextIds = new Set(generation.contextIds);
-      const replyIds = generation.replyIds ?? new Set();
-      setMessages((current) => {
-        const messagesAddedDuringRequest = current.filter(
-          (message) => !snapshotIds.has(message.id) && !contextIds.has(message.id) && !replyIds.has(message.id),
-        );
-        return [...generation.snapshot, ...messagesAddedDuringRequest];
-      });
-    }
+    updateMessages((current) => recoverInterruptedGeneration(current, generation));
+    repository.clearGeneration();
   };
 
   const finishGeneration = (generation) => {
@@ -197,13 +189,21 @@ export default function useChatController({ repository = localChatRepository, pr
       throw new Error('Chat provider returned no reply messages.');
     }
 
-    generation.replyIds = new Set(replies.map((reply) => reply.id));
+    Object.assign(
+      generation,
+      addGenerationReplyIds(
+        generation,
+        replies.map((reply) => reply.id),
+      ),
+    );
+    repository.saveGeneration(generation);
     generationTimersRef.current = replies.map((reply, index) =>
       window.setTimeout(() => {
         if (activeGenerationRef.current !== generation) return;
-        setMessages((current) => [...current, { ...reply, createdAt: Date.now() }]);
+        updateMessages((current) => [...current, { ...reply, createdAt: Date.now() }]);
         if (index === replies.length - 1) {
           generationTimersRef.current = [];
+          repository.clearGeneration();
           finishGeneration(generation);
         }
       }, initialDelay + index * interval),
@@ -231,13 +231,14 @@ export default function useChatController({ repository = localChatRepository, pr
 
     const pendingIds = pendingMessages.map((message) => message.id);
     const pendingIdSet = new Set(pendingIds);
-    const generation = { type: 'submit', pendingIds };
+    const generation = createSubmitGenerationTransaction(pendingIds);
     const abortController = new AbortController();
 
+    repository.saveGeneration(generation);
     activeGenerationRef.current = generation;
     generationAbortRef.current = abortController;
     setIsGenerating(true);
-    setMessages((current) =>
+    updateMessages((current) =>
       current.map((message) =>
         pendingIdSet.has(message.id) ? { ...message, pendingModelSubmission: false } : message,
       ),
@@ -287,7 +288,7 @@ export default function useChatController({ repository = localChatRepository, pr
   };
 
   const recallMessage = (message) => {
-    setMessages((current) =>
+    updateMessages((current) =>
       current.map((item) =>
         item.id === message.id
           ? {
@@ -310,7 +311,7 @@ export default function useChatController({ repository = localChatRepository, pr
       message: '这条消息只会从当前本地聊天记录中删除。',
       confirmText: '删除',
       onConfirm: () => {
-        setMessages((current) => current.filter((item) => item.id !== message.id));
+        updateMessages((current) => current.filter((item) => item.id !== message.id));
         setConfirmState(null);
       },
     });
@@ -328,16 +329,16 @@ export default function useChatController({ repository = localChatRepository, pr
         const snapshot = messages;
         const contextMessages = messages.slice(0, index);
         const latestUserMessage = [...contextMessages].reverse().find((item) => item.role === CHAT_ROLES.MORI);
-        const generation = {
-          type: 'regenerate',
+        const generation = createRegenerateGenerationTransaction(
           snapshot,
-          contextIds: contextMessages.map((item) => item.id),
-        };
+          contextMessages.map((item) => item.id),
+        );
         const abortController = new AbortController();
 
+        repository.saveGeneration(generation);
         activeGenerationRef.current = generation;
         generationAbortRef.current = abortController;
-        setMessages(contextMessages);
+        updateMessages(contextMessages);
         setConfirmState(null);
         setIsGenerating(true);
 
@@ -361,7 +362,9 @@ export default function useChatController({ repository = localChatRepository, pr
     if (action === 'copy') copyMessage(message);
     if (action === 'quote') setReplyToId(message.id);
     if (action === 'favorite' || action === 'unfavorite') {
-      setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, isFavorite: !item.isFavorite } : item)));
+      updateMessages((current) =>
+        current.map((item) => (item.id === message.id ? { ...item, isFavorite: !item.isFavorite } : item)),
+      );
     }
     if (action === 'recall') recallMessage(message);
     if (action === 'delete') deleteMessage(message);
