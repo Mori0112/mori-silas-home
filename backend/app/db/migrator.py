@@ -15,14 +15,6 @@ from .repositories import SessionRepository
 
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 MIGRATION_FILENAME = re.compile(r"^(?P<version>\d{4})_(?P<name>[a-z0-9_]+)\.sql$")
-MIGRATION_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS schema_migrations (
-    version INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    checksum TEXT NOT NULL,
-    applied_at_ms INTEGER NOT NULL
-)
-"""
 
 
 class MigrationError(RuntimeError):
@@ -103,6 +95,19 @@ def _applied_migrations(connection: sqlite3.Connection) -> dict[int, sqlite3.Row
     return {row["version"]: row for row in rows}
 
 
+def _migration_table_exists(connection: sqlite3.Connection) -> bool:
+    return (
+        connection.execute(
+            """
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'table' AND name = 'schema_migrations'
+            """
+        ).fetchone()
+        is not None
+    )
+
+
 def _validate_applied(
     applied: dict[int, sqlite3.Row],
     migrations: Sequence[Migration],
@@ -137,33 +142,41 @@ def upgrade_database(
         for migration in migrations:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                connection.execute(MIGRATION_TABLE_SQL)
-                applied = _applied_migrations(connection)
+                applied = (
+                    _applied_migrations(connection)
+                    if _migration_table_exists(connection)
+                    else {}
+                )
                 _validate_applied(applied, migrations)
                 if migration.version not in applied:
                     try:
                         for statement in split_sql_statements(migration.sql):
                             connection.execute(statement)
+                        if not _migration_table_exists(connection):
+                            raise MigrationError(
+                                "The initial migration did not create "
+                                "schema_migrations."
+                            )
+                        connection.execute(
+                            """
+                            INSERT INTO schema_migrations (
+                                version,
+                                name,
+                                checksum,
+                                applied_at_ms
+                            ) VALUES (?, ?, ?, ?)
+                            """,
+                            (
+                                migration.version,
+                                migration.name,
+                                migration.checksum,
+                                int(time.time() * 1_000),
+                            ),
+                        )
                     except (sqlite3.DatabaseError, MigrationError) as error:
                         raise MigrationError(
                             f"Migration {migration.version:04d}_{migration.name} failed."
                         ) from error
-                    connection.execute(
-                        """
-                        INSERT INTO schema_migrations (
-                            version,
-                            name,
-                            checksum,
-                            applied_at_ms
-                        ) VALUES (?, ?, ?, ?)
-                        """,
-                        (
-                            migration.version,
-                            migration.name,
-                            migration.checksum,
-                            int(time.time() * 1_000),
-                        ),
-                    )
                     applied_now.append(migration.version)
                 connection.commit()
             except Exception:
@@ -173,7 +186,10 @@ def upgrade_database(
 
         connection.execute("BEGIN IMMEDIATE")
         try:
-            connection.execute(MIGRATION_TABLE_SQL)
+            if not _migration_table_exists(connection):
+                raise MigrationError(
+                    "schema_migrations is missing after the migration run."
+                )
             applied = _applied_migrations(connection)
             _validate_applied(applied, migrations)
             connection.commit()

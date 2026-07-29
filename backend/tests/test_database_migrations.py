@@ -26,6 +26,8 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.database_path = self.root / "home.sqlite3"
 
     def test_fresh_database_upgrades_and_creates_default_session(self) -> None:
+        self.assertFalse(self.database_path.exists())
+
         result = initialize_database(self.database_path)
 
         self.assertEqual(result.applied_versions, (1,))
@@ -70,6 +72,16 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
             1,
+        )
+        migration_record = connection.execute(
+            """
+            SELECT version, name
+            FROM schema_migrations
+            """
+        ).fetchone()
+        self.assertEqual(
+            (migration_record["version"], migration_record["name"]),
+            (1, "initial"),
         )
         self.assertEqual(
             connection.execute("PRAGMA foreign_keys").fetchone()[0],
@@ -143,6 +155,35 @@ class DatabaseMigrationTests(unittest.TestCase):
                 "SELECT MAX(version) FROM schema_migrations"
             ).fetchone()[0],
             1,
+        )
+
+    def test_failed_initial_migration_rolls_back_every_initial_table(self) -> None:
+        migrations = self.root / "broken-initial"
+        shutil.copytree(MIGRATIONS_DIR, migrations)
+        initial = migrations / "0001_initial.sql"
+        initial.write_text(
+            initial.read_text(encoding="utf-8")
+            + "\nINSERT INTO table_that_does_not_exist (id) VALUES (1);\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(MigrationError, "0001_initial failed"):
+            upgrade_database(self.database_path, migrations_dir=migrations)
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                """
+                SELECT name
+                FROM sqlite_master
+                WHERE type = 'table'
+                """
+            )
+        }
+        self.assertTrue(
+            {"schema_migrations", "sessions", "messages"}.isdisjoint(tables)
         )
 
     def test_concurrent_upgrades_use_independent_connections(self) -> None:

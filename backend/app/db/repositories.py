@@ -12,6 +12,16 @@ from .connection import immediate_transaction
 
 DEFAULT_SESSION_KIND = "home"
 DEFAULT_SESSION_TITLE = "Mori & Silas"
+DEFAULT_SESSION_ID = str(
+    uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        "https://mori-silas.invalid/sessions/home",
+    )
+)
+
+
+class MessageIdempotencyConflictError(ValueError):
+    """Raised when a client ID is reused for a different message payload."""
 
 
 @dataclass(frozen=True)
@@ -87,6 +97,23 @@ def _message_from_row(row: sqlite3.Row) -> MessageRecord:
     )
 
 
+def _ensure_idempotency_payload_matches(
+    row: sqlite3.Row,
+    expected: Mapping[str, Any],
+) -> None:
+    conflicting_fields = tuple(
+        field
+        for field, expected_value in expected.items()
+        if row[field] != expected_value
+    )
+    if conflicting_fields:
+        fields = ", ".join(conflicting_fields)
+        raise MessageIdempotencyConflictError(
+            "client_id already exists with a different message "
+            f"payload (conflicting fields: {fields})."
+        )
+
+
 class SessionRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -95,7 +122,6 @@ class SessionRepository:
         self,
         *,
         now_ms: int | None = None,
-        session_id: str | None = None,
     ) -> SessionRecord:
         timestamp = _now_ms() if now_ms is None else now_ms
         with immediate_transaction(self.connection):
@@ -103,14 +129,11 @@ class SessionRepository:
                 """
                 SELECT *
                 FROM sessions
-                WHERE kind = ? AND archived_at_ms IS NULL
-                ORDER BY created_at_ms, id
-                LIMIT 1
+                WHERE id = ?
                 """,
-                (DEFAULT_SESSION_KIND,),
+                (DEFAULT_SESSION_ID,),
             ).fetchone()
             if row is None:
-                created_id = session_id or str(uuid.uuid4())
                 self.connection.execute(
                     """
                     INSERT INTO sessions (
@@ -122,7 +145,7 @@ class SessionRepository:
                     ) VALUES (?, ?, ?, ?, ?)
                     """,
                     (
-                        created_id,
+                        DEFAULT_SESSION_ID,
                         DEFAULT_SESSION_KIND,
                         DEFAULT_SESSION_TITLE,
                         timestamp,
@@ -131,7 +154,7 @@ class SessionRepository:
                 )
                 row = self.connection.execute(
                     "SELECT * FROM sessions WHERE id = ?",
-                    (created_id,),
+                    (DEFAULT_SESSION_ID,),
                 ).fetchone()
         if row is None:
             raise RuntimeError("Default session could not be created.")
@@ -174,9 +197,37 @@ class MessageRepository:
             separators=(",", ":"),
             sort_keys=True,
         )
+        idempotency_payload = {
+            # Identity, lifecycle status, and timestamps belong to the first
+            # successful write. Retries compare only message semantics.
+            "role": role,
+            "type": message_type,
+            "content": content,
+            "reply_to_id": reply_to_id,
+            "group_id": group_id,
+            "is_favorite": int(is_favorite),
+            "original_content": original_content,
+            "metadata_json": metadata_json,
+        }
 
         with immediate_transaction(self.connection):
-            if reply_to_id is not None:
+            row = None
+            if client_id is not None:
+                row = self.connection.execute(
+                    """
+                    SELECT *
+                    FROM messages
+                    WHERE session_id = ? AND client_id = ?
+                    """,
+                    (session_id, client_id),
+                ).fetchone()
+                if row is not None:
+                    _ensure_idempotency_payload_matches(
+                        row,
+                        idempotency_payload,
+                    )
+
+            if row is None and reply_to_id is not None:
                 reply_row = self.connection.execute(
                     "SELECT session_id FROM messages WHERE id = ?",
                     (reply_to_id,),
@@ -186,71 +237,78 @@ class MessageRepository:
                 if reply_row["session_id"] != session_id:
                     raise ValueError("Reply target belongs to a different session.")
 
-            cursor = self.connection.execute(
-                """
-                INSERT INTO messages (
-                    id,
-                    session_id,
-                    client_id,
-                    role,
-                    type,
-                    content,
-                    status,
-                    reply_to_id,
-                    group_id,
-                    is_favorite,
-                    original_content,
-                    metadata_json,
-                    created_at_ms,
-                    updated_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(session_id, client_id) WHERE client_id IS NOT NULL
-                DO NOTHING
-                """,
-                (
-                    created_id,
-                    session_id,
-                    client_id,
-                    role,
-                    message_type,
-                    content,
-                    status,
-                    reply_to_id,
-                    group_id,
-                    int(is_favorite),
-                    original_content,
-                    metadata_json,
-                    timestamp,
-                    timestamp,
-                ),
-            )
-            if cursor.rowcount == 1:
-                self.connection.execute(
+            if row is None:
+                cursor = self.connection.execute(
                     """
-                    UPDATE sessions
-                    SET updated_at_ms = ?,
-                        last_message_at_ms = CASE
-                            WHEN last_message_at_ms IS NULL OR last_message_at_ms < ?
-                            THEN ?
-                            ELSE last_message_at_ms
-                        END
-                    WHERE id = ?
+                    INSERT INTO messages (
+                        id,
+                        session_id,
+                        client_id,
+                        role,
+                        type,
+                        content,
+                        status,
+                        reply_to_id,
+                        group_id,
+                        is_favorite,
+                        original_content,
+                        metadata_json,
+                        created_at_ms,
+                        updated_at_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(session_id, client_id) WHERE client_id IS NOT NULL
+                    DO NOTHING
                     """,
-                    (timestamp, timestamp, timestamp, session_id),
+                    (
+                        created_id,
+                        session_id,
+                        client_id,
+                        role,
+                        message_type,
+                        content,
+                        status,
+                        reply_to_id,
+                        group_id,
+                        int(is_favorite),
+                        original_content,
+                        metadata_json,
+                        timestamp,
+                        timestamp,
+                    ),
                 )
-                row = self.connection.execute(
-                    "SELECT * FROM messages WHERE id = ?",
-                    (created_id,),
-                ).fetchone()
-            else:
-                row = self.connection.execute(
-                    """
-                    SELECT *
-                    FROM messages
-                    WHERE session_id = ? AND client_id = ?
-                    """,
-                    (session_id, client_id),
-                ).fetchone()
+                if cursor.rowcount == 1:
+                    self.connection.execute(
+                        """
+                        UPDATE sessions
+                        SET updated_at_ms = ?,
+                            last_message_at_ms = CASE
+                                WHEN last_message_at_ms IS NULL
+                                    OR last_message_at_ms < ?
+                                THEN ?
+                                ELSE last_message_at_ms
+                            END
+                        WHERE id = ?
+                        """,
+                        (timestamp, timestamp, timestamp, session_id),
+                    )
+                    row = self.connection.execute(
+                        "SELECT * FROM messages WHERE id = ?",
+                        (created_id,),
+                    ).fetchone()
+                else:
+                    row = self.connection.execute(
+                        """
+                        SELECT *
+                        FROM messages
+                        WHERE session_id = ? AND client_id = ?
+                        """,
+                        (session_id, client_id),
+                    ).fetchone()
+                    if row is not None:
+                        _ensure_idempotency_payload_matches(
+                            row,
+                            idempotency_payload,
+                        )
 
         if row is None:
             raise RuntimeError("Message could not be created or recovered.")
