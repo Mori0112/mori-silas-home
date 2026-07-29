@@ -20,6 +20,8 @@
 
 阶段 2 的第一项实现应是“SQLite 迁移骨架 + 最小会话/消息模型 + 数据库测试”，不是直接迁移浏览器里的真实聊天。
 
+首个迁移 `0001_initial.sql` 只创建 `schema_migrations`、`sessions` 和 `messages`。`messages` 首版不包含 `import_batch_id`、`source_message_id`，也不依赖尚未创建的 `import_batches`。导入批次、来源追踪及其唯一约束统一留到阶段 2C，由新的前向迁移按“先创建 `import_batches`，再扩展 `messages`”的顺序加入。
+
 ## 2. 当前持久化清单
 
 代码中没有 Cookie、IndexedDB、Cache Storage 或 Service Worker 持久化。当前持久化全部使用 `localStorage`。
@@ -145,6 +147,8 @@
 
 ## 5. SQLite 最小模型
 
+本节同时记录长期候选模型与分期落地顺序。`0001_initial.sql` 只落地 `schema_migrations`、`sessions`、`messages`；`attachments`、`settings`、`import_batches` 都是后续迁移候选，不属于首个迁移。
+
 第一版不建立 `users`、`memories`、`summaries`、`embeddings`、`model_runs` 或通知表。正式认证和真实模型仍属于后续阶段。
 
 所有 ID 使用服务端生成的 TEXT UUID。所有时间统一使用 Unix 毫秒并以 `_ms` 结尾。布尔值使用 `INTEGER NOT NULL CHECK (... IN (0, 1))`。连接启动时启用外键。
@@ -195,13 +199,10 @@
 | `recalled_at_ms` | INTEGER |
 | `deleted_at_ms` | INTEGER |
 | `delete_reason` | TEXT |
-| `import_batch_id` | TEXT REFERENCES `import_batches(id)` |
-| `source_message_id` | TEXT |
 
 约束与索引：
 
-- `UNIQUE(session_id, client_id)`，`client_id` 非空时保证重复提交不生成重复消息。
-- `UNIQUE(import_batch_id, source_message_id)`，保证导入重试不重复。
+- `UNIQUE(session_id, client_id)`，`client_id` 非空时保证普通消息重试不生成重复消息。
 - `(session_id, created_at_ms, id)`，用于稳定分页。
 - `(session_id, deleted_at_ms, created_at_ms)`，用于默认隐藏删除消息。
 - `reply_to_id` 索引，用于引用完整性检查。
@@ -214,7 +215,9 @@
 - 重新生成覆盖的旧回复采用软删除并记录 `delete_reason='regenerated'`。
 - 后续单独提供彻底清除流程；备份按保留周期自然淘汰，不能承诺删除后立刻从所有历史备份消失。
 
-### 5.4 `attachments`
+阶段 2C 增加旧数据导入时，新迁移必须先创建 `import_batches`，再通过 SQLite 表重建方式向 `messages` 增加 `import_batch_id`、`source_message_id`、对应外键和 `UNIQUE(import_batch_id, source_message_id)`。不能回头修改已经应用的 `0001_initial.sql`。
+
+### 5.4 `attachments`（阶段 2C 候选）
 
 | 字段 | 约束 |
 | --- | --- |
@@ -239,7 +242,7 @@
 
 SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能直接拼接服务端路径。
 
-### 5.5 `settings`
+### 5.5 `settings`（阶段 2B 候选）
 
 | 字段 | 约束 |
 | --- | --- |
@@ -263,7 +266,7 @@ SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能�
 - `userStatus`
 - `userCustomStatus`
 
-### 5.6 `import_batches`
+### 5.6 `import_batches`（阶段 2C 候选）
 
 | 字段 | 约束 |
 | --- | --- |
@@ -284,17 +287,57 @@ SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能�
 
 ## 6. 迁移规则
 
-### 6.1 数据库 schema 迁移
+### 6.1 迁移工具选型
 
-- 使用按序号命名的前向 SQL 文件，例如 `0001_initial.sql`。
-- 每个迁移文件有固定校验值，并记录到 `schema_migrations`。
-- 每个迁移在独立事务中执行；失败时整项回滚。
-- 迁移前创建数据库和附件目录的一致性备份。
-- 生产启动只允许执行已知迁移；不允许悄悄修改旧迁移文件。
-- SQLite 连接启用 `PRAGMA foreign_keys = ON`、WAL 和合理的 `busy_timeout`。
-- 数据库文件、WAL/SHM、备份和附件目录必须继续被 Git 忽略。
+| 方案 | 优点 | 代价 | 本项目结论 |
+| --- | --- | --- | --- |
+| Alembic | 生态成熟，适合 SQLAlchemy 模型驱动项目；升级、降级和分支迁移能力完整 | 当前项目没有 SQLAlchemy；为三张 SQLite 表引入 ORM 与额外依赖，学习和维护成本偏高 | 暂不采用；若后续引入 SQLAlchemy 或多数据库，再重新评估 |
+| 项目内轻量编号 SQL 运行器 | 依赖少、SQL 明确、适合当前 FastAPI + `sqlite3` + 小规模单实例 | 校验、并发锁、失败恢复和测试必须由项目自己实现 | **唯一推荐**，阶段 2A 采用 |
 
-### 6.2 `localStorage` 导入
+迁移实现固定为：
+
+- SQL 文件放在 `backend/app/db/migrations/`，按 `0001_initial.sql` 这类不可变编号命名。
+- 运行器放在 `backend/app/db/migrator.py`，提供显式命令 `python -m app.db.migrator upgrade`。
+- 应用启动不自动建表、不自动改 schema；启动时只检查数据库版本，存在待执行迁移时拒绝进入可写状态并给出明确错误。
+- `0001_initial.sql` 只创建 `schema_migrations`、`sessions`、`messages`，不出现 `import_batches` 外键。
+
+### 6.2 初始化、升级与迁移记录
+
+- 初始化空数据库时，运行器先在事务内创建 `schema_migrations`，再按编号顺序执行所有未应用迁移。
+- 已有数据库升级时，读取 `schema_migrations` 后只执行更高版本；迁移版本不得跳号、重复或倒序。
+- 每个 SQL 文件计算 SHA-256，执行成功后记录 `version`、`name`、`checksum`、`applied_at_ms`。
+- 已执行迁移的文件内容或校验值发生变化时立即失败，禁止悄悄覆盖历史。
+- 单项迁移使用 `BEGIN IMMEDIATE` 获取写锁并在一个事务中完成；并发迁移只能有一个成功进入。
+- 每次连接启用 `PRAGMA foreign_keys = ON`、WAL 和合理的 `busy_timeout`。
+- 数据库文件、WAL/SHM、备份和附件目录必须被 Git 忽略。
+
+### 6.3 回滚与生产失败恢复
+
+首版不提供通用自动 `downgrade`。对已经成功应用并承载真实数据的迁移，优先新增补偿迁移继续向前；只有经过单独验证、确认不会丢数据的迁移，才可以附带专用反向脚本。
+
+生产迁移顺序固定为：
+
+1. 暂停写入并确认当前版本健康。
+2. 对 SQLite 使用在线备份 API 或等价一致性备份；有附件后，数据库与附件目录必须处于同一恢复点。
+3. 对备份执行 `PRAGMA integrity_check`，记录数据库版本和文件校验值，并把加密副本保存到 VPS 之外。
+4. 显式运行 `upgrade`，再运行临时数据库测试和最小健康检查。
+5. 验证通过后才启动新版本并恢复写入。
+
+若迁移 SQL 失败，当前迁移事务自动回滚，运行器非零退出，新版本不得启动；若失败发生在事务外操作、SQLite 不支持直接撤销的结构变化，或迁移后应用验证失败，则停止写入并恢复迁移前一致性备份。不能把“所有迁移都能安全自动 downgrade”写成承诺。
+
+### 6.4 迁移测试
+
+阶段 2A 至少覆盖：
+
+- 全新临时数据库从零升级到最新版本。
+- 已升级数据库重复执行时不产生变化。
+- 已应用 SQL 被修改后校验值不匹配并拒绝启动。
+- 中途失败时当前迁移整项回滚，迁移记录不前进。
+- 两个迁移进程竞争时只有一个持有写锁。
+- 外键、消息幂等、引用关系、软删除和稳定分页索引生效。
+- 从迁移前备份恢复后能够重新升级并通过一致性检查。
+
+### 6.5 `localStorage` 导入
 
 导入分为四步：
 
@@ -366,7 +409,55 @@ SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能�
 
 不保存模型隐藏思维过程。以后需要“沈砚在做什么”时，应保存明确设计的可展示状态或简短行动说明。
 
-## 8. 风险排序
+### 7.4 阶段 3.5｜OpenBrain 记忆底座与接入
+
+OpenBrain（OB）必须作为独立仓库或独立模块、独立进程部署，不能和家的聊天数据库揉成一个进程或把 OB 数据表直接塞进本项目。家通过稳定的 Adapter + API 接入；若以后 MCP 的权限、审计和故障边界更合适，可在 Adapter 后增加 MCP，但聊天主流程不能直接依赖 OB 内部实现。
+
+边界固定为：
+
+- 家的 SQLite 永远保存原始聊天，并作为真实来源。
+- OB 只保存或生成派生记忆、摘要、检索结果和联想；不能替代原始聊天。
+- 每条派生记忆必须保留来源追踪，至少能定位会话、消息范围、生成版本和时间。
+- 记忆必须支持查看、修订、删除和重新索引。
+- 原消息被修订、撤回、软删除或彻底清除后，家通过事件或任务通知 OB 更新；通知失败进入可重试队列，不能静默失联。
+- OB 故障、超时、维护或关闭时，普通聊天必须正常降级运行，只是暂时不使用长期记忆增强。
+- OB 数据单独备份，但不能替代聊天数据库与附件备份。
+
+阶段 4 再使用这套能力实现长期陪伴、结构化 AI 状态、主动消息和推送；阶段 3 的真实聊天接入不以 OB 完成为前置条件。
+
+## 8. 两份教程的方案取舍
+
+### 8.1 直接采用
+
+- 明确会话、消息、设置各自职责。
+- 把原始消息、摘要、向量索引和 OB 派生记忆分开。
+- 建立完整请求生命周期：先保存用户消息，再读取上下文、调用 Provider、保存回复并处理失败恢复。
+- 为数据库、API、部署与恢复建立可重复验收清单。
+- 保留 PWA、Web Push、定时任务、主动消息和备份能力在路线图中。
+
+### 8.2 调整后采用
+
+- 上下文压缩、近期原文和缓存会保留思路，但原文永不因压缩删除；具体阈值等真实模型和成本数据出现后再定。
+- Provider 路由、token 用量和 Prompt Cache 需要统一服务层，但阶段 3 才实现。
+- PWA、Web Push 和定时任务采用现有 React + Vite + FastAPI + VPS 路线，不照抄教程的托管平台或进程管理命令。
+- 向量、BM25 和关系图谱的需求先交给 OB 边界评估；只有 OB 明确不能覆盖且有真实检索问题时，家才单独实现。
+
+### 8.3 推迟到后续阶段
+
+- 摘要压缩、向量检索、模型路由、token 统计和 Prompt Cache：阶段 3 或 3.5。
+- 长期记忆、结构化状态、主动消息与推送：阶段 4。
+- PWA 离线与更新策略、语音和更复杂交互：阶段 5。
+
+### 8.4 明确不采用
+
+- 不改用 Supabase、Flask 或 Node 后端，不为教程拆成两个仓库。
+- 不把 Base64、Data URL、图片、视频或文件实体写进 SQLite。
+- 不保存模型隐藏思维过程。
+- 不在压缩或记忆生成后删除原始聊天。
+- 不把同机备份当作唯一备份。
+- 不使用应用启动时 `create_all`、`nohup + fuser` 或假定所有迁移都能安全自动 downgrade 的方案。
+
+## 9. 风险排序
 
 ### 高
 
@@ -388,7 +479,7 @@ SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能�
 - 设置对象没有独立 schema 版本。
 - 当前本地时间字段没有统一命名和范围校验。
 
-## 9. 已替项目确定的选择
+## 10. 已替项目确定的选择
 
 - 初期仍使用 SQLite，不改 Supabase 或 PostgreSQL。
 - 继续单仓库、React + Vite + FastAPI，不重写现有前后端。
@@ -399,15 +490,18 @@ SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能�
 - 旧聊天默认走“导出归档 → 预检 → 幂等导入 → 核对 → 可选清理”，绝不先删本地数据。
 - 原始聊天不因摘要、压缩或长期记忆而删除。
 - 第一版不增加向量模型、BM25、关系图谱、MCP、双模型压缩、API 网关或 PWA。
+- SQLite 迁移采用项目内轻量编号 SQL 运行器，不引入 Alembic；已应用迁移不可修改。
+- 已应用迁移需要撤销时优先新增补偿迁移，灾难恢复依赖迁移前一致性备份，不承诺通用自动 downgrade。
+- OpenBrain 安排在阶段 3.5，以独立模块和进程通过 Adapter + API 接入；OB 故障不能阻断普通聊天。
 
-## 10. 下一步施工建议
+## 11. 下一步施工建议
 
 下一包只实现数据基础，不迁移真实聊天：
 
-1. 增加正式 SQL 迁移运行器和 `0001` 初始迁移。
-2. 实现 `schema_migrations`、`sessions`、`messages` 的最小数据库层。
+1. 增加项目内轻量编号 SQL 运行器与显式 `upgrade` 命令。
+2. 编写 `0001_initial.sql`，只创建 `schema_migrations`、`sessions`、`messages`；不包含任何 `import_batches` 外键。
 3. 创建一个默认会话。
-4. 增加临时数据库测试，覆盖首次迁移、重复迁移、消息幂等写入、引用关系和软删除。
+4. 增加临时数据库测试，覆盖首次与重复迁移、校验值篡改、失败事务、并发锁、消息幂等、引用关系、软删除和备份恢复。
 5. 更新 `.gitignore` 与安全示例配置，确保真实数据库、WAL/SHM、备份和附件目录不入库。
 
-`attachments`、`settings`、导入接口和加密异地备份按后续独立施工包实现。这样每一包都能单独验证、回滚和合并。
+`attachments`、`settings`、`import_batches`、导入来源字段和加密异地备份按后续独立施工包实现。这样首个迁移不会依赖未来表，每一包也都能单独验证、恢复和合并。
