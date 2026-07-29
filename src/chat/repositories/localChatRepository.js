@@ -1,9 +1,12 @@
 import {
+  clearGeneration,
   loadChatSettings,
   loadDraft,
+  loadGeneration,
   loadMessages,
   saveChatSettings,
   saveDraft,
+  saveGeneration,
   saveMessages,
 } from '../chatStorage.js';
 
@@ -14,6 +17,9 @@ const localChatRepository = {
   saveSettings: saveChatSettings,
   loadDraft,
   saveDraft,
+  loadGeneration,
+  saveGeneration,
+  clearGeneration,
 };
 
 export default localChatRepository;

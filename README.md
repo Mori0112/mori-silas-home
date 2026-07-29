@@ -74,6 +74,15 @@ Build the front end:
 pnpm run build
 ```
 
+Run the interrupted-generation recovery tests:
+
+```powershell
+pnpm run test:frontend
+```
+
+The recovery tests use Node.js's built-in test runner. They do not require a
+browser, a running server, or additional test dependencies.
+
 ## Back-end setup
 
 Create a virtual environment from the project root:
