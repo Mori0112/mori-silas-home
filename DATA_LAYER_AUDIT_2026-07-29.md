@@ -68,7 +68,7 @@
 
 | 字段 | 含义 | 服务端处理 |
 | --- | --- | --- |
-| `id` | 前端生成的消息 ID | 导入时保留为 `client_id`；服务端另发正式 ID |
+| `id` | 前端生成的消息 ID | 普通提交映射为 `client_id`；阶段 2C 导入时另保留为 `source_message_id`；服务端另发正式 ID |
 | `role` | `mori`、`silas` 或 `system` | 保存并校验枚举 |
 | `type` | 文本、图片、视频、文件、链接、拍一拍、撤回等 | 保存并校验枚举 |
 | `content` | 文本、文件名、系统提示或链接 | 保存 |
@@ -184,7 +184,7 @@
 | --- | --- |
 | `id` | TEXT PRIMARY KEY |
 | `session_id` | TEXT NOT NULL REFERENCES `sessions(id)` |
-| `client_id` | TEXT，用于客户端重试和旧数据幂等导入 |
+| `client_id` | TEXT，用于普通客户端提交重试；旧数据导入的来源 ID 在阶段 2C 使用 `source_message_id` |
 | `role` | TEXT NOT NULL，枚举校验 |
 | `type` | TEXT NOT NULL，枚举校验 |
 | `content` | TEXT NOT NULL DEFAULT `''` |
