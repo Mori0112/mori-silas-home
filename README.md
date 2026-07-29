@@ -1,8 +1,9 @@
 # Mori & Silas
 
-Mori & Silas is a private React and FastAPI prototype. The current backend exposes
-a health endpoint and a fixed chat reply; it does not connect to a real model or
-database yet.
+Mori & Silas is a private React and FastAPI prototype. The backend includes a
+versioned SQLite migration and repository foundation. The current chat endpoint
+still returns a fixed reply; it does not connect to a real model or save API
+messages yet.
 
 ## Requirements
 
@@ -39,10 +40,10 @@ digest for the ritual door password. Do not put the password itself in the file.
 This browser-side password check creates an entry ritual only; it is not secure
 authentication.
 
-The backend environment template currently reserves names for future database and
-model integrations. The fixed-reply backend does not consume these variables yet.
-Keep all placeholder or real secret values on the server only. Never expose them
-through Vite variables or front-end source files.
+`DATABASE_PATH` selects the SQLite file used by the explicit migration command.
+Relative paths are resolved from `backend/`. The model variables remain reserved
+for a later stage. Keep all placeholder or real secret values on the server only.
+Never expose them through Vite variables or front-end source files.
 
 ## Front-end setup
 
@@ -109,6 +110,23 @@ The backend listens locally on port `8000`. During development,
 server to that backend port. The front end therefore calls `/api/chat` as a
 same-origin relative URL.
 
+## SQLite setup
+
+Run migrations explicitly from `backend/`:
+
+```powershell
+Set-Location backend
+./.venv/Scripts/python.exe -m app.db.migrator upgrade
+```
+
+The command uses `DATABASE_PATH` when set and otherwise creates
+`backend/data/mori-silas.sqlite3`. It applies immutable numbered SQL migrations,
+checks SHA-256 values for already applied files, and creates the single default
+home session through an idempotent initializer.
+
+Application startup does not silently create or alter the schema. This stage only
+adds the data foundation; the existing API does not use it yet.
+
 ## Back-end tests
 
 Run the API contract tests from the project root:
@@ -118,9 +136,11 @@ Set-Location backend
 ./.venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-The tests use Python's standard library and the ASGI application directly. They
-do not require real configuration, an external model, a database, or a running
-server.
+The tests use Python's standard library and temporary SQLite files. They cover
+the API contract, fresh and repeated migrations, checksum rejection, transaction
+rollback, concurrent migration locking, backup integrity, message idempotency,
+references, soft deletion, and stable pagination. They do not use real
+configuration, a real chat database, an external model, or a running server.
 
 ## Files that must not be committed
 
@@ -132,6 +152,7 @@ Never commit:
 - API keys, passwords, tokens, private keys, certificates, or credential exports
 - `node_modules`, `dist`, Python virtual environments, caches, logs, or local
   database files
+- SQLite WAL/SHM files, backup files, or server attachment directories
 
 The repository `.gitignore` excludes the current local configuration and common
 generated or secret files while allowing safe example templates.
@@ -156,4 +177,4 @@ and returns a fixed reply. Both endpoints use the same response envelope:
 
 Errors use the inverse form: `ok` is `false`, `data` is `null`, and `error`
 contains stable `code` and `message` strings. The fixed-reply endpoint does not
-store the message or call a model.
+store the message or call a model; server-backed message APIs are stage 2B.
