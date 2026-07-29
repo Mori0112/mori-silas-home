@@ -2,6 +2,9 @@ node_modules/
 dist/
 outputs/
 work/
+backend/data/
+backend/attachments/
+backend/backups/
 
 src/config/appConfig.js
 !src/config/appConfig.example.js
@@ -12,5 +15,14 @@ src/config/appConfig.js
 
 *.local
 *.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 .DS_Store
 Thumbs.db
