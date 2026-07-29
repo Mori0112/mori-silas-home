@@ -112,6 +112,14 @@ def _validate_applied(
     applied: dict[int, sqlite3.Row],
     migrations: Sequence[Migration],
 ) -> None:
+    applied_versions = sorted(applied)
+    if applied_versions:
+        expected_versions = list(range(1, len(applied_versions) + 1))
+        if applied_versions != expected_versions:
+            raise MigrationError(
+                "Applied migration history is not consecutive from 0001."
+            )
+
     available = {migration.version: migration for migration in migrations}
     for version, row in applied.items():
         migration = available.get(version)

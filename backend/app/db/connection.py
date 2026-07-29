@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -65,19 +66,79 @@ def backup_database(
     source_path: str | Path,
     backup_path: str | Path,
 ) -> Path:
-    source = connect_database(source_path)
-    destination_path = Path(backup_path)
+    source = _validate_backup_source(source_path)
+    destination_path = Path(backup_path).expanduser().resolve()
+    if source == destination_path or (
+        destination_path.exists() and source.samefile(destination_path)
+    ):
+        raise ValueError("SQLite backup source and destination must be different files.")
+    if destination_path.exists() and not destination_path.is_file():
+        raise ValueError("SQLite backup destination must be a regular file.")
+
     destination_path.parent.mkdir(parents=True, exist_ok=True)
-    destination = sqlite3.connect(destination_path)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination_path.name}.",
+        suffix=".tmp",
+        dir=destination_path.parent,
+    )
+    os.close(descriptor)
+    temporary_path = Path(temporary_name)
     try:
+        _copy_and_validate_backup(source, temporary_path)
+        os.replace(temporary_path, destination_path)
+    finally:
+        _remove_backup_artifacts(temporary_path)
+    return destination_path
+
+
+def _validate_backup_source(source_path: str | Path) -> Path:
+    candidate = Path(source_path).expanduser()
+    try:
+        source = candidate.resolve(strict=True)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            f"SQLite backup source does not exist: {candidate}"
+        ) from error
+
+    if not source.is_file():
+        raise ValueError("SQLite backup source must be a regular file.")
+    try:
+        with source.open("rb"):
+            pass
+    except OSError as error:
+        raise PermissionError(
+            f"SQLite backup source is not readable: {source}"
+        ) from error
+    return source
+
+
+def _copy_and_validate_backup(source_path: Path, destination_path: Path) -> None:
+    with closing(
+        sqlite3.connect(
+            f"{source_path.as_uri()}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+    ) as source, closing(
+        sqlite3.connect(destination_path, isolation_level=None)
+    ) as destination:
         source.backup(destination)
         integrity = destination.execute("PRAGMA integrity_check").fetchone()[0]
         if integrity != "ok":
             raise RuntimeError(f"SQLite backup integrity check failed: {integrity}")
-    finally:
-        destination.close()
-        source.close()
-    return destination_path
+
+
+def _remove_backup_artifacts(path: Path) -> None:
+    for candidate in (
+        path,
+        Path(f"{path}-journal"),
+        Path(f"{path}-wal"),
+        Path(f"{path}-shm"),
+    ):
+        try:
+            candidate.unlink()
+        except FileNotFoundError:
+            pass
 
 
 @contextmanager

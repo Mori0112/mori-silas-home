@@ -7,12 +7,14 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 from app.db.connection import backup_database, connect_database
 from app.db.migrator import (
     MIGRATIONS_DIR,
     MigrationError,
     initialize_database,
+    load_migrations,
     main,
     upgrade_database,
 )
@@ -123,6 +125,143 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(MigrationError, "Checksum mismatch"):
             upgrade_database(self.database_path, migrations_dir=migrations)
+
+    def test_applied_migration_gap_is_rejected_before_backfill(self) -> None:
+        migrations = self.root / "migrations"
+        shutil.copytree(MIGRATIONS_DIR, migrations)
+        initialize_database(self.database_path, migrations_dir=migrations)
+        (migrations / "0002_missing.sql").write_text(
+            "CREATE TABLE missing_version_was_run (id INTEGER PRIMARY KEY);\n",
+            encoding="utf-8",
+        )
+        (migrations / "0003_recorded.sql").write_text(
+            "CREATE TABLE recorded_version (id INTEGER PRIMARY KEY);\n",
+            encoding="utf-8",
+        )
+        third = load_migrations(migrations)[2]
+
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO schema_migrations (
+                    version,
+                    name,
+                    checksum,
+                    applied_at_ms
+                ) VALUES (?, ?, ?, ?)
+                """,
+                (third.version, third.name, third.checksum, 3),
+            )
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            MigrationError,
+            "history is not consecutive from 0001",
+        ):
+            upgrade_database(self.database_path, migrations_dir=migrations)
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            [
+                row["version"]
+                for row in connection.execute(
+                    "SELECT version FROM schema_migrations ORDER BY version"
+                )
+            ],
+            [1, 3],
+        )
+        self.assertIsNone(
+            connection.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'missing_version_was_run'
+                """
+            ).fetchone()
+        )
+
+    def test_history_starting_at_version_two_is_rejected(self) -> None:
+        migrations = self.root / "migrations"
+        shutil.copytree(MIGRATIONS_DIR, migrations)
+        initialize_database(self.database_path, migrations_dir=migrations)
+        (migrations / "0002_second.sql").write_text(
+            "CREATE TABLE second_version (id INTEGER PRIMARY KEY);\n",
+            encoding="utf-8",
+        )
+        second = load_migrations(migrations)[1]
+
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute("DELETE FROM schema_migrations")
+            connection.execute(
+                """
+                INSERT INTO schema_migrations (
+                    version,
+                    name,
+                    checksum,
+                    applied_at_ms
+                ) VALUES (?, ?, ?, ?)
+                """,
+                (second.version, second.name, second.checksum, 2),
+            )
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            MigrationError,
+            "history is not consecutive from 0001",
+        ):
+            upgrade_database(self.database_path, migrations_dir=migrations)
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            [
+                row["version"]
+                for row in connection.execute(
+                    "SELECT version FROM schema_migrations ORDER BY version"
+                )
+            ],
+            [2],
+        )
+
+    def test_consecutive_applied_history_upgrades_normally(self) -> None:
+        migrations = self.root / "migrations"
+        shutil.copytree(MIGRATIONS_DIR, migrations)
+        initialize_database(self.database_path, migrations_dir=migrations)
+        (migrations / "0002_second.sql").write_text(
+            "CREATE TABLE second_version (id INTEGER PRIMARY KEY);\n",
+            encoding="utf-8",
+        )
+
+        result = upgrade_database(self.database_path, migrations_dir=migrations)
+        repeated = upgrade_database(self.database_path, migrations_dir=migrations)
+
+        self.assertEqual(result.applied_versions, (2,))
+        self.assertEqual(repeated.applied_versions, ())
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            [
+                row["version"]
+                for row in connection.execute(
+                    "SELECT version FROM schema_migrations ORDER BY version"
+                )
+            ],
+            [1, 2],
+        )
+        self.assertIsNotNone(
+            connection.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'second_version'
+                """
+            ).fetchone()
+        )
 
     def test_failed_migration_rolls_back_without_advancing_version(self) -> None:
         migrations = self.root / "migrations"
@@ -247,6 +386,77 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertEqual(
             backup.execute("SELECT content FROM messages").fetchone()[0],
             "hello",
+        )
+
+    def test_backup_rejects_missing_source_without_creating_it(self) -> None:
+        source_path = self.root / "missing-source" / "home.sqlite3"
+        backup_path = self.root / "backups" / "home.sqlite3"
+
+        with self.assertRaisesRegex(FileNotFoundError, "source does not exist"):
+            backup_database(source_path, backup_path)
+
+        self.assertFalse(source_path.exists())
+        self.assertFalse(source_path.parent.exists())
+        self.assertFalse(Path(f"{source_path}-wal").exists())
+        self.assertFalse(Path(f"{source_path}-shm").exists())
+        self.assertFalse(backup_path.exists())
+
+    def test_backup_rejects_directory_source(self) -> None:
+        source_path = self.root / "source-directory"
+        source_path.mkdir()
+
+        with self.assertRaisesRegex(ValueError, "source must be a regular file"):
+            backup_database(source_path, self.root / "backup.sqlite3")
+
+        self.assertTrue(source_path.is_dir())
+        self.assertFalse((self.root / "backup.sqlite3").exists())
+
+    def test_backup_rejects_unreadable_source(self) -> None:
+        initialize_database(self.database_path)
+
+        with mock.patch(
+            "app.db.connection.Path.open",
+            side_effect=PermissionError("permission denied"),
+        ):
+            with self.assertRaisesRegex(PermissionError, "source is not readable"):
+                backup_database(
+                    self.database_path,
+                    self.root / "backup.sqlite3",
+                )
+
+        self.assertFalse((self.root / "backup.sqlite3").exists())
+
+    def test_backup_rejects_same_source_and_destination(self) -> None:
+        initialize_database(self.database_path)
+        original = self.database_path.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "must be different files"):
+            backup_database(self.database_path, self.database_path)
+
+        self.assertEqual(self.database_path.read_bytes(), original)
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_failed_backup_preserves_existing_good_backup(self) -> None:
+        initialize_database(self.database_path)
+        backup_path = backup_database(
+            self.database_path,
+            self.root / "backups" / "home.sqlite3",
+        )
+        existing = backup_path.read_bytes()
+
+        with mock.patch(
+            "app.db.connection._copy_and_validate_backup",
+            side_effect=RuntimeError("artificial backup failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "artificial backup failure"):
+                backup_database(self.database_path, backup_path)
+
+        self.assertEqual(backup_path.read_bytes(), existing)
+        self.assertEqual(
+            [path for path in backup_path.parent.iterdir()],
+            [backup_path],
         )
 
     def test_upgrade_command_uses_explicit_database_path(self) -> None:

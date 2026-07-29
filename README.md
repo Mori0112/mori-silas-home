@@ -121,8 +121,15 @@ Set-Location backend
 
 The command uses `DATABASE_PATH` when set and otherwise creates
 `backend/data/mori-silas.sqlite3`. It applies immutable numbered SQL migrations,
-checks SHA-256 values for already applied files, and creates the single default
-home session with the same deterministic UUID in every fresh database.
+requires applied history to remain consecutive from `0001`, checks SHA-256
+values for already applied files, and creates the single default home session
+with the same deterministic UUID in every fresh database.
+
+The backup helper requires an existing readable source database and rejects a
+source that resolves to the destination. It writes to a same-directory temporary
+file, verifies `PRAGMA integrity_check`, and atomically replaces the requested
+backup only after validation, so a failed attempt does not overwrite a known-good
+backup.
 
 Application startup does not silently create or alter the schema. This stage only
 adds the data foundation; the existing API does not use it yet.
@@ -137,11 +144,11 @@ Set-Location backend
 ```
 
 The tests use Python's standard library and temporary SQLite files. They cover
-the API contract, fresh and repeated migrations, checksum rejection, transaction
-rollback, concurrent migration locking, backup integrity, message idempotency,
-payload-conflict rejection, references, soft deletion, and stable pagination.
-They do not use real configuration, a real chat database, an external model, or
-a running server.
+the API contract, fresh and repeated migrations, applied-history gaps, checksum
+rejection, transaction rollback, concurrent migration locking, safe atomic
+backup and restore, message idempotency, payload-conflict rejection, references,
+soft deletion, and stable pagination. They do not use real configuration, a real
+chat database, an external model, or a running server.
 
 ## Files that must not be committed
 
