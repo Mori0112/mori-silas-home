@@ -1,9 +1,9 @@
 # Mori & Silas
 
 Mori & Silas is a private React and FastAPI prototype. The backend includes a
-versioned SQLite migration and repository foundation. The current chat endpoint
-still returns a fixed reply; it does not connect to a real model or save API
-messages yet.
+versioned SQLite data foundation plus server-backed session and message APIs.
+The current chat endpoint still returns a fixed reply; it does not connect to a
+real model or save `/api/chat` requests.
 
 ## Requirements
 
@@ -39,6 +39,12 @@ After copying `appConfig.example.js`, replace
 digest for the ritual door password. Do not put the password itself in the file.
 This browser-side password check creates an entry ritual only; it is not secure
 authentication.
+
+The copied local file is optional for dependency installation and production
+builds. When it is absent, Vite uses the committed example configuration so a
+clean checkout remains buildable; the placeholder digest does not unlock the
+ritual door. A real local configuration is still ignored and must never be
+committed.
 
 `DATABASE_PATH` selects the SQLite file used by the explicit migration command.
 Relative paths are resolved from `backend/`. The model variables remain reserved
@@ -98,12 +104,17 @@ Install the pinned dependencies:
 backend/.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
 ```
 
-Start FastAPI:
+Initialize the database before starting FastAPI:
 
 ```powershell
 Set-Location backend
+./.venv/Scripts/python.exe -m app.db.migrator upgrade
 ./.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000
 ```
+
+Startup validates that the database file exists, all repository migrations are
+applied with matching checksums, and the default Home session exists. It fails
+closed when any check fails; it never creates or upgrades a database implicitly.
 
 The backend listens locally on port `8000`. During development,
 `vite.config.js` forwards browser requests beginning with `/api` from the Vite
@@ -131,8 +142,12 @@ file, verifies `PRAGMA integrity_check`, and atomically replaces the requested
 backup only after validation, so a failed attempt does not overwrite a known-good
 backup.
 
-Application startup does not silently create or alter the schema. This stage only
-adds the data foundation; the existing API does not use it yet.
+Application startup does not silently create or alter the schema. Each
+server-backed API request opens and closes its own SQLite connection; connections
+are never shared concurrently across requests. Request connections disable
+SQLite's thread-affinity check because FastAPI may enter and exit a synchronous
+dependency on different worker threads; ownership and transaction boundaries
+remain request-local.
 
 ## Back-end tests
 
@@ -144,11 +159,12 @@ Set-Location backend
 ```
 
 The tests use Python's standard library and temporary SQLite files. They cover
-the API contract, fresh and repeated migrations, applied-history gaps, checksum
-rejection, transaction rollback, concurrent migration locking, safe atomic
-backup and restore, message idempotency, payload-conflict rejection, references,
-soft deletion, and stable pagination. They do not use real configuration, a real
-chat database, an external model, or a running server.
+the API contract, strict application startup, fresh and repeated migrations,
+applied-history gaps, checksum rejection, transaction rollback, concurrent
+migration locking, safe atomic backup and restore, message idempotency,
+payload-conflict rejection, references, soft deletion, and stable cursor
+pagination. They do not use real configuration, a real chat database, an
+external model, or a running server.
 
 ## Files that must not be committed
 
@@ -167,13 +183,20 @@ generated or secret files while allowing safe example templates.
 
 ## Current API
 
+The current server-backed scope is stage 2B-1. Synchronized settings remain
+stage 2B-2, and front-end Repository integration remains stage 2B-3.
+
 ```text
 GET /api/health
 POST /api/chat
+GET /api/sessions
+GET /api/sessions/{session_id}/messages
+POST /api/sessions/{session_id}/messages
+DELETE /api/sessions/{session_id}/messages/{message_id}
 ```
 
 `POST /api/chat` currently accepts a JSON object with a string `message` field
-and returns a fixed reply. Both endpoints use the same response envelope:
+and returns a fixed reply. All endpoints use the same response envelope:
 
 ```json
 {
@@ -184,5 +207,20 @@ and returns a fixed reply. Both endpoints use the same response envelope:
 ```
 
 Errors use the inverse form: `ok` is `false`, `data` is `null`, and `error`
-contains stable `code` and `message` strings. The fixed-reply endpoint does not
-store the message or call a model; server-backed message APIs are stage 2B.
+contains stable `code` and `message` strings.
+
+The application rejects HTTP request bodies larger than 192 KiB with
+`413 PAYLOAD_TOO_LARGE` before route validation. Message content, metadata size,
+metadata nesting, identifiers, and the total semantic payload also have stricter
+field-level limits.
+
+`POST /api/sessions/{session_id}/messages` accepts only Mori-authored
+`text`, `link`, and `nudge` messages. The first successful write returns HTTP
+`201`; an identical retry with the same `client_id` returns the original message
+with HTTP `200` and `replayed: true`. Reusing that ID for different semantic
+content returns `409 MESSAGE_IDEMPOTENCY_CONFLICT`.
+
+Message listing returns the latest page in display order and uses an opaque,
+versioned Base64URL cursor to fetch older pages. Deletion is soft, scoped to the
+session, and idempotent. The fixed-reply `/api/chat` endpoint still does not
+store messages or call a model.

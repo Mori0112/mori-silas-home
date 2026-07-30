@@ -35,25 +35,73 @@ def connect_database(
         timeout=timeout_seconds,
         isolation_level=None,
     )
+    return _configure_connection(
+        connection,
+        timeout_seconds=timeout_seconds,
+        enable_wal=True,
+    )
+
+
+def connect_existing_database(
+    database_path: str | Path,
+    *,
+    timeout_seconds: float = 5.0,
+    read_only: bool = False,
+    check_same_thread: bool = True,
+) -> sqlite3.Connection:
+    candidate = Path(database_path).expanduser()
+    try:
+        path = candidate.resolve(strict=True)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            f"SQLite database does not exist: {candidate}"
+        ) from error
+    if not path.is_file():
+        raise ValueError("SQLite database must be a regular file.")
+
+    mode = "ro" if read_only else "rw"
+    connection = sqlite3.connect(
+        f"{path.as_uri()}?mode={mode}",
+        uri=True,
+        timeout=timeout_seconds,
+        isolation_level=None,
+        check_same_thread=check_same_thread,
+    )
+    return _configure_connection(
+        connection,
+        timeout_seconds=timeout_seconds,
+        enable_wal=not read_only,
+    )
+
+
+def _configure_connection(
+    connection: sqlite3.Connection,
+    *,
+    timeout_seconds: float,
+    enable_wal: bool,
+) -> sqlite3.Connection:
     connection.row_factory = sqlite3.Row
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute(f"PRAGMA busy_timeout = {int(timeout_seconds * 1_000)}")
-        deadline = time.monotonic() + timeout_seconds
-        while True:
-            try:
-                journal_mode = connection.execute(
-                    "PRAGMA journal_mode = WAL"
-                ).fetchone()[0]
-                break
-            except sqlite3.OperationalError as error:
-                is_locked = "locked" in str(error).lower()
-                if not is_locked or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.025)
-        if journal_mode.lower() != "wal":
-            raise RuntimeError(f"SQLite WAL mode could not be enabled: {journal_mode}")
-        connection.execute("PRAGMA synchronous = NORMAL")
+        if enable_wal:
+            deadline = time.monotonic() + timeout_seconds
+            while True:
+                try:
+                    journal_mode = connection.execute(
+                        "PRAGMA journal_mode = WAL"
+                    ).fetchone()[0]
+                    break
+                except sqlite3.OperationalError as error:
+                    is_locked = "locked" in str(error).lower()
+                    if not is_locked or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.025)
+            if journal_mode.lower() != "wal":
+                raise RuntimeError(
+                    f"SQLite WAL mode could not be enabled: {journal_mode}"
+                )
+            connection.execute("PRAGMA synchronous = NORMAL")
         if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
             raise RuntimeError("SQLite foreign key enforcement could not be enabled.")
     except Exception:

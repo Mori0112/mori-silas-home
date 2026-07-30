@@ -24,6 +24,14 @@ class MessageIdempotencyConflictError(ValueError):
     """Raised when a client ID is reused for a different message payload."""
 
 
+class ReplyTargetNotFoundError(ValueError):
+    """Raised when a referenced message does not exist."""
+
+
+class ReplyTargetSessionMismatchError(ValueError):
+    """Raised when a referenced message belongs to another session."""
+
+
 @dataclass(frozen=True)
 class SessionRecord:
     id: str
@@ -54,6 +62,12 @@ class MessageRecord:
     recalled_at_ms: int | None
     deleted_at_ms: int | None
     delete_reason: str | None
+
+
+@dataclass(frozen=True)
+class MessageCreateResult:
+    message: MessageRecord
+    replayed: bool
 
 
 def _now_ms() -> int:
@@ -167,6 +181,17 @@ class SessionRepository:
         ).fetchone()
         return None if row is None else _session_from_row(row)
 
+    def list_active(self) -> tuple[SessionRecord, ...]:
+        rows = self.connection.execute(
+            """
+            SELECT *
+            FROM sessions
+            WHERE archived_at_ms IS NULL
+            ORDER BY created_at_ms ASC, id ASC
+            """
+        ).fetchall()
+        return tuple(_session_from_row(row) for row in rows)
+
 
 class MessageRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -189,6 +214,39 @@ class MessageRepository:
         created_at_ms: int | None = None,
         message_id: str | None = None,
     ) -> MessageRecord:
+        return self.create_idempotent(
+            session_id=session_id,
+            role=role,
+            message_type=message_type,
+            content=content,
+            status=status,
+            client_id=client_id,
+            reply_to_id=reply_to_id,
+            group_id=group_id,
+            is_favorite=is_favorite,
+            original_content=original_content,
+            metadata=metadata,
+            created_at_ms=created_at_ms,
+            message_id=message_id,
+        ).message
+
+    def create_idempotent(
+        self,
+        *,
+        session_id: str,
+        role: str,
+        message_type: str,
+        content: str = "",
+        status: str = "sent",
+        client_id: str | None = None,
+        reply_to_id: str | None = None,
+        group_id: str | None = None,
+        is_favorite: bool = False,
+        original_content: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        created_at_ms: int | None = None,
+        message_id: str | None = None,
+    ) -> MessageCreateResult:
         timestamp = _now_ms() if created_at_ms is None else created_at_ms
         created_id = message_id or str(uuid.uuid4())
         metadata_json = json.dumps(
@@ -212,6 +270,7 @@ class MessageRepository:
 
         with immediate_transaction(self.connection):
             row = None
+            replayed = False
             if client_id is not None:
                 row = self.connection.execute(
                     """
@@ -226,6 +285,7 @@ class MessageRepository:
                         row,
                         idempotency_payload,
                     )
+                    replayed = True
 
             if row is None and reply_to_id is not None:
                 reply_row = self.connection.execute(
@@ -233,9 +293,13 @@ class MessageRepository:
                     (reply_to_id,),
                 ).fetchone()
                 if reply_row is None:
-                    raise ValueError(f"Reply target does not exist: {reply_to_id}")
+                    raise ReplyTargetNotFoundError(
+                        "Reply target does not exist."
+                    )
                 if reply_row["session_id"] != session_id:
-                    raise ValueError("Reply target belongs to a different session.")
+                    raise ReplyTargetSessionMismatchError(
+                        "Reply target belongs to a different session."
+                    )
 
             if row is None:
                 cursor = self.connection.execute(
@@ -309,15 +373,34 @@ class MessageRepository:
                             row,
                             idempotency_payload,
                         )
+                        replayed = True
 
         if row is None:
             raise RuntimeError("Message could not be created or recovered.")
-        return _message_from_row(row)
+        return MessageCreateResult(
+            message=_message_from_row(row),
+            replayed=replayed,
+        )
 
     def get(self, message_id: str) -> MessageRecord | None:
         row = self.connection.execute(
             "SELECT * FROM messages WHERE id = ?",
             (message_id,),
+        ).fetchone()
+        return None if row is None else _message_from_row(row)
+
+    def get_for_session(
+        self,
+        session_id: str,
+        message_id: str,
+    ) -> MessageRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT *
+            FROM messages
+            WHERE session_id = ? AND id = ?
+            """,
+            (session_id, message_id),
         ).fetchone()
         return None if row is None else _message_from_row(row)
 
@@ -383,5 +466,38 @@ class MessageRepository:
             row = self.connection.execute(
                 "SELECT * FROM messages WHERE id = ?",
                 (message_id,),
+            ).fetchone()
+        return None if row is None else _message_from_row(row)
+
+    def soft_delete_for_session(
+        self,
+        session_id: str,
+        message_id: str,
+        *,
+        reason: str = "user",
+        deleted_at_ms: int | None = None,
+    ) -> MessageRecord | None:
+        timestamp = _now_ms() if deleted_at_ms is None else deleted_at_ms
+        with immediate_transaction(self.connection):
+            self.connection.execute(
+                """
+                UPDATE messages
+                SET deleted_at_ms = COALESCE(deleted_at_ms, ?),
+                    delete_reason = COALESCE(delete_reason, ?),
+                    updated_at_ms = CASE
+                        WHEN deleted_at_ms IS NULL THEN ?
+                        ELSE updated_at_ms
+                    END
+                WHERE session_id = ? AND id = ?
+                """,
+                (timestamp, reason, timestamp, session_id, message_id),
+            )
+            row = self.connection.execute(
+                """
+                SELECT *
+                FROM messages
+                WHERE session_id = ? AND id = ?
+                """,
+                (session_id, message_id),
             ).fetchone()
         return None if row is None else _message_from_row(row)
