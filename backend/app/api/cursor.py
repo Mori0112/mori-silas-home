@@ -8,6 +8,7 @@ from typing import Any
 
 
 CURSOR_VERSION = 1
+SQLITE_MAX_INTEGER = 2**63 - 1
 
 
 class CursorError(ValueError):
@@ -61,6 +62,7 @@ def decode_message_cursor(value: str) -> MessageCursor:
         isinstance(created_at_ms, bool)
         or not isinstance(created_at_ms, int)
         or created_at_ms < 0
+        or created_at_ms > SQLITE_MAX_INTEGER
     ):
         raise CursorError("Cursor timestamp is invalid.")
     if (

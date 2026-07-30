@@ -11,6 +11,7 @@ from unittest import mock
 from pydantic import ValidationError
 
 from app.api.body_limit import MAX_REQUEST_BODY_BYTES
+from app.api.cursor import SQLITE_MAX_INTEGER, encode_message_cursor
 from app.api.models import MessageCreateRequest
 from app.db.connection import connect_database, connect_existing_database
 from app.db.migrator import initialize_database
@@ -372,6 +373,41 @@ class MessageApiTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(status, 400)
                 self.assertEqual(error_code(response), "INVALID_CURSOR")
+
+    async def test_cursor_timestamp_must_fit_sqlite_integer(self) -> None:
+        message_id = "00000000-0000-4000-8000-000000000001"
+        oversized_cursor = encode_message_cursor(
+            SQLITE_MAX_INTEGER + 1,
+            message_id,
+        )
+
+        status, response = await request(
+            self.app,
+            "GET",
+            (
+                f"/api/sessions/{self.session_id}/messages"
+                f"?cursor={oversized_cursor}"
+            ),
+        )
+
+        self.assertEqual(status, 400)
+        self.assertEqual(error_code(response), "INVALID_CURSOR")
+        self.assertNotIn(str(SQLITE_MAX_INTEGER + 1), str(response))
+
+        boundary_cursor = encode_message_cursor(
+            SQLITE_MAX_INTEGER,
+            message_id,
+        )
+        boundary_status, boundary_response = await request(
+            self.app,
+            "GET",
+            (
+                f"/api/sessions/{self.session_id}/messages"
+                f"?cursor={boundary_cursor}"
+            ),
+        )
+        self.assertEqual(boundary_status, 200)
+        self.assertEqual(boundary_response["data"]["items"], [])
 
     async def test_limit_out_of_range_returns_422(self) -> None:
         for limit in (0, 101):
