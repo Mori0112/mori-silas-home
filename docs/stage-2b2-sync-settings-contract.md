@@ -2,7 +2,8 @@
 
 > 状态：方案已确定，施工尚未开始。  
 > 基线：`main` at `fba4de6b984f804370f3325aa764a7f9c64336f8`。  
-> 范围：同步设置迁移、Repository 与 HTTP API；不接前端、不迁移旧 `localStorage`、不实现附件或真实模型。
+> 范围：同步设置迁移、Repository 与 HTTP API；不接前端、不迁移旧 `localStorage`、不实现附件或真实模型。  
+> 本文是阶段 2B-2 的最终契约；与 `docs/stage-2-server-data-design.md` 第 5.5 节中的通用 `settings(scope, scope_id)` 候选方案发生冲突时，以本文为准。
 
 ## 1. 目标
 
@@ -194,7 +195,7 @@ PATCH /api/sessions/{session_id}/settings/{key}
       "key": "remark",
       "value": "沈砚",
       "version": 1,
-      "updated_at_ms": 0,
+      "updated_at_ms": 1785416400000,
       "persisted": true
     },
     "changed": true
@@ -207,11 +208,12 @@ PATCH /api/sessions/{session_id}/settings/{key}
 
 ### 6.3 稳定错误
 
-- 不支持的键：HTTP 400，`SETTING_KEY_NOT_SUPPORTED`
-- 键对应值非法：HTTP 422，`INVALID_SETTING_VALUE`
-- 不同值且版本冲突：HTTP 409，`SETTING_VERSION_CONFLICT`
-- 会话不存在：HTTP 404，`SESSION_NOT_FOUND`
-- SQLite 或已保存设置损坏：HTTP 503，`DATASTORE_UNAVAILABLE`
+- 请求结构、JSON 类型、额外字段或 `expected_version` 非法：HTTP 422，沿用全局 `VALIDATION_ERROR`；
+- 不支持的键：HTTP 400，`SETTING_KEY_NOT_SUPPORTED`；
+- 键存在，但规范化后的值违反该键长度、控制字符或枚举规则：HTTP 422，`INVALID_SETTING_VALUE`；
+- 不同值且版本冲突：HTTP 409，`SETTING_VERSION_CONFLICT`；
+- 会话不存在：HTTP 404，`SESSION_NOT_FOUND`；
+- SQLite 或已保存设置损坏：HTTP 503，`DATASTORE_UNAVAILABLE`。
 
 错误正文只返回稳定中文提示，不返回设置值、请求正文、SQL、路径或底层异常。
 
@@ -243,7 +245,8 @@ PATCH /api/sessions/{session_id}/settings/{key}
 - GET 不创建设置行；
 - PATCH 覆盖全部合法键和值；
 - 未知键、`customBackground`、`backgroundAttachmentId` 和 `backgroundId = "custom"` 均被拒绝；
-- 错误类型、超长字符串、控制字符、未知枚举、额外字段和非法版本被拒绝；
+- 错误 JSON 类型、额外字段和非法版本返回全局 `VALIDATION_ERROR`；
+- 超长字符串、控制字符和未知枚举返回 `INVALID_SETTING_VALUE`；
 - 版本冲突、相同值重试、会话不存在和数据库异常使用稳定状态码与错误码；
 - 错误响应不包含提交值、SQL 或数据库路径；
 - 每个请求的 SQLite 连接仍按请求关闭。
