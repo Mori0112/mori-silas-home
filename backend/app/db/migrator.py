@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from .connection import connect_database, database_path_from_env
+from .connection import (
+    connect_database,
+    connect_existing_database,
+    database_path_from_env,
+)
 from .repositories import SessionRepository
 
 
@@ -33,6 +37,11 @@ class Migration:
 @dataclass(frozen=True)
 class MigrationResult:
     applied_versions: tuple[int, ...]
+    current_version: int
+
+
+@dataclass(frozen=True)
+class MigrationValidation:
     current_version: int
 
 
@@ -210,6 +219,29 @@ def upgrade_database(
 
     current_version = max((migration.version for migration in migrations), default=0)
     return MigrationResult(tuple(applied_now), current_version)
+
+
+def validate_database(
+    database_path: str | Path,
+    *,
+    migrations_dir: str | Path = MIGRATIONS_DIR,
+) -> MigrationValidation:
+    migrations = load_migrations(migrations_dir)
+    connection = connect_existing_database(database_path, read_only=True)
+    try:
+        if not _migration_table_exists(connection):
+            raise MigrationError("schema_migrations is missing.")
+        applied = _applied_migrations(connection)
+        _validate_applied(applied, migrations)
+        expected = {migration.version for migration in migrations}
+        if set(applied) != expected:
+            raise MigrationError("The database schema is not at the latest version.")
+    finally:
+        connection.close()
+
+    return MigrationValidation(
+        current_version=max((migration.version for migration in migrations), default=0)
+    )
 
 
 def initialize_database(
