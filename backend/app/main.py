@@ -9,6 +9,10 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from .api.body_limit import (
+    MAX_REQUEST_BODY_BYTES,
+    RequestBodyLimitMiddleware,
+)
 from .api.database import validate_datastore
 from .api.errors import ApiProblem
 from .api.routes import router as data_router
@@ -43,6 +47,10 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
 
     application = FastAPI(title="Mori & Silas API", lifespan=lifespan)
     application.state.database_path = resolved_database_path
+    application.add_middleware(
+        RequestBodyLimitMiddleware,
+        max_body_bytes=MAX_REQUEST_BODY_BYTES,
+    )
 
     @application.exception_handler(RequestValidationError)
     async def request_validation_error(

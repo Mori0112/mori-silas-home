@@ -77,7 +77,7 @@ def list_messages(
     session_id: UUID,
     connection: Database,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    cursor: Annotated[str | None, Query(max_length=512)] = None,
+    cursor: str | None = None,
 ) -> ApiResponse[MessageListData]:
     resolved_session_id = str(session_id)
     _require_session(connection, resolved_session_id)

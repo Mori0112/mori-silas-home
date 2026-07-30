@@ -40,6 +40,12 @@ digest for the ritual door password. Do not put the password itself in the file.
 This browser-side password check creates an entry ritual only; it is not secure
 authentication.
 
+The copied local file is optional for dependency installation and production
+builds. When it is absent, Vite uses the committed example configuration so a
+clean checkout remains buildable; the placeholder digest does not unlock the
+ritual door. A real local configuration is still ignored and must never be
+committed.
+
 `DATABASE_PATH` selects the SQLite file used by the explicit migration command.
 Relative paths are resolved from `backend/`. The model variables remain reserved
 for a later stage. Keep all placeholder or real secret values on the server only.
@@ -177,6 +183,9 @@ generated or secret files while allowing safe example templates.
 
 ## Current API
 
+The current server-backed scope is stage 2B-1. Synchronized settings remain
+stage 2B-2, and front-end Repository integration remains stage 2B-3.
+
 ```text
 GET /api/health
 POST /api/chat
@@ -199,6 +208,11 @@ and returns a fixed reply. All endpoints use the same response envelope:
 
 Errors use the inverse form: `ok` is `false`, `data` is `null`, and `error`
 contains stable `code` and `message` strings.
+
+The application rejects HTTP request bodies larger than 192 KiB with
+`413 PAYLOAD_TOO_LARGE` before route validation. Message content, metadata size,
+metadata nesting, identifiers, and the total semantic payload also have stricter
+field-level limits.
 
 `POST /api/sessions/{session_id}/messages` accepts only Mori-authored
 `text`, `link`, and `nudge` messages. The first successful write returns HTTP

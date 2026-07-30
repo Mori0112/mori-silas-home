@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from app.api.database import DatastoreNotReadyError
+from app.db.connection import connect_database
 from app.db.migrator import initialize_database, upgrade_database
 from app.main import create_app
 
@@ -49,6 +50,40 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
 
         async with app.router.lifespan_context(app):
             self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+    async def test_startup_rejects_a_migration_checksum_mismatch(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute(
+                "UPDATE schema_migrations SET checksum = 'tampered' WHERE version = 1"
+            )
+        finally:
+            connection.close()
+
+        app = create_app(self.database_path)
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
+
+    async def test_startup_rejects_an_unknown_migration_version(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO schema_migrations (
+                    version, name, checksum, applied_at_ms
+                ) VALUES (2, 'unknown', 'unknown', 2)
+                """
+            )
+        finally:
+            connection.close()
+
+        app = create_app(self.database_path)
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
 
 
 if __name__ == "__main__":

@@ -10,10 +10,16 @@ async def request(
     app: FastAPI,
     method: str,
     target: str,
-    body: dict | None = None,
+    body: dict | bytes | None = None,
 ) -> tuple[int, dict]:
     parsed = urlsplit(target)
-    request_body = b"" if body is None else json.dumps(body).encode("utf-8")
+    request_body = (
+        b""
+        if body is None
+        else body
+        if isinstance(body, bytes)
+        else json.dumps(body).encode("utf-8")
+    )
     messages: list[dict] = []
     request_sent = False
 

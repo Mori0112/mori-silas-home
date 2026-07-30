@@ -8,7 +8,11 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from app.db.connection import connect_database
+from pydantic import ValidationError
+
+from app.api.body_limit import MAX_REQUEST_BODY_BYTES
+from app.api.models import MessageCreateRequest
+from app.db.connection import connect_database, connect_existing_database
 from app.db.migrator import initialize_database
 from app.db.repositories import DEFAULT_SESSION_ID, MessageRepository
 from app.main import create_app
@@ -212,6 +216,41 @@ class MessageApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, 422)
                 self.assertEqual(error_code(response), "VALIDATION_ERROR")
 
+    def test_extreme_metadata_nesting_is_rejected_without_recursion(self) -> None:
+        too_deep: object = "value"
+        for _ in range(2_000):
+            too_deep = {"next": too_deep}
+
+        with self.assertRaises(ValidationError):
+            MessageCreateRequest.model_validate(
+                {
+                    "client_id": "extreme-depth",
+                    "type": "text",
+                    "content": "hello",
+                    "metadata": too_deep,
+                }
+            )
+
+    async def test_oversized_request_body_is_rejected_privately(self) -> None:
+        private_marker = b"private-oversized-content"
+        request_body = (
+            b'{"client_id":"oversized","type":"text","content":"'
+            + private_marker
+            + b"x" * MAX_REQUEST_BODY_BYTES
+            + b'"}'
+        )
+
+        status, response = await request(
+            self.app,
+            "POST",
+            f"/api/sessions/{self.session_id}/messages",
+            request_body,
+        )
+
+        self.assertEqual(status, 413)
+        self.assertEqual(error_code(response), "PAYLOAD_TOO_LARGE")
+        self.assertNotIn(private_marker.decode(), str(response))
+
     async def test_valid_missing_session_and_invalid_path_have_distinct_errors(self) -> None:
         status, response = await request(
             self.app,
@@ -317,7 +356,11 @@ class MessageApiTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_invalid_and_unsupported_cursors_return_400(self) -> None:
-        for cursor in ("not-base64!", "eyJ2IjoyLCJjcmVhdGVkX2F0X21zIjoxLCJpZCI6IngifQ"):
+        for cursor in (
+            "not-base64!",
+            "eyJ2IjoyLCJjcmVhdGVkX2F0X21zIjoxLCJpZCI6IngifQ",
+            "x" * 513,
+        ):
             with self.subTest(cursor=cursor):
                 status, response = await request(
                     self.app,
@@ -445,6 +488,52 @@ class MessageApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 503)
         self.assertEqual(error_code(response), "DATASTORE_UNAVAILABLE")
         self.assertNotIn("private database path", str(response))
+
+    async def test_runtime_connection_errors_return_generic_503(self) -> None:
+        with mock.patch(
+            "app.api.database.connect_existing_database",
+            side_effect=RuntimeError("private database path and WAL mode"),
+        ):
+            status, response = await request(
+                self.app,
+                "GET",
+                f"/api/sessions/{self.session_id}/messages",
+            )
+
+        self.assertEqual(status, 503)
+        self.assertEqual(error_code(response), "DATASTORE_UNAVAILABLE")
+        self.assertNotIn("private database path", str(response))
+
+    async def test_request_connection_is_closed_after_success(self) -> None:
+        real_connection = connect_existing_database(
+            self.database_path,
+            check_same_thread=False,
+        )
+
+        class TrackedConnection:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def __getattr__(self, name: str):
+                return getattr(real_connection, name)
+
+            def close(self) -> None:
+                self.closed = True
+                real_connection.close()
+
+        tracked = TrackedConnection()
+        with mock.patch(
+            "app.api.database.connect_existing_database",
+            return_value=tracked,
+        ):
+            status, _ = await request(
+                self.app,
+                "GET",
+                f"/api/sessions/{self.session_id}/messages",
+            )
+
+        self.assertEqual(status, 200)
+        self.assertTrue(tracked.closed)
 
 
 if __name__ == "__main__":

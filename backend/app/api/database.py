@@ -45,7 +45,12 @@ def database_connection(request: Request) -> Iterator[sqlite3.Connection]:
             request.app.state.database_path,
             check_same_thread=False,
         )
-    except (FileNotFoundError, ValueError, sqlite3.DatabaseError) as error:
+    except (
+        FileNotFoundError,
+        ValueError,
+        RuntimeError,
+        sqlite3.DatabaseError,
+    ) as error:
         raise ApiProblem(
             status_code=503,
             code="DATASTORE_UNAVAILABLE",

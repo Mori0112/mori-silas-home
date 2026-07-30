@@ -13,16 +13,18 @@ MAX_METADATA_DEPTH = 8
 MAX_SEMANTIC_PAYLOAD_BYTES = 131_072
 
 
-def _container_depth(value: Any, current: int = 0) -> int:
-    if isinstance(value, dict):
-        if not value:
-            return current + 1
-        return max(_container_depth(item, current + 1) for item in value.values())
-    if isinstance(value, list):
-        if not value:
-            return current + 1
-        return max(_container_depth(item, current + 1) for item in value)
-    return current
+def _container_depth_exceeds(value: Any, limit: int) -> bool:
+    pending: list[tuple[Any, int]] = [(value, 0)]
+    while pending:
+        current, parent_depth = pending.pop()
+        if not isinstance(current, (dict, list)):
+            continue
+        depth = parent_depth + 1
+        if depth > limit:
+            return True
+        children = current.values() if isinstance(current, dict) else current
+        pending.extend((child, depth) for child in children)
+    return False
 
 
 class SessionData(BaseModel):
@@ -97,7 +99,7 @@ class MessageCreateRequest(BaseModel):
     @field_validator("metadata")
     @classmethod
     def metadata_must_be_bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
-        if _container_depth(value) > MAX_METADATA_DEPTH:
+        if _container_depth_exceeds(value, MAX_METADATA_DEPTH):
             raise ValueError("metadata nesting is too deep.")
         try:
             encoded = json.dumps(
