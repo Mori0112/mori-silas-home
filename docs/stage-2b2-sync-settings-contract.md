@@ -1,7 +1,7 @@
 # Mori & Silas｜阶段 2B-2 同步设置契约
 
-> 状态：方案已确定，施工尚未开始。  
-> 基线：`main` at `fba4de6b984f804370f3325aa764a7f9c64336f8`。  
+> 状态：契约已实现，等待 Draft PR 独立验收与合并。
+> 施工基线：`main` at `8299ae53a912a5f27391011f60ca1ba15e78489c`。
 > 范围：同步设置迁移、Repository 与 HTTP API；不接前端、不迁移旧 `localStorage`、不实现附件或真实模型。  
 > 本文是阶段 2B-2 的最终契约；与 `docs/stage-2-server-data-design.md` 第 5.5 节中的通用 `settings(scope, scope_id)` 候选方案发生冲突时，以本文为准。
 

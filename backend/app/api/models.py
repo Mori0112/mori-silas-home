@@ -4,7 +4,18 @@ import json
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
+
+from ..settings_contract import SQLITE_MAX_INTEGER
 
 
 MAX_CONTENT_LENGTH = 65_536
@@ -141,3 +152,29 @@ class MessageTombstoneData(BaseModel):
     session_id: str
     deleted_at_ms: int
     delete_reason: str
+
+
+class SettingData(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    key: str
+    value: str | bool
+    version: int
+    updated_at_ms: int | None
+    persisted: bool
+
+
+class SettingListData(BaseModel):
+    items: list[SettingData]
+
+
+class SettingUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: StrictStr | StrictBool
+    expected_version: StrictInt = Field(ge=0, le=SQLITE_MAX_INTEGER)
+
+
+class SettingUpdateData(BaseModel):
+    setting: SettingData
+    changed: bool

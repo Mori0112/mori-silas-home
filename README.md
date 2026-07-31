@@ -1,9 +1,9 @@
 # Mori & Silas
 
 Mori & Silas is a private React and FastAPI prototype. The backend includes a
-versioned SQLite data foundation plus server-backed session and message APIs.
-The current chat endpoint still returns a fixed reply; it does not connect to a
-real model or save `/api/chat` requests.
+versioned SQLite data foundation plus server-backed session, message, and
+synchronized-setting APIs. The current chat endpoint still returns a fixed
+reply; it does not connect to a real model or save `/api/chat` requests.
 
 ## Requirements
 
@@ -162,9 +162,11 @@ The tests use Python's standard library and temporary SQLite files. They cover
 the API contract, strict application startup, fresh and repeated migrations,
 applied-history gaps, checksum rejection, transaction rollback, concurrent
 migration locking, safe atomic backup and restore, message idempotency,
-payload-conflict rejection, references, soft deletion, and stable cursor
-pagination. They do not use real configuration, a real chat database, an
-external model, or a running server.
+payload-conflict rejection, references, soft deletion, stable cursor
+pagination, setting defaults and validation, optimistic version conflicts,
+corrupt-setting failure behavior, and repeated concurrent setting writes. They
+do not use real configuration, a real chat database, an external model, or a
+running server.
 
 ## Files that must not be committed
 
@@ -183,8 +185,9 @@ generated or secret files while allowing safe example templates.
 
 ## Current API
 
-The current server-backed scope is stage 2B-1. Synchronized settings remain
-stage 2B-2, and front-end Repository integration remains stage 2B-3.
+The current server-backed scope includes the stage 2B-2 synchronized-setting
+backend. Front-end Repository integration remains stage 2B-3, so the browser
+does not call the setting endpoints yet.
 
 ```text
 GET /api/health
@@ -193,6 +196,8 @@ GET /api/sessions
 GET /api/sessions/{session_id}/messages
 POST /api/sessions/{session_id}/messages
 DELETE /api/sessions/{session_id}/messages/{message_id}
+GET /api/sessions/{session_id}/settings
+PATCH /api/sessions/{session_id}/settings/{key}
 ```
 
 `POST /api/chat` currently accepts a JSON object with a string `message` field
@@ -224,3 +229,16 @@ Message listing returns the latest page in display order and uses an opaque,
 versioned Base64URL cursor to fetch older pages. Deletion is soft, scoped to the
 session, and idempotent. The fixed-reply `/api/chat` endpoint still does not
 store messages or call a model.
+
+The setting API exposes only `remark`, `backgroundId`, `nudgeSuffix`, `muted`,
+`aiStatus`, `userStatus`, and `userCustomStatus`, in that fixed order. Missing
+rows are returned as effective defaults with version `0` and are not inserted by
+GET. PATCH validates and normalizes one key at a time, requires an
+`expected_version`, and writes under `BEGIN IMMEDIATE`. An effective no-op is a
+safe replay even with a stale expected version; a different stale value returns
+`409 SETTING_VERSION_CONFLICT`. Corrupt stored values and SQLite failures fail
+closed as private `503 DATASTORE_UNAVAILABLE` responses.
+
+`customBackground`, `backgroundAttachmentId`, `backgroundId = "custom"`,
+drafts, generation recovery, ritual state, recent welcomes, attachments, and
+old `localStorage` import are intentionally outside stage 2B-2.

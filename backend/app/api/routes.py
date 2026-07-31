@@ -13,6 +13,15 @@ from ..db.repositories import (
     ReplyTargetNotFoundError,
     ReplyTargetSessionMismatchError,
     SessionRepository,
+    SettingRepository,
+    SettingVersionConflictError,
+)
+from ..settings_contract import (
+    InvalidSettingValueError,
+    InvalidSettingValueTypeError,
+    InvalidStoredSettingError,
+    UnsupportedSettingKeyError,
+    setting_definition,
 )
 from ..schemas import ApiResponse
 from .cursor import CursorError, decode_message_cursor, encode_message_cursor
@@ -26,6 +35,10 @@ from .models import (
     MessageTombstoneData,
     SessionData,
     SessionListData,
+    SettingData,
+    SettingListData,
+    SettingUpdateData,
+    SettingUpdateRequest,
 )
 
 
@@ -49,6 +62,10 @@ def _require_session(
 
 def _message_data(record) -> MessageData:
     return MessageData.model_validate(record)
+
+
+def _setting_data(record) -> SettingData:
+    return SettingData.model_validate(record)
 
 
 @router.get("/sessions", response_model=ApiResponse[SessionListData])
@@ -208,5 +225,94 @@ def delete_message(
             session_id=deleted.session_id,
             deleted_at_ms=deleted.deleted_at_ms,
             delete_reason=deleted.delete_reason,
+        ),
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/settings",
+    response_model=ApiResponse[SettingListData],
+)
+def list_settings(
+    session_id: UUID,
+    connection: Database,
+) -> ApiResponse[SettingListData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    try:
+        records = SettingRepository(connection).list_for_session(
+            resolved_session_id
+        )
+    except InvalidStoredSettingError as error:
+        raise ApiProblem(
+            status_code=503,
+            code="DATASTORE_UNAVAILABLE",
+            message="数据存储暂时不可用。",
+        ) from error
+    return ApiResponse(
+        ok=True,
+        data=SettingListData(
+            items=[_setting_data(record) for record in records],
+        ),
+    )
+
+
+@router.patch(
+    "/sessions/{session_id}/settings/{key}",
+    response_model=ApiResponse[SettingUpdateData],
+)
+def update_setting(
+    session_id: UUID,
+    key: str,
+    payload: SettingUpdateRequest,
+    connection: Database,
+) -> ApiResponse[SettingUpdateData]:
+    try:
+        setting_definition(key)
+    except UnsupportedSettingKeyError as error:
+        raise ApiProblem(
+            status_code=400,
+            code="SETTING_KEY_NOT_SUPPORTED",
+            message="该设置项不支持同步。",
+        ) from error
+
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    try:
+        result = SettingRepository(connection).update(
+            resolved_session_id,
+            key,
+            payload.value,
+            expected_version=payload.expected_version,
+        )
+    except InvalidSettingValueTypeError as error:
+        raise ApiProblem(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="请求参数无效。",
+        ) from error
+    except InvalidSettingValueError as error:
+        raise ApiProblem(
+            status_code=422,
+            code="INVALID_SETTING_VALUE",
+            message="设置值无效。",
+        ) from error
+    except SettingVersionConflictError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="SETTING_VERSION_CONFLICT",
+            message="设置已在其他位置更新。",
+        ) from error
+    except InvalidStoredSettingError as error:
+        raise ApiProblem(
+            status_code=503,
+            code="DATASTORE_UNAVAILABLE",
+            message="数据存储暂时不可用。",
+        ) from error
+    return ApiResponse(
+        ok=True,
+        data=SettingUpdateData(
+            setting=_setting_data(result.setting),
+            changed=result.changed,
         ),
     )

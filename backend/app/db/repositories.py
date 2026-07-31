@@ -7,6 +7,18 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from ..settings_contract import (
+    SQLITE_MAX_INTEGER,
+    SETTING_KEYS,
+    InvalidStoredSettingError,
+    SettingValue,
+    UnsupportedSettingKeyError,
+    default_setting_value,
+    normalize_setting_value,
+    parse_stored_setting_value,
+    serialize_setting_value,
+    setting_definition,
+)
 from .connection import immediate_transaction
 
 
@@ -30,6 +42,10 @@ class ReplyTargetNotFoundError(ValueError):
 
 class ReplyTargetSessionMismatchError(ValueError):
     """Raised when a referenced message belongs to another session."""
+
+
+class SettingVersionConflictError(ValueError):
+    """Raised when a changed setting is written against a stale version."""
 
 
 @dataclass(frozen=True)
@@ -70,6 +86,22 @@ class MessageCreateResult:
     replayed: bool
 
 
+@dataclass(frozen=True)
+class SettingRecord:
+    session_id: str
+    key: str
+    value: SettingValue
+    version: int
+    updated_at_ms: int | None
+    persisted: bool
+
+
+@dataclass(frozen=True)
+class SettingUpdateResult:
+    setting: SettingRecord
+    changed: bool
+
+
 def _now_ms() -> int:
     return int(time.time() * 1_000)
 
@@ -108,6 +140,44 @@ def _message_from_row(row: sqlite3.Row) -> MessageRecord:
         recalled_at_ms=row["recalled_at_ms"],
         deleted_at_ms=row["deleted_at_ms"],
         delete_reason=row["delete_reason"],
+    )
+
+
+def _setting_from_row(row: sqlite3.Row) -> SettingRecord:
+    key = row["key"]
+    try:
+        setting_definition(key)
+        value = parse_stored_setting_value(key, row["value_json"])
+    except (TypeError, UnsupportedSettingKeyError) as error:
+        raise InvalidStoredSettingError("Stored setting key is invalid.") from error
+
+    version = row["version"]
+    updated_at_ms = row["updated_at_ms"]
+    if (
+        type(version) is not int
+        or not 1 <= version <= SQLITE_MAX_INTEGER
+        or type(updated_at_ms) is not int
+        or not 0 <= updated_at_ms <= SQLITE_MAX_INTEGER
+    ):
+        raise InvalidStoredSettingError("Stored setting metadata is invalid.")
+    return SettingRecord(
+        session_id=row["session_id"],
+        key=key,
+        value=value,
+        version=version,
+        updated_at_ms=updated_at_ms,
+        persisted=True,
+    )
+
+
+def _default_setting_record(session_id: str, key: str) -> SettingRecord:
+    return SettingRecord(
+        session_id=session_id,
+        key=key,
+        value=default_setting_value(key),
+        version=0,
+        updated_at_ms=None,
+        persisted=False,
     )
 
 
@@ -191,6 +261,134 @@ class SessionRepository:
             """
         ).fetchall()
         return tuple(_session_from_row(row) for row in rows)
+
+
+class SettingRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def list_for_session(self, session_id: str) -> tuple[SettingRecord, ...]:
+        placeholders = ", ".join("?" for _ in SETTING_KEYS)
+        rows = self.connection.execute(
+            f"""
+            SELECT session_id, key, value_json, version, updated_at_ms
+            FROM session_settings
+            WHERE session_id = ? AND key IN ({placeholders})
+            """,
+            (session_id, *SETTING_KEYS),
+        ).fetchall()
+        stored = {row["key"]: _setting_from_row(row) for row in rows}
+        return tuple(
+            stored.get(key, _default_setting_record(session_id, key))
+            for key in SETTING_KEYS
+        )
+
+    def get(self, session_id: str, key: str) -> SettingRecord:
+        setting_definition(key)
+        row = self.connection.execute(
+            """
+            SELECT session_id, key, value_json, version, updated_at_ms
+            FROM session_settings
+            WHERE session_id = ? AND key = ?
+            """,
+            (session_id, key),
+        ).fetchone()
+        return (
+            _default_setting_record(session_id, key)
+            if row is None
+            else _setting_from_row(row)
+        )
+
+    def update(
+        self,
+        session_id: str,
+        key: str,
+        value: object,
+        *,
+        expected_version: int,
+        updated_at_ms: int | None = None,
+    ) -> SettingUpdateResult:
+        if (
+            type(expected_version) is not int
+            or not 0 <= expected_version <= SQLITE_MAX_INTEGER
+        ):
+            raise ValueError("expected_version is outside the SQLite integer range.")
+
+        with immediate_transaction(self.connection):
+            normalized = normalize_setting_value(key, value)
+            row = self.connection.execute(
+                """
+                SELECT session_id, key, value_json, version, updated_at_ms
+                FROM session_settings
+                WHERE session_id = ? AND key = ?
+                """,
+                (session_id, key),
+            ).fetchone()
+            current = (
+                _default_setting_record(session_id, key)
+                if row is None
+                else _setting_from_row(row)
+            )
+
+            if normalized == current.value:
+                return SettingUpdateResult(setting=current, changed=False)
+            if expected_version != current.version:
+                raise SettingVersionConflictError(
+                    "Setting version does not match the stored version."
+                )
+
+            timestamp = _now_ms() if updated_at_ms is None else updated_at_ms
+            if type(timestamp) is not int or not 0 <= timestamp <= SQLITE_MAX_INTEGER:
+                raise ValueError("updated_at_ms is outside the SQLite integer range.")
+            if current.updated_at_ms is not None and timestamp <= current.updated_at_ms:
+                if current.updated_at_ms == SQLITE_MAX_INTEGER:
+                    raise InvalidStoredSettingError(
+                        "Stored setting timestamp cannot advance."
+                    )
+                timestamp = current.updated_at_ms + 1
+
+            next_version = current.version + 1
+            if next_version > SQLITE_MAX_INTEGER:
+                raise InvalidStoredSettingError(
+                    "Stored setting version cannot advance."
+                )
+            encoded = serialize_setting_value(key, normalized)
+            if row is None:
+                self.connection.execute(
+                    """
+                    INSERT INTO session_settings (
+                        session_id,
+                        key,
+                        value_json,
+                        version,
+                        updated_at_ms
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (session_id, key, encoded, next_version, timestamp),
+                )
+            else:
+                self.connection.execute(
+                    """
+                    UPDATE session_settings
+                    SET value_json = ?,
+                        version = ?,
+                        updated_at_ms = ?
+                    WHERE session_id = ? AND key = ?
+                    """,
+                    (encoded, next_version, timestamp, session_id, key),
+                )
+            written = self.connection.execute(
+                """
+                SELECT session_id, key, value_json, version, updated_at_ms
+                FROM session_settings
+                WHERE session_id = ? AND key = ?
+                """,
+                (session_id, key),
+            ).fetchone()
+            if written is None:
+                raise RuntimeError("Setting update did not produce a row.")
+            setting = _setting_from_row(written)
+        return SettingUpdateResult(setting=setting, changed=True)
 
 
 class MessageRepository:

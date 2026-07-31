@@ -32,8 +32,8 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         result = initialize_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (1,))
-        self.assertEqual(result.current_version, 1)
+        self.assertEqual(result.applied_versions, (1, 2))
+        self.assertEqual(result.current_version, 2)
 
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
@@ -60,7 +60,7 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         self.assertEqual(
             tables,
-            {"schema_migrations", "sessions", "messages"},
+            {"schema_migrations", "sessions", "messages", "session_settings"},
         )
         self.assertTrue(
             {
@@ -75,15 +75,19 @@ class DatabaseMigrationTests(unittest.TestCase):
             connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
             1,
         )
-        migration_record = connection.execute(
+        migration_records = connection.execute(
             """
             SELECT version, name
             FROM schema_migrations
+            ORDER BY version
             """
-        ).fetchone()
+        ).fetchall()
         self.assertEqual(
-            (migration_record["version"], migration_record["name"]),
-            (1, "initial"),
+            [
+                (record["version"], record["name"])
+                for record in migration_records
+            ],
+            [(1, "initial"), (2, "session_settings")],
         )
         self.assertEqual(
             connection.execute("PRAGMA foreign_keys").fetchone()[0],
@@ -98,17 +102,117 @@ class DatabaseMigrationTests(unittest.TestCase):
         first = initialize_database(self.database_path)
         second = initialize_database(self.database_path)
 
-        self.assertEqual(first.applied_versions, (1,))
+        self.assertEqual(first.applied_versions, (1, 2))
         self.assertEqual(second.applied_versions, ())
 
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0],
-            1,
+            2,
         )
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
+            1,
+        )
+
+    def test_database_at_0001_upgrades_without_changing_existing_data(self) -> None:
+        initial_only = self.root / "initial-only"
+        initial_only.mkdir()
+        shutil.copy2(
+            MIGRATIONS_DIR / "0001_initial.sql",
+            initial_only / "0001_initial.sql",
+        )
+        initialize_database(self.database_path, migrations_dir=initial_only)
+
+        connection = connect_database(self.database_path)
+        try:
+            session_id = connection.execute(
+                "SELECT id FROM sessions"
+            ).fetchone()[0]
+            connection.execute(
+                """
+                INSERT INTO messages (
+                    id,
+                    session_id,
+                    role,
+                    type,
+                    content,
+                    status,
+                    created_at_ms,
+                    updated_at_ms
+                ) VALUES ('preserved-message', ?, 'mori', 'text', '保留', 'sent', 1, 1)
+                """,
+                (session_id,),
+            )
+        finally:
+            connection.close()
+
+        result = upgrade_database(self.database_path)
+
+        self.assertEqual(result.applied_versions, (2,))
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            connection.execute(
+                "SELECT content FROM messages WHERE id = 'preserved-message'"
+            ).fetchone()[0],
+            "保留",
+        )
+        self.assertIsNotNone(
+            connection.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'session_settings'
+                """
+            ).fetchone()
+        )
+
+    def test_failed_0002_migration_rolls_back_table_and_record(self) -> None:
+        initial_only = self.root / "initial-only"
+        initial_only.mkdir()
+        shutil.copy2(
+            MIGRATIONS_DIR / "0001_initial.sql",
+            initial_only / "0001_initial.sql",
+        )
+        initialize_database(self.database_path, migrations_dir=initial_only)
+
+        broken = self.root / "broken-0002"
+        shutil.copytree(initial_only, broken)
+        (broken / "0002_session_settings.sql").write_text(
+            """
+            CREATE TABLE session_settings (id INTEGER PRIMARY KEY);
+            INSERT INTO table_that_does_not_exist (id) VALUES (1);
+            """,
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(
+            MigrationError,
+            "0002_session_settings failed",
+        ):
+            upgrade_database(self.database_path, migrations_dir=broken)
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertIsNone(
+            connection.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'session_settings'
+                """
+            ).fetchone()
+        )
+        self.assertEqual(
+            connection.execute(
+                "SELECT MAX(version) FROM schema_migrations"
+            ).fetchone()[0],
             1,
         )
 
@@ -117,9 +221,9 @@ class DatabaseMigrationTests(unittest.TestCase):
         shutil.copytree(MIGRATIONS_DIR, migrations)
         initialize_database(self.database_path, migrations_dir=migrations)
 
-        initial = migrations / "0001_initial.sql"
-        initial.write_text(
-            initial.read_text(encoding="utf-8") + "\n-- changed after apply\n",
+        settings = migrations / "0002_session_settings.sql"
+        settings.write_text(
+            settings.read_text(encoding="utf-8") + "\n-- changed after apply\n",
             encoding="utf-8",
         )
 
@@ -130,15 +234,15 @@ class DatabaseMigrationTests(unittest.TestCase):
         migrations = self.root / "migrations"
         shutil.copytree(MIGRATIONS_DIR, migrations)
         initialize_database(self.database_path, migrations_dir=migrations)
-        (migrations / "0002_missing.sql").write_text(
+        (migrations / "0003_missing.sql").write_text(
             "CREATE TABLE missing_version_was_run (id INTEGER PRIMARY KEY);\n",
             encoding="utf-8",
         )
-        (migrations / "0003_recorded.sql").write_text(
+        (migrations / "0004_recorded.sql").write_text(
             "CREATE TABLE recorded_version (id INTEGER PRIMARY KEY);\n",
             encoding="utf-8",
         )
-        third = load_migrations(migrations)[2]
+        fourth = load_migrations(migrations)[3]
 
         connection = connect_database(self.database_path)
         try:
@@ -151,7 +255,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                     applied_at_ms
                 ) VALUES (?, ?, ?, ?)
                 """,
-                (third.version, third.name, third.checksum, 3),
+                (fourth.version, fourth.name, fourth.checksum, 4),
             )
         finally:
             connection.close()
@@ -171,7 +275,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                     "SELECT version FROM schema_migrations ORDER BY version"
                 )
             ],
-            [1, 3],
+            [1, 2, 4],
         )
         self.assertIsNone(
             connection.execute(
@@ -187,10 +291,6 @@ class DatabaseMigrationTests(unittest.TestCase):
         migrations = self.root / "migrations"
         shutil.copytree(MIGRATIONS_DIR, migrations)
         initialize_database(self.database_path, migrations_dir=migrations)
-        (migrations / "0002_second.sql").write_text(
-            "CREATE TABLE second_version (id INTEGER PRIMARY KEY);\n",
-            encoding="utf-8",
-        )
         second = load_migrations(migrations)[1]
 
         connection = connect_database(self.database_path)
@@ -232,7 +332,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         migrations = self.root / "migrations"
         shutil.copytree(MIGRATIONS_DIR, migrations)
         initialize_database(self.database_path, migrations_dir=migrations)
-        (migrations / "0002_second.sql").write_text(
+        (migrations / "0003_third.sql").write_text(
             "CREATE TABLE second_version (id INTEGER PRIMARY KEY);\n",
             encoding="utf-8",
         )
@@ -240,7 +340,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         result = upgrade_database(self.database_path, migrations_dir=migrations)
         repeated = upgrade_database(self.database_path, migrations_dir=migrations)
 
-        self.assertEqual(result.applied_versions, (2,))
+        self.assertEqual(result.applied_versions, (3,))
         self.assertEqual(repeated.applied_versions, ())
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
@@ -251,7 +351,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                     "SELECT version FROM schema_migrations ORDER BY version"
                 )
             ],
-            [1, 2],
+            [1, 2, 3],
         )
         self.assertIsNotNone(
             connection.execute(
@@ -267,7 +367,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         migrations = self.root / "migrations"
         shutil.copytree(MIGRATIONS_DIR, migrations)
         initialize_database(self.database_path, migrations_dir=migrations)
-        (migrations / "0002_broken.sql").write_text(
+        (migrations / "0003_broken.sql").write_text(
             """
             CREATE TABLE should_rollback (id INTEGER PRIMARY KEY);
             INSERT INTO table_that_does_not_exist (id) VALUES (1);
@@ -275,7 +375,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        with self.assertRaisesRegex(MigrationError, "0002_broken failed"):
+        with self.assertRaisesRegex(MigrationError, "0003_broken failed"):
             upgrade_database(self.database_path, migrations_dir=migrations)
 
         connection = connect_database(self.database_path)
@@ -293,7 +393,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             connection.execute(
                 "SELECT MAX(version) FROM schema_migrations"
             ).fetchone()[0],
-            1,
+            2,
         )
 
     def test_failed_initial_migration_rolls_back_every_initial_table(self) -> None:
@@ -338,12 +438,12 @@ class DatabaseMigrationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(lambda _: run_upgrade(), range(2)))
 
-        self.assertEqual(sorted(results), [(), (1,)])
+        self.assertEqual(sorted(results), [(), (1, 2)])
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0],
-            1,
+            2,
         )
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
@@ -471,7 +571,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             )
 
         self.assertEqual(exit_code, 0)
-        self.assertIn("version 0001", output.getvalue())
+        self.assertIn("version 0002", output.getvalue())
         self.assertTrue(self.database_path.exists())
 
 

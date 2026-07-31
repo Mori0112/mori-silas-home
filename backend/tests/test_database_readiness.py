@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 from app.api.database import DatastoreNotReadyError
 from app.db.connection import connect_database
-from app.db.migrator import initialize_database, upgrade_database
+from app.db.migrator import MIGRATIONS_DIR, initialize_database, upgrade_database
 from app.main import create_app
 
 
@@ -32,6 +33,40 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(DatastoreNotReadyError):
             async with app.router.lifespan_context(app):
                 self.fail("startup should not succeed")
+
+    async def test_startup_rejects_database_still_at_0001_without_upgrading(
+        self,
+    ) -> None:
+        initial_only = Path(self.temporary_directory.name) / "initial-only"
+        initial_only.mkdir()
+        shutil.copy2(
+            MIGRATIONS_DIR / "0001_initial.sql",
+            initial_only / "0001_initial.sql",
+        )
+        initialize_database(self.database_path, migrations_dir=initial_only)
+        app = create_app(self.database_path)
+
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute(
+                "SELECT MAX(version) FROM schema_migrations"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertIsNone(
+            connection.execute(
+                """
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'session_settings'
+                """
+            ).fetchone()
+        )
 
     async def test_startup_rejects_a_database_without_the_default_session(self) -> None:
         upgrade_database(self.database_path)
@@ -74,7 +109,7 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO schema_migrations (
                     version, name, checksum, applied_at_ms
-                ) VALUES (2, 'unknown', 'unknown', 2)
+                ) VALUES (3, 'unknown', 'unknown', 3)
                 """
             )
         finally:
