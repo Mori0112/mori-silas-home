@@ -121,8 +121,11 @@ def default_setting_value(key: str) -> SettingValue:
     return setting_definition(key).default
 
 
-def _contains_control_character(value: str) -> bool:
-    return any(unicodedata.category(character) == "Cc" for character in value)
+def _contains_disallowed_single_line_character(value: str) -> bool:
+    return any(
+        unicodedata.category(character) in {"Cc", "Zl", "Zp"}
+        for character in value
+    )
 
 
 def normalize_setting_value(key: str, value: object) -> SettingValue:
@@ -136,8 +139,10 @@ def normalize_setting_value(key: str, value: object) -> SettingValue:
 
     if type(value) is not str:
         raise InvalidSettingValueTypeError("Setting value must be a string.")
-    if _contains_control_character(value):
-        raise InvalidSettingValueError("Setting value contains a control character.")
+    if _contains_disallowed_single_line_character(value):
+        raise InvalidSettingValueError(
+            "Setting value contains a control or line-separator character."
+        )
 
     normalized = value.strip() if definition.strip else value
     if (

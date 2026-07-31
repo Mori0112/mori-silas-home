@@ -56,7 +56,7 @@ class SettingRepositoryTests(unittest.TestCase):
 
     def test_all_whitelisted_settings_round_trip_valid_values(self) -> None:
         values = {
-            "remark": ("  沈砚  ", "沈砚"),
+            "remark": ("  沈砚 👨‍👩‍👧‍👦  ", "沈砚 👨‍👩‍👧‍👦"),
             "backgroundId": ("linen", "linen"),
             "nudgeSuffix": ("  碰了碰你  ", "碰了碰你"),
             "muted": (True, True),
@@ -213,6 +213,55 @@ class SettingRepositoryTests(unittest.TestCase):
                         value,
                         expected_version=0,
                     )
+        self.assertEqual(self.setting_row_count(), 0)
+
+    def test_unicode_line_separators_are_rejected_before_writing(self) -> None:
+        cases = (
+            ("remark", "saved remark", "private\u2028value", "U+2028"),
+            (
+                "nudgeSuffix",
+                "saved suffix",
+                "private\u2029value",
+                "U+2029",
+            ),
+        )
+        for key, saved_value, invalid_value, codepoint in cases:
+            with self.subTest(key=key, codepoint=codepoint):
+                with self.assertRaises(InvalidSettingValueError):
+                    self.repository.update(
+                        self.session_id,
+                        key,
+                        invalid_value,
+                        expected_version=0,
+                    )
+                self.assertEqual(self.setting_row_count(), 0)
+
+                saved = self.repository.update(
+                    self.session_id,
+                    key,
+                    saved_value,
+                    expected_version=0,
+                    updated_at_ms=100,
+                ).setting
+                with self.assertRaises(InvalidSettingValueError):
+                    self.repository.update(
+                        self.session_id,
+                        key,
+                        invalid_value,
+                        expected_version=1,
+                        updated_at_ms=200,
+                    )
+                self.assertEqual(
+                    self.repository.get(self.session_id, key),
+                    saved,
+                )
+                self.connection.execute(
+                    """
+                    DELETE FROM session_settings
+                    WHERE session_id = ? AND key = ?
+                    """,
+                    (self.session_id, key),
+                )
         self.assertEqual(self.setting_row_count(), 0)
 
     def test_corrupt_json_type_enum_version_and_time_fail_closed(self) -> None:

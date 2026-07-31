@@ -109,7 +109,7 @@ class SettingApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_enum_and_string_boundary_is_accepted(self) -> None:
         values_by_key = {
-            "remark": ("", "x" * 64, "中文 emoji 🙂"),
+            "remark": ("", "x" * 64, "中文 emoji 👨‍👩‍👧‍👦"),
             "backgroundId": SETTING_DEFINITIONS[1].allowed_values,
             "nudgeSuffix": ("", "x" * 64, "拍了拍你 🙂"),
             "muted": (False, True),
@@ -219,6 +219,67 @@ class SettingApiTests(unittest.IsolatedAsyncioTestCase):
                     "INVALID_SETTING_VALUE",
                 )
                 self.assertNotIn(value, str(response))
+
+    async def test_unicode_line_separators_return_private_invalid_value(
+        self,
+    ) -> None:
+        cases = (
+            ("remark", "saved remark", "private\u2028value", "U+2028"),
+            (
+                "nudgeSuffix",
+                "saved suffix",
+                "private\u2029value",
+                "U+2029",
+            ),
+        )
+        for key, saved_value, invalid_value, codepoint in cases:
+            with self.subTest(key=key, codepoint=codepoint):
+                status, response = await self.patch(key, invalid_value)
+                self.assertEqual(status, 422)
+                self.assertEqual(
+                    error_code(response),
+                    "INVALID_SETTING_VALUE",
+                )
+                self.assertNotIn(invalid_value, str(response))
+                self.assertEqual(self.row_count(), 0)
+
+                saved_status, saved_response = await self.patch(
+                    key,
+                    saved_value,
+                )
+                self.assertEqual(saved_status, 200)
+                saved_setting = saved_response["data"]["setting"]
+
+                status, response = await self.patch(key, invalid_value, 1)
+                self.assertEqual(status, 422)
+                self.assertEqual(
+                    error_code(response),
+                    "INVALID_SETTING_VALUE",
+                )
+                self.assertNotIn(invalid_value, str(response))
+
+                connection = connect_database(self.database_path)
+                try:
+                    stored = SettingRepository(connection).get(
+                        self.session_id,
+                        key,
+                    )
+                    self.assertEqual(stored.value, saved_setting["value"])
+                    self.assertEqual(stored.version, saved_setting["version"])
+                    self.assertEqual(
+                        stored.updated_at_ms,
+                        saved_setting["updated_at_ms"],
+                    )
+                    connection.execute(
+                        """
+                        DELETE FROM session_settings
+                        WHERE session_id = ? AND key = ?
+                        """,
+                        (self.session_id, key),
+                    )
+                finally:
+                    connection.close()
+        self.assertEqual(self.row_count(), 0)
 
     async def test_same_value_retry_succeeds_even_with_stale_version(self) -> None:
         first_status, first = await self.patch("remark", "沈砚", 0)
