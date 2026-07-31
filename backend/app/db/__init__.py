@@ -7,6 +7,8 @@ from .repositories import (
     MessageIdempotencyConflictError,
     MessageRepository,
     SessionRepository,
+    SettingRepository,
+    SettingVersionConflictError,
 )
 
 __all__ = [
@@ -14,6 +16,8 @@ __all__ = [
     "MessageIdempotencyConflictError",
     "MessageRepository",
     "SessionRepository",
+    "SettingRepository",
+    "SettingVersionConflictError",
     "backup_database",
     "connect_database",
     "database_path_from_env",
