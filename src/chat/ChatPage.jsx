@@ -29,6 +29,7 @@ export default function ChatPage({ onBackHome }) {
         onRetrySettings={chat.retrySettings}
         onSaveSetting={chat.saveSetting}
         onRetrySetting={chat.retrySetting}
+        onRetryCustomStatus={chat.retryCustomStatus}
         onSaveCustomStatus={chat.saveCustomStatus}
         onSelectUserStatus={chat.selectUserStatus}
         onClearUserStatus={chat.clearCurrentUserStatus}

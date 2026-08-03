@@ -1410,8 +1410,14 @@ input {
   cursor: default;
 }
 
-.info-menu-row:hover {
+.info-menu-row:hover:not(:disabled):not(.is-disabled) {
   background: rgba(255, 255, 255, 0.28);
+}
+
+.info-menu-row:disabled,
+.info-menu-row-static.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
 }
 
 .info-menu-icon {

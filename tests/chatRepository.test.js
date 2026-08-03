@@ -126,6 +126,27 @@ test('settings GET strictly validates value, version, time and persistence types
   }
 });
 
+test('settings GET preserves legal FEFF and ZWJ but rejects unnormalized ordinary boundary spaces', async () => {
+  const legalTransport = async (path) => {
+    if (path === '/api/sessions') return success({ default_session_id: SESSION_ID, items: [] });
+    return success({ items: settingItems({ remark: '\ufeff合法', userCustomStatus: '👩‍💻' }) });
+  };
+  const legalRepository = createChatRepository({ transport: legalTransport, browserRepository: browserRepositoryStub() });
+  const legalResult = await legalRepository.initialize();
+
+  assert.equal(legalResult.ok, true);
+  assert.equal(legalResult.settings[0].value, '\ufeff合法');
+  assert.equal(legalResult.settings[6].value, '👩‍💻');
+
+  const spacedTransport = async (path) => {
+    if (path === '/api/sessions') return success({ default_session_id: SESSION_ID, items: [] });
+    return success({ items: settingItems({ remark: ' 普通空格 ' }) });
+  };
+  const spacedRepository = createChatRepository({ transport: spacedTransport, browserRepository: browserRepositoryStub() });
+  const spacedResult = await spacedRepository.initialize();
+  assert.equal(spacedResult.kind, 'contract_error');
+});
+
 test('saveSetting sends the current expected version and adopts only the server result', async () => {
   const calls = [];
   const transport = async (path, options) => {
@@ -154,6 +175,41 @@ test('saveSetting sends the current expected version and adopts only the server 
   assert.equal(patch[0], `/api/sessions/${SESSION_ID}/settings/remark`);
   assert.equal(patch[1].method, 'PATCH');
   assert.deepEqual(JSON.parse(patch[1].body), { value: '  候选值  ', expected_version: 3 });
+});
+
+test('PATCH preserves FEFF, ZWJ and ordinary boundary spaces for server normalization', async () => {
+  const candidates = [
+    ['\ufeff合法\ufeff', '\ufeff合法\ufeff'],
+    ['👩‍💻', '👩‍💻'],
+    ['  普通空格  ', '普通空格'],
+  ];
+
+  for (const [candidate, canonical] of candidates) {
+    const calls = [];
+    const transport = async (path, options) => {
+      calls.push([path, options]);
+      if (path === '/api/sessions') return success({ default_session_id: SESSION_ID, items: [] });
+      if (options.method === 'GET') return success({ items: settingItems() });
+      return success({
+        changed: true,
+        setting: {
+          key: 'remark',
+          value: canonical,
+          version: 1,
+          updated_at_ms: 123,
+          persisted: true,
+        },
+      });
+    };
+    const repository = createChatRepository({ transport, browserRepository: browserRepositoryStub() });
+    await repository.initialize();
+
+    const result = await repository.saveSetting('remark', candidate, 0);
+
+    assert.equal(result.ok, true);
+    assert.equal(result.setting.value, canonical);
+    assert.equal(JSON.parse(calls.at(-1)[1].body).value, candidate);
+  }
 });
 
 test('custom background values are rejected before transport', async () => {

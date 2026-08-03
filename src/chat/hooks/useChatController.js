@@ -7,6 +7,7 @@ import {
   clearUserStatus,
   createPerKeySaveLock,
   mergeConfirmedSettings,
+  retryCustomStatusSequence,
   saveCustomStatusSequence,
   saveSelectedUserStatus,
   settingErrorMessage,
@@ -222,6 +223,12 @@ export default function useChatController({ repository = chatRepository, provide
     if (candidate === undefined) return { ok: false, kind: 'not_retryable' };
     return saveSetting(key, candidate);
   };
+
+  const retryCustomStatus = (failedKey) => retryCustomStatusSequence(
+    failedKey,
+    settingStates[failedKey]?.candidate,
+    saveSetting,
+  );
 
   const saveCustomStatus = (value) => saveCustomStatusSequence(value, saveSetting);
   const selectUserStatus = (value) => saveSelectedUserStatus(value, saveSetting);
@@ -538,6 +545,7 @@ export default function useChatController({ repository = chatRepository, provide
     retrySettings: initializeSettings,
     saveSetting,
     retrySetting,
+    retryCustomStatus,
     saveCustomStatus,
     selectUserStatus,
     clearCurrentUserStatus,

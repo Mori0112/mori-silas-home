@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import {
   clearUserStatus,
   createPerKeySaveLock,
+  isSettingsEntryDisabled,
   mergeConfirmedSettings,
+  normalizeSettingString,
+  retryCustomStatusSequence,
   saveCustomStatusSequence,
   saveSelectedUserStatus,
   settingErrorMessage,
   settingValues,
   validateSettingCandidate,
   validateSettingList,
+  validateSettingRecord,
 } from '../src/chat/settingsState.js';
 
 function record(key, value, version) {
@@ -79,6 +83,31 @@ test('custom status reports a second-step failure without pretending atomic succ
   assert.deepEqual(calls, ['userCustomStatus', 'userStatus']);
 });
 
+test('retry after the first custom-status failure reruns the complete two-step workflow', async () => {
+  const calls = [];
+  const result = await retryCustomStatusSequence('userCustomStatus', '摸鱼中', async (key, value) => {
+    calls.push([key, value]);
+    return { ok: true };
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [
+    ['userCustomStatus', '摸鱼中'],
+    ['userStatus', '自定义'],
+  ]);
+});
+
+test('retry after the second custom-status failure retries only userStatus', async () => {
+  const calls = [];
+  const result = await retryCustomStatusSequence('userStatus', 'ignored', async (key, value) => {
+    calls.push([key, value]);
+    return { ok: true };
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [['userStatus', '自定义']]);
+});
+
 test('choosing custom only enters local editing and sends no PATCH', async () => {
   const calls = [];
   const result = await saveSelectedUserStatus('自定义', async (...args) => {
@@ -143,6 +172,27 @@ test('setting metadata must keep default and persisted states coherent', () => {
 test('candidate length follows server normalization before the limit', () => {
   assert.equal(validateSettingCandidate('remark', `  ${'x'.repeat(64)}  `), true);
   assert.equal(validateSettingCandidate('remark', `  ${'x'.repeat(65)}  `), false);
+});
+
+test('setting normalization uses Unicode White_Space without deleting legal format characters', () => {
+  const zwjEmoji = '👩‍💻';
+  assert.equal(normalizeSettingString('  普通空格  '), '普通空格');
+  assert.equal(normalizeSettingString('\u00a0窄边界\u3000'), '窄边界');
+  assert.equal(normalizeSettingString('\ufeff保留\ufeff'), '\ufeff保留\ufeff');
+  assert.equal(normalizeSettingString(zwjEmoji), zwjEmoji);
+  assert.equal(validateSettingCandidate('remark', '\ufeff'), true);
+  assert.equal(validateSettingCandidate('remark', zwjEmoji), true);
+  assert.ok(validateSettingRecord(record('remark', '\ufeff合法', 1), 'remark'));
+  assert.equal(validateSettingRecord(record('remark', ' 普通空格 ', 1), 'remark'), null);
+});
+
+test('settings entry availability keeps search and local backgrounds usable during degradation', () => {
+  for (const target of ['remark', 'status', 'nudge', 'muted']) {
+    assert.equal(isSettingsEntryDisabled(false, target), true);
+    assert.equal(isSettingsEntryDisabled(true, target), false);
+  }
+  assert.equal(isSettingsEntryDisabled(false, 'search'), false);
+  assert.equal(isSettingsEntryDisabled(false, 'background'), false);
 });
 
 test('a per-key save lock blocks only the same key', () => {

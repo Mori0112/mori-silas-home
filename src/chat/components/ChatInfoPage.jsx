@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import LineIcon from './LineIcon.jsx';
 import { BACKGROUND_PRESETS, DEFAULT_AI_NAME, USER_STATUS_OPTIONS } from '../chatTypes.js';
+import { isSettingsEntryDisabled } from '../settingsState.js';
 
 function PageShell({ title, onBack, children }) {
   return (
@@ -16,10 +17,13 @@ function PageShell({ title, onBack, children }) {
   );
 }
 
-function MenuRow({ icon, title, value, onClick, children }) {
+function MenuRow({ icon, title, value, onClick, disabled = false, children }) {
   if (children) {
     return (
-      <div className="info-menu-row info-menu-row-static">
+      <div
+        className={`info-menu-row info-menu-row-static${disabled ? ' is-disabled' : ''}`}
+        aria-disabled={disabled || undefined}
+      >
         <span className="info-menu-icon">
           <LineIcon name={icon} />
         </span>
@@ -30,7 +34,7 @@ function MenuRow({ icon, title, value, onClick, children }) {
   }
 
   return (
-    <button type="button" className="info-menu-row" onClick={onClick}>
+    <button type="button" className="info-menu-row" disabled={disabled} onClick={onClick}>
       <span className="info-menu-icon">
         <LineIcon name={icon} />
       </span>
@@ -85,6 +89,7 @@ export default function ChatInfoPage({
   onRetrySettings,
   onSaveSetting,
   onRetrySetting,
+  onRetryCustomStatus,
   onSaveCustomStatus,
   onSelectUserStatus,
   onClearUserStatus,
@@ -119,7 +124,7 @@ export default function ChatInfoPage({
 
   if (page === 'remark') {
     const saveRemark = async () => {
-      const result = await onSaveSetting('remark', remarkDraft.trim());
+      const result = await onSaveSetting('remark', remarkDraft);
       if (result.ok) setRemarkDirty(false);
     };
     return (
@@ -167,7 +172,11 @@ export default function ChatInfoPage({
       setEditingCustomStatus(false);
     };
     const saveCustomStatus = async () => {
-      const result = await onSaveCustomStatus(statusDraft.trim());
+      const result = await onSaveCustomStatus(statusDraft);
+      if (result.ok) setStatusDirty(false);
+    };
+    const retryCustomStatus = async (failedKey) => {
+      const result = await onRetryCustomStatus(failedKey);
       if (result.ok) setStatusDirty(false);
     };
 
@@ -205,8 +214,8 @@ export default function ChatInfoPage({
             <button type="button" className="setting-primary" disabled={!settingsReady || statusSaving} onClick={saveCustomStatus}>
               保存
             </button>
-            <SettingFeedback state={settingStates.userCustomStatus} onRetry={() => onRetrySetting('userCustomStatus')} />
-            <SettingFeedback state={settingStates.userStatus} onRetry={() => onRetrySetting('userStatus')} />
+            <SettingFeedback state={settingStates.userCustomStatus} onRetry={() => retryCustomStatus('userCustomStatus')} />
+            <SettingFeedback state={settingStates.userStatus} onRetry={() => retryCustomStatus('userStatus')} />
           </div>
         )}
         <div className="setting-panel">
@@ -324,12 +333,30 @@ export default function ChatInfoPage({
     <PageShell title="聊天信息" onBack={onBackChat}>
       {availability}
       <div className="info-menu-list">
-        <MenuRow icon="note" title="备注" value={aiName} onClick={() => onOpenPage('remark')} />
-        <MenuRow icon="user" title="我的状态" value={userStatus} onClick={() => onOpenPage('status')} />
+        <MenuRow
+          icon="note"
+          title="备注"
+          value={aiName}
+          disabled={isSettingsEntryDisabled(settingsReady, 'remark')}
+          onClick={() => onOpenPage('remark')}
+        />
+        <MenuRow
+          icon="user"
+          title="我的状态"
+          value={userStatus}
+          disabled={isSettingsEntryDisabled(settingsReady, 'status')}
+          onClick={() => onOpenPage('status')}
+        />
         <MenuRow icon="search" title="查找聊天记录" onClick={() => onOpenPage('search')} />
         <MenuRow icon="image" title="聊天背景" value={backgroundName} onClick={() => onOpenPage('background')} />
-        <MenuRow icon="heart" title="拍一拍设置" value={settings.nudgeSuffix || '默认'} onClick={() => onOpenPage('nudge')} />
-        <MenuRow icon="bell" title="消息免打扰">
+        <MenuRow
+          icon="heart"
+          title="拍一拍设置"
+          value={settings.nudgeSuffix || '默认'}
+          disabled={isSettingsEntryDisabled(settingsReady, 'nudge')}
+          onClick={() => onOpenPage('nudge')}
+        />
+        <MenuRow icon="bell" title="消息免打扰" disabled={isSettingsEntryDisabled(settingsReady, 'muted')}>
           <label className="info-row-switch" onClick={(event) => event.stopPropagation()}>
             <input
               type="checkbox"

@@ -15,6 +15,7 @@ export const SYNC_SETTING_DEFINITIONS = Object.freeze([
 export const SYNC_SETTING_KEYS = Object.freeze(SYNC_SETTING_DEFINITIONS.map(({ key }) => key));
 
 const DEFINITION_BY_KEY = new Map(SYNC_SETTING_DEFINITIONS.map((definition) => [definition.key, definition]));
+const BOUNDARY_WHITE_SPACE_PATTERN = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 function isValidInteger(value) {
   return Number.isSafeInteger(value) && value >= 0 && value <= SQLITE_MAX_INTEGER;
@@ -24,13 +25,17 @@ export function isSupportedSettingKey(key) {
   return DEFINITION_BY_KEY.has(key);
 }
 
+export function normalizeSettingString(value) {
+  return value.replace(BOUNDARY_WHITE_SPACE_PATTERN, '');
+}
+
 export function validateSettingCandidate(key, value) {
   const definition = DEFINITION_BY_KEY.get(key);
   if (!definition) return false;
   if (definition.kind === 'boolean') return typeof value === 'boolean';
   if (typeof value !== 'string') return false;
   if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return false;
-  const normalized = definition.strip ? value.trim() : value;
+  const normalized = definition.strip ? normalizeSettingString(value) : value;
   if (definition.values && !definition.values.includes(normalized)) return false;
   return definition.maxLength === undefined || [...normalized].length <= definition.maxLength;
 }
@@ -42,7 +47,7 @@ export function validateSettingRecord(record, expectedKey) {
   const definition = DEFINITION_BY_KEY.get(expectedKey);
   if (!definition) return null;
   if (!validateSettingCandidate(expectedKey, record.value)) return null;
-  if (definition.strip && record.value !== record.value.trim()) return null;
+  if (definition.strip && record.value !== normalizeSettingString(record.value)) return null;
   if (!isValidInteger(record.version)) return null;
   if (record.updated_at_ms !== null && !isValidInteger(record.updated_at_ms)) return null;
   if (typeof record.persisted !== 'boolean') return null;
@@ -103,6 +108,20 @@ export async function saveCustomStatusSequence(value, saveSetting) {
   return { ok: true, customResult, statusResult };
 }
 
+export async function retryCustomStatusSequence(failedKey, candidate, saveSetting) {
+  if (failedKey === 'userCustomStatus' && candidate !== undefined) {
+    return saveCustomStatusSequence(candidate, saveSetting);
+  }
+  if (failedKey === 'userStatus') {
+    const statusResult = await saveSetting('userStatus', '自定义');
+    if (!statusResult.ok) {
+      return { ok: false, failedKey: 'userStatus', result: statusResult };
+    }
+    return { ok: true, statusResult };
+  }
+  return { ok: false, kind: 'not_retryable' };
+}
+
 export function saveSelectedUserStatus(value, saveSetting) {
   if (value === '自定义') return Promise.resolve({ ok: true, kind: 'edit_custom' });
   return saveSetting('userStatus', value);
@@ -127,6 +146,10 @@ export function createPerKeySaveLock() {
       return lockedKeys.has(key);
     },
   };
+}
+
+export function isSettingsEntryDisabled(settingsReady, target) {
+  return settingsReady !== true && target !== 'search' && target !== 'background';
 }
 
 export function settingErrorMessage(kind) {

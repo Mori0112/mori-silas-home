@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadBackgroundOverlay, saveBackgroundOverlay } from '../src/chat/chatStorage.js';
 
-function installStorage(initial = {}) {
+function installStorage(initial = {}, { throwOnRead = false } = {}) {
   const values = new Map(Object.entries(initial));
   global.window = {
     localStorage: {
       getItem(key) {
+        if (throwOnRead) throw new Error('storage unavailable');
         return values.has(key) ? values.get(key) : null;
       },
       setItem(key, value) {
@@ -42,6 +43,30 @@ test('a dedicated overlay takes precedence over the legacy object', () => {
     'mori-silas-chat-background-overlay-v1': JSON.stringify({ enabled: false, customBackground: 'new' }),
   });
   assert.deepEqual(loadBackgroundOverlay(), { customBackground: 'new', enabled: false });
+});
+
+test('a corrupt dedicated overlay fails closed instead of reviving the legacy background', () => {
+  const legacy = JSON.stringify({ backgroundId: 'custom', customBackground: 'must-not-return' });
+  for (const dedicated of [
+    '{broken',
+    JSON.stringify([]),
+    JSON.stringify('wrong-shape'),
+    JSON.stringify({ enabled: true, customBackground: 42 }),
+  ]) {
+    const values = installStorage({
+      'mori-silas-chat-settings-v1': legacy,
+      'mori-silas-chat-background-overlay-v1': dedicated,
+    });
+
+    assert.deepEqual(loadBackgroundOverlay(), { customBackground: '', enabled: false });
+    assert.equal(values.get('mori-silas-chat-background-overlay-v1'), dedicated);
+    assert.equal(values.get('mori-silas-chat-settings-v1'), legacy);
+  }
+});
+
+test('unavailable storage fails closed because dedicated-key absence cannot be proven', () => {
+  installStorage({}, { throwOnRead: true });
+  assert.deepEqual(loadBackgroundOverlay(), { customBackground: '', enabled: false });
 });
 
 test('saving a background writes only the dedicated overlay key', () => {
