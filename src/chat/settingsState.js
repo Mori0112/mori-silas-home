@@ -131,6 +131,22 @@ export function clearUserStatus(saveSetting) {
   return saveSetting('userStatus', '在家');
 }
 
+export async function selectUserStatusFromEditor(value, selectUserStatus, setEditingCustomStatus) {
+  const result = await selectUserStatus(value);
+  if (result?.kind === 'edit_custom') {
+    setEditingCustomStatus(true);
+  } else if (result?.ok === true) {
+    setEditingCustomStatus(false);
+  }
+  return result;
+}
+
+export async function clearUserStatusFromEditor(clearCurrentUserStatus, setEditingCustomStatus) {
+  const result = await clearCurrentUserStatus();
+  if (result?.ok === true) setEditingCustomStatus(false);
+  return result;
+}
+
 export function createPerKeySaveLock() {
   const lockedKeys = new Set();
   return {

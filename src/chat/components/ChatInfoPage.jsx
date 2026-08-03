@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import LineIcon from './LineIcon.jsx';
 import { BACKGROUND_PRESETS, DEFAULT_AI_NAME, USER_STATUS_OPTIONS } from '../chatTypes.js';
-import { isSettingsEntryDisabled } from '../settingsState.js';
+import {
+  clearUserStatusFromEditor,
+  isSettingsEntryDisabled,
+  selectUserStatusFromEditor,
+} from '../settingsState.js';
 
 function PageShell({ title, onBack, children }) {
   return (
@@ -163,14 +167,15 @@ export default function ChatInfoPage({
   if (page === 'status') {
     const currentStatus = settings.userStatus === '自定义' ? settings.userCustomStatus || '自定义' : settings.userStatus;
     const statusSaving = isSaving('userStatus') || isSaving('userCustomStatus');
-    const chooseStatus = async (status) => {
-      const result = await onSelectUserStatus(status);
-      if (result.kind === 'edit_custom') {
-        setEditingCustomStatus(true);
-        return;
-      }
-      setEditingCustomStatus(false);
-    };
+    const chooseStatus = (status) => selectUserStatusFromEditor(
+      status,
+      onSelectUserStatus,
+      setEditingCustomStatus,
+    );
+    const clearCurrentStatus = () => clearUserStatusFromEditor(
+      onClearUserStatus,
+      setEditingCustomStatus,
+    );
     const saveCustomStatus = async () => {
       const result = await onSaveCustomStatus(statusDraft);
       if (result.ok) setStatusDirty(false);
@@ -224,7 +229,7 @@ export default function ChatInfoPage({
             type="button"
             className="setting-secondary"
             disabled={editDisabled('userStatus')}
-            onClick={onClearUserStatus}
+            onClick={clearCurrentStatus}
           >
             清除当前状态
           </button>

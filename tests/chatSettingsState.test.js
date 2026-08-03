@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearUserStatus,
+  clearUserStatusFromEditor,
   createPerKeySaveLock,
   isSettingsEntryDisabled,
   mergeConfirmedSettings,
@@ -9,6 +10,7 @@ import {
   retryCustomStatusSequence,
   saveCustomStatusSequence,
   saveSelectedUserStatus,
+  selectUserStatusFromEditor,
   settingErrorMessage,
   settingValues,
   validateSettingCandidate,
@@ -130,6 +132,68 @@ test('ordinary and clear status actions save only userStatus', async () => {
     ['userStatus', '忙碌'],
     ['userStatus', '在家'],
   ]);
+});
+
+test('ordinary status exits custom editing only after a successful save', async () => {
+  let resolveSave;
+  let editingCustomStatus = true;
+  const draft = '还没提交的状态';
+  const transition = selectUserStatusFromEditor(
+    '忙碌',
+    () => new Promise((resolve) => { resolveSave = resolve; }),
+    (editing) => { editingCustomStatus = editing; },
+  );
+
+  assert.equal(editingCustomStatus, true);
+  assert.equal(draft, '还没提交的状态');
+  resolveSave({ ok: true });
+  await transition;
+  assert.equal(editingCustomStatus, false);
+  assert.equal(draft, '还没提交的状态');
+});
+
+test('ordinary status keeps custom editing and its draft after a failed save', async () => {
+  let editingCustomStatus = true;
+  const draft = '还没提交的状态';
+  const result = await selectUserStatusFromEditor(
+    '忙碌',
+    async () => ({ ok: false, kind: 'version_conflict' }),
+    (editing) => { editingCustomStatus = editing; },
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(editingCustomStatus, true);
+  assert.equal(draft, '还没提交的状态');
+});
+
+test('clear exits custom editing only after the server confirms the default status', async () => {
+  let resolveSave;
+  let editingCustomStatus = true;
+  const draft = '保留的自定义状态';
+  const transition = clearUserStatusFromEditor(
+    () => new Promise((resolve) => { resolveSave = resolve; }),
+    (editing) => { editingCustomStatus = editing; },
+  );
+
+  assert.equal(editingCustomStatus, true);
+  assert.equal(draft, '保留的自定义状态');
+  resolveSave({ ok: true, setting: { key: 'userStatus', value: '在家' } });
+  await transition;
+  assert.equal(editingCustomStatus, false);
+  assert.equal(draft, '保留的自定义状态');
+});
+
+test('clear keeps custom editing and its draft after a failed save', async () => {
+  let editingCustomStatus = true;
+  const draft = '保留的自定义状态';
+  const result = await clearUserStatusFromEditor(
+    async () => ({ ok: false, kind: 'temporarily_unavailable' }),
+    (editing) => { editingCustomStatus = editing; },
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(editingCustomStatus, true);
+  assert.equal(draft, '保留的自定义状态');
 });
 
 test('setting list validation rejects missing and duplicate keys', () => {
