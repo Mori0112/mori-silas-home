@@ -1,10 +1,10 @@
 import {
   clearGeneration,
-  loadChatSettings,
+  loadBackgroundOverlay,
   loadDraft,
   loadGeneration,
   loadMessages,
-  saveChatSettings,
+  saveBackgroundOverlay,
   saveDraft,
   saveGeneration,
   saveMessages,
@@ -13,8 +13,8 @@ import {
 const localChatRepository = {
   loadMessages,
   saveMessages,
-  loadSettings: loadChatSettings,
-  saveSettings: saveChatSettings,
+  loadBackgroundOverlay,
+  saveBackgroundOverlay,
   loadDraft,
   saveDraft,
   loadGeneration,

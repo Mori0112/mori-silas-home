@@ -2,7 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createNudgeMessage } from '../chatEvents.js';
 import { CHAT_ROLES, DEFAULT_AI_NAME, MESSAGE_STATUS, MESSAGE_TYPES, createId } from '../chatTypes.js';
 import apiChatProvider from '../providers/apiChatProvider.js';
-import localChatRepository from '../repositories/localChatRepository.js';
+import chatRepository from '../repositories/chatRepository.js';
+import {
+  clearUserStatus,
+  createPerKeySaveLock,
+  mergeConfirmedSettings,
+  saveCustomStatusSequence,
+  saveSelectedUserStatus,
+  settingErrorMessage,
+  settingValues,
+} from '../settingsState.js';
 import {
   addGenerationReplyIds,
   createRegenerateGenerationTransaction,
@@ -74,19 +83,30 @@ function isAbortError(error) {
   return error?.name === 'AbortError';
 }
 
-export default function useChatController({ repository = localChatRepository, provider = apiChatProvider } = {}) {
-  const [messages, setMessages] = useState(() => {
+export default function useChatController({ repository = chatRepository, provider = apiChatProvider } = {}) {
+  const initialLocalStateRef = useRef(null);
+  if (initialLocalStateRef.current === null) {
     const storedMessages = repository.loadMessages();
     const interruptedGeneration = repository.loadGeneration();
-    if (!interruptedGeneration) return storedMessages;
+    let initialMessages = storedMessages;
+    if (interruptedGeneration) {
+      initialMessages = recoverInterruptedGeneration(storedMessages, interruptedGeneration);
+      repository.saveMessages(initialMessages);
+      repository.clearGeneration();
+    }
+    initialLocalStateRef.current = {
+      messages: initialMessages,
+      draft: repository.loadDraft(),
+      backgroundOverlay: repository.loadBackgroundOverlay(),
+    };
+  }
 
-    const recoveredMessages = recoverInterruptedGeneration(storedMessages, interruptedGeneration);
-    repository.saveMessages(recoveredMessages);
-    repository.clearGeneration();
-    return recoveredMessages;
-  });
-  const [settings, setSettings] = useState(() => repository.loadSettings());
-  const [draft, setDraft] = useState(() => repository.loadDraft());
+  const [messages, setMessages] = useState(initialLocalStateRef.current.messages);
+  const [confirmedSettings, setConfirmedSettings] = useState({});
+  const [settingsLoadState, setSettingsLoadState] = useState('loading');
+  const [settingStates, setSettingStates] = useState({});
+  const [backgroundOverlay, setBackgroundOverlay] = useState(initialLocalStateRef.current.backgroundOverlay);
+  const [draft, setDraft] = useState(initialLocalStateRef.current.draft);
   const [replyToId, setReplyToId] = useState('');
   const [page, setPage] = useState('chat');
   const [actionMenu, setActionMenu] = useState(null);
@@ -96,16 +116,43 @@ export default function useChatController({ repository = localChatRepository, pr
   const generationAbortRef = useRef(null);
   const activeGenerationRef = useRef(null);
   const messagesRef = useRef(messages);
+  const confirmedSettingsRef = useRef(confirmedSettings);
+  const savingKeysRef = useRef(null);
+  if (savingKeysRef.current === null) savingKeysRef.current = createPerKeySaveLock();
+  const initializationStartedRef = useRef(false);
   const lastNudgeAtRef = useRef(0);
   const scrollTopRef = useRef(null);
 
+  const settings = useMemo(() => settingValues(confirmedSettings), [confirmedSettings]);
+  const settingsReady = settingsLoadState === 'ready';
   const aiName = settings.remark || DEFAULT_AI_NAME;
   const replyTo = useMemo(() => messages.find((message) => message.id === replyToId), [messages, replyToId]);
   const replySender = senderNameFor(replyTo, aiName);
 
+  const applyConfirmedSettings = (incoming) => {
+    const next = mergeConfirmedSettings(confirmedSettingsRef.current, incoming);
+    confirmedSettingsRef.current = next;
+    setConfirmedSettings(next);
+    return next;
+  };
+
+  const initializeSettings = async () => {
+    setSettingsLoadState('loading');
+    const result = await repository.initialize();
+    if (!result.ok) {
+      setSettingsLoadState('error');
+      return result;
+    }
+    applyConfirmedSettings(result.settings);
+    setSettingsLoadState('ready');
+    return result;
+  };
+
   useEffect(() => {
-    repository.saveSettings(settings);
-  }, [settings]);
+    if (initializationStartedRef.current) return;
+    initializationStartedRef.current = true;
+    void initializeSettings();
+  }, []);
 
   useEffect(() => {
     repository.saveDraft(draft);
@@ -118,8 +165,85 @@ export default function useChatController({ repository = localChatRepository, pr
     };
   }, []);
 
-  const updateSettings = (patch) => {
-    setSettings((current) => ({ ...current, ...patch }));
+  const saveSetting = async (key, value) => {
+    if (!settingsReady || !savingKeysRef.current.acquire(key)) {
+      return { ok: false, kind: 'not_ready', retryable: false };
+    }
+
+    const confirmed = confirmedSettingsRef.current[key];
+    if (!confirmed) {
+      savingKeysRef.current.release(key);
+      return { ok: false, kind: 'not_ready', retryable: false };
+    }
+    if (Object.is(confirmed.value, value)) {
+      savingKeysRef.current.release(key);
+      setSettingStates((current) => ({ ...current, [key]: { saving: false, error: '', retryable: false } }));
+      return { ok: true, setting: confirmed, changed: false };
+    }
+
+    setSettingStates((current) => ({
+      ...current,
+      [key]: { saving: true, error: '', retryable: false, candidate: value },
+    }));
+
+    let result;
+    try {
+      result = await repository.saveSetting(key, value, confirmed.version);
+    } catch {
+      result = { ok: false, kind: 'temporarily_unavailable', retryable: true };
+    } finally {
+      savingKeysRef.current.release(key);
+    }
+    if (result.ok) {
+      applyConfirmedSettings([result.setting]);
+      setSettingStates((current) => ({ ...current, [key]: { saving: false, error: '', retryable: false } }));
+      return result;
+    }
+
+    if (result.kind === 'version_conflict') {
+      const refreshed = await repository.loadSettings();
+      if (refreshed.ok) applyConfirmedSettings(refreshed.settings);
+    }
+
+    setSettingStates((current) => ({
+      ...current,
+      [key]: {
+        saving: false,
+        error: settingErrorMessage(result.kind),
+        retryable: result.retryable === true,
+        candidate: result.retryable === true ? value : undefined,
+      },
+    }));
+    return result;
+  };
+
+  const retrySetting = async (key) => {
+    const candidate = settingStates[key]?.candidate;
+    if (candidate === undefined) return { ok: false, kind: 'not_retryable' };
+    return saveSetting(key, candidate);
+  };
+
+  const saveCustomStatus = (value) => saveCustomStatusSequence(value, saveSetting);
+  const selectUserStatus = (value) => saveSelectedUserStatus(value, saveSetting);
+  const clearCurrentUserStatus = () => clearUserStatus(saveSetting);
+
+  const saveBackgroundOverlay = (value) => {
+    repository.saveBackgroundOverlay(value);
+    setBackgroundOverlay(value);
+  };
+
+  const useLocalBackground = (customBackground) => {
+    saveBackgroundOverlay({ customBackground, enabled: true });
+  };
+
+  const disableLocalBackground = () => {
+    saveBackgroundOverlay({ ...backgroundOverlay, enabled: false });
+  };
+
+  const selectBackgroundPreset = async (backgroundId) => {
+    const result = await saveSetting('backgroundId', backgroundId);
+    if (result.ok) disableLocalBackground();
+    return result;
   };
 
   const updateMessages = (updater) => {
@@ -386,12 +510,19 @@ export default function useChatController({ repository = localChatRepository, pr
     }
   };
 
-  const backgroundPresetClass = settings.customBackground ? 'chat-bg-custom' : `chat-bg-${settings.backgroundId}`;
-  const backgroundStyle = settings.customBackground ? { '--chat-custom-bg': `url(${settings.customBackground})` } : undefined;
+  const customBackgroundEnabled = backgroundOverlay.enabled && backgroundOverlay.customBackground.length > 0;
+  const backgroundPresetClass = customBackgroundEnabled ? 'chat-bg-custom' : `chat-bg-${settings.backgroundId}`;
+  const backgroundStyle = customBackgroundEnabled
+    ? { '--chat-custom-bg': `url(${backgroundOverlay.customBackground})` }
+    : undefined;
 
   return {
     messages,
     settings,
+    settingsReady,
+    settingsLoadState,
+    settingStates,
+    backgroundOverlay,
     draft,
     setDraft,
     page,
@@ -404,7 +535,15 @@ export default function useChatController({ repository = localChatRepository, pr
     scrollTopRef,
     backgroundPresetClass,
     backgroundStyle,
-    updateSettings,
+    retrySettings: initializeSettings,
+    saveSetting,
+    retrySetting,
+    saveCustomStatus,
+    selectUserStatus,
+    clearCurrentUserStatus,
+    useLocalBackground,
+    disableLocalBackground,
+    selectBackgroundPreset,
     handleSendText,
     handleSendFile,
     handleRetry,

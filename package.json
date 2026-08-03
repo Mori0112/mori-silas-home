@@ -4,7 +4,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test:frontend": "node --test tests/generationRecovery.test.js"
+    "test:frontend": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@vitejs/plugin-react": "6.0.3",

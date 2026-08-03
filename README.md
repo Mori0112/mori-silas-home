@@ -81,14 +81,15 @@ Build the front end:
 pnpm run build
 ```
 
-Run the interrupted-generation recovery tests:
+Run the front-end Repository, settings-state, local-overlay, and interrupted-generation tests:
 
 ```powershell
 pnpm run test:frontend
 ```
 
-The recovery tests use Node.js's built-in test runner. They do not require a
-browser, a running server, or additional test dependencies.
+The front-end tests use Node.js's built-in test runner and controlled transport
+or browser-storage substitutes. They do not require a browser, a running
+server, private data, or additional test dependencies.
 
 ## Back-end setup
 
@@ -185,9 +186,9 @@ generated or secret files while allowing safe example templates.
 
 ## Current API
 
-The current server-backed scope includes the stage 2B-2 synchronized-setting
-backend. Front-end Repository integration remains stage 2B-3, so the browser
-does not call the setting endpoints yet.
+The browser now initializes the default session and consumes the stage 2B-2
+synchronized-setting API through one unified Repository. Message methods remain
+browser-backed until stage 2B-3B; the controller does not mix two repositories.
 
 ```text
 GET /api/health
@@ -238,6 +239,20 @@ GET. PATCH validates and normalizes one key at a time, requires an
 safe replay even with a stale expected version; a different stale value returns
 `409 SETTING_VERSION_CONFLICT`. Corrupt stored values and SQLite failures fail
 closed as private `503 DATASTORE_UNAVAILABLE` responses.
+
+Front-end initialization strictly calls `GET /api/sessions` before the settings
+GET and never writes defaults back. Each synchronized key keeps its own confirmed
+value and version; PATCH uses that version, adopts only a valid server response,
+and refreshes per key after `409 SETTING_VERSION_CONFLICT`. Network and 503
+failures keep the previous confirmed value and expose retry without creating a
+second local settings authority.
+
+The browser continues to store messages, drafts, generation recovery, and a
+dedicated custom-background overlay. Compatibility reads from the legacy
+settings object are limited to the old custom image and enabled marker; the
+other seven legacy fields are neither displayed as synchronized values nor
+uploaded. Local images never send `customBackground` or
+`backgroundId = "custom"` to the server.
 
 `customBackground`, `backgroundAttachmentId`, `backgroundId = "custom"`,
 drafts, generation recovery, ritual state, recent welcomes, attachments, and

@@ -1325,6 +1325,52 @@ input {
   padding: 18px 14px calc(24px + env(safe-area-inset-bottom));
 }
 
+.settings-availability,
+.settings-feedback-shell {
+  width: min(100%, 520px);
+  margin: 0 auto 14px;
+}
+
+.settings-availability {
+  display: grid;
+  gap: 5px;
+  border: 1px solid rgba(128, 101, 75, 0.16);
+  border-radius: 16px;
+  padding: 12px 14px;
+  color: #5c4635;
+  background: rgba(255, 252, 246, 0.72);
+}
+
+.settings-availability span {
+  color: rgba(69, 58, 50, 0.62);
+  font-size: 13px;
+}
+
+.settings-availability button,
+.setting-feedback button {
+  justify-self: start;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 10px;
+  color: #fffaf3;
+  background: #80654b;
+  cursor: pointer;
+}
+
+.setting-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  color: rgba(69, 58, 50, 0.62);
+  font-size: 13px;
+}
+
+.setting-feedback.is-error {
+  color: #8c4b39;
+}
+
 .info-menu-list,
 .setting-panel {
   width: min(100%, 520px);
@@ -1497,6 +1543,15 @@ input {
   border-radius: 14px;
   padding: 10px 14px;
   cursor: pointer;
+}
+
+.setting-primary:disabled,
+.setting-secondary:disabled,
+.status-setting-grid button:disabled,
+.background-setting-grid button:disabled,
+.info-row-switch input:disabled + span {
+  cursor: not-allowed;
+  opacity: 0.48;
 }
 
 .setting-primary {

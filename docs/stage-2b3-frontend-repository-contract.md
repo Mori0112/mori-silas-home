@@ -1,8 +1,8 @@
 # Mori & Silas｜阶段 2B-3 前端统一 Repository 接入契约
 
-> 状态：开工前契约已固定；阶段 2B-3 运行代码尚未开始。
-> 契约基线：`main` at `42f8d5fb4f738c9278d6a490096fea3e5c423c85`。
-> 范围：前端统一 Repository 与服务端接入设计；本轮不修改前端或后端运行逻辑、不增加依赖、不开始正式接入。
+> 状态：阶段 2B-3A 已实现并通过自动化验证；阶段 2B-3B 尚未开始。
+> 2B-3A 施工基线：`main` at `1d77ceaeadd59cbbfd5be6624ae4fdc1c0016cf2`。
+> 已实现范围：前端统一 Repository 骨架、浏览器消息子实现、异步会话／设置初始化、7 项同步设置、状态交互、失败重试、逐键版本合并和自定义背景覆盖层；未切换消息权威。
 > 阶段 2B-2 的设置数据与 HTTP 语义继续以 `docs/stage-2b2-sync-settings-contract.md` 为准。
 
 ## 1. 目标与分包
@@ -31,11 +31,11 @@
 
 当前前端事实：
 
-- `useChatController` 在 React 初始化期间同步调用 `loadMessages`、`loadGeneration`、`loadSettings` 和 `loadDraft`；
-- 消息和设置更新会直接写入 `localChatRepository`；
-- `localChatRepository` 把消息、7 项同步设置、`customBackground`、草稿和生成恢复事务一起放在浏览器存储；
-- `ChatInfoPage` 当前用 `backgroundId = "custom"` 表示本地图片；
-- `apiChatProvider` 只调用固定回复的 `/api/chat`。
+- `useChatController` 只依赖统一 `chatRepository`，异步初始化默认会话和服务端设置；
+- 统一 Repository 的消息、草稿和生成恢复方法仍委托浏览器子实现；
+- 7 项同步设置只从服务端读取和逐键保存，旧浏览器设置对象不再参与显示或保存；
+- 自定义背景使用独立浏览器覆盖层，不再用 `backgroundId = "custom"` 表示服务端设置；
+- `apiChatProvider` 仍只调用固定回复的 `/api/chat`。
 
 当前服务端事实：
 
@@ -250,9 +250,9 @@
 
 这些问题只记录，不在本轮实现或通过修改 `/api/chat` 提前决定。
 
-## 8. 2B-3A 测试与验收设计
+## 8. 2B-3A 测试与验收
 
-未来 2B-3A 自动化测试至少覆盖：
+2B-3A 自动化测试已覆盖：
 
 - 初始化严格按会话 GET → 设置 GET 顺序执行；
 - 统一 Repository 在 2B-3A 继续通过浏览器实现 `loadMessages()` / `saveMessages(value)`，控制器不直接拼接两个 Repository；
@@ -282,21 +282,14 @@
 
 测试应使用可控的 Repository／传输替身验证调用顺序、请求体和结果映射，不依赖真实私人数据。
 
-## 9. 施工与提交边界
+## 9. 合并后边界
 
-本契约 PR 只允许修改约定文档。它必须：
+2B-3A 完成后仍然成立的边界：
 
-- 从基线 `main` 创建 `agent/stage-2b3-frontend-repository-contract`；
-- 新增本文并同步 `PROJECT_STATUS.md`、`docs/ROADMAP.md`，仅在确有冲突时更新工程地基文档；
-- 使用合并后仍成立的表述：契约已完成，运行代码尚未开始，下一步是从最新 `main` 创建 2B-3A 独立施工分支；
-- 创建 Draft PR，保持未 Ready、未合并并保留分支。
+- 聊天控制器只依赖一个统一 Repository；消息、草稿和生成恢复的实际持久化仍在浏览器。
+- 服务端 7 项设置及逐键版本是唯一跨设备设置权威；旧本地七项值未上传、未合并、未删除。
+- 自定义背景继续使用浏览器专用覆盖层；兼容读取不会导入旧对象中的其他设置。
+- 2B-3 整体尚未完成；下一步先单独固定 2B-3B 的产品与技术契约，再决定消息权威切换施工。
+- 不提前开始旧数据导入、附件、2C、真实模型、Codex CLI、OpenBrain、认证、主动消息、推送或部署。
 
-本契约 PR 禁止：
-
-- 修改前端或后端运行逻辑、测试运行逻辑或依赖；
-- 开始 2B-3A 或 2B-3B 代码施工；
-- 迁移或删除旧 `localStorage`；
-- 开始 2C、附件、真实模型、Codex CLI、OpenBrain、认证、主动消息、推送或部署；
-- 把阶段 2B-3 整体标记为完成。
-
-真实代码若与本契约出现无法兼容的冲突，2B-3A 必须停止扩大修改，记录具体冲突并交回 Chat 决定。
+后续真实代码若与 2B-3B 所需产品语义出现无法兼容的冲突，必须停止扩大修改，记录具体冲突并交回 Chat 决定。
