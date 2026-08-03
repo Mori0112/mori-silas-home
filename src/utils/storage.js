@@ -1,8 +1,9 @@
-function safeRead(key) {
+function safeReadResult(key) {
   try {
-    return window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(key);
+    return raw === null ? { status: 'missing' } : { status: 'found', raw };
   } catch {
-    return null;
+    return { status: 'unavailable' };
   }
 }
 
@@ -38,13 +39,18 @@ function beijingDateKey(date = new Date()) {
 }
 
 export function readJson(key) {
-  const value = safeRead(key);
-  if (!value) return null;
+  const result = readJsonResult(key);
+  return result.status === 'valid' ? result.value : null;
+}
+
+export function readJsonResult(key) {
+  const result = safeReadResult(key);
+  if (result.status !== 'found') return result;
 
   try {
-    return JSON.parse(value);
+    return { status: 'valid', value: JSON.parse(result.raw) };
   } catch {
-    return null;
+    return { status: 'corrupt' };
   }
 }
 

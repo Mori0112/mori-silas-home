@@ -19,10 +19,23 @@ export default function ChatPage({ onBackHome }) {
       <ChatInfoPage
         page={chat.page}
         settings={chat.settings}
+        settingsReady={chat.settingsReady}
+        settingsLoadState={chat.settingsLoadState}
+        settingStates={chat.settingStates}
+        backgroundOverlay={chat.backgroundOverlay}
         aiName={chat.aiName}
         onBackChat={chat.backToChat}
         onOpenPage={chat.openPage}
-        onUpdateSettings={chat.updateSettings}
+        onRetrySettings={chat.retrySettings}
+        onSaveSetting={chat.saveSetting}
+        onRetrySetting={chat.retrySetting}
+        onRetryCustomStatus={chat.retryCustomStatus}
+        onSaveCustomStatus={chat.saveCustomStatus}
+        onSelectUserStatus={chat.selectUserStatus}
+        onClearUserStatus={chat.clearCurrentUserStatus}
+        onUseLocalBackground={chat.useLocalBackground}
+        onDisableLocalBackground={chat.disableLocalBackground}
+        onSelectBackgroundPreset={chat.selectBackgroundPreset}
       />
     );
   }
