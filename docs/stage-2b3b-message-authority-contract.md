@@ -72,7 +72,7 @@
 - `link`；
 - `nudge`。
 
-其中只有 Mori 的 `text / link` 可以进入 `submit` turn，也只有它们可以触发 Provider。`nudge` 是独立的 Mori 轻量事件，继续通过独立 Mori 消息创建接口保存：创建 `nudge` 不创建 turn、不调用 Provider，也不伪造 Silas 拍一拍回复。Provider 输出只能包含 `text / link`，不得返回 `nudge`。
+其中只有 Mori 的 `text / link` 可以进入 `submit` turn，也只有它们可以触发 Provider。`nudge` 是独立的 Mori 轻量事件，继续通过独立 Mori 消息创建接口保存：创建 `nudge` 不创建 turn、不调用 Provider，也不伪造 Silas 拍一拍回复。2B-3B1 的固定 Provider 替身不消费 `nudge`；阶段 3 的真实模型上下文契约再决定当前有效的历史 `nudge` 是否进入上下文、读取多少条以及怎样规范化，本阶段不得把它永久排除。Provider 输出只能包含 `text / link`，不得返回 `nudge`。
 
 `image / video / file`、Data URL、Blob、附件路径和 `backgroundAttachmentId` 均留到阶段 2C。2B-3B2 必须明确禁用新媒体发送入口并显示稳定说明，不能继续生成只在本地存在的主时间线媒体消息。
 
@@ -95,7 +95,7 @@
 
 - 一次 Provider 返回并由同一个已完成 turn 保存的全部 Silas 消息组成一个“回复批次”；批次不是单条气泡，批内消息共享来源 `turn_id`。
 - 只允许重新生成当前服务端时间线末尾最新一个已完成、仍可见的 Silas 回复批次。请求携带该批次最后一条 Silas 消息的 ID 和当前版本，服务端据此解析整个批次。
-- 目标批次之后不得存在任何更新的可见消息，包括 Mori、Silas 或其他可见事件；若第一笔事务或第二笔事务检查到后续可见消息，均返回 `409 REGENERATION_TARGET_NOT_LATEST`，不得删除这些后续消息。
+- 目标批次之后不得存在任何更新的可见消息，包括 Mori、Silas 或其他可见事件。第一笔事务在创建 turn 之前发现目标不是最新或版本冲突时，返回顶层 `409 REGENERATION_TARGET_NOT_LATEST` 且不创建 turn；第一笔事务已经成功、第二笔事务才发现新可见消息时，必须把当前尝试原子标为 `failed / REGENERATION_TARGET_NOT_LATEST`，返回带身份的 `200 OK` failed turn 资源，并保留旧批次、后续消息和原 `attempt_no` 对应的恢复身份。
 - 不允许从 Mori、system、撤回、删除、失败、非最新或不属于当前会话的消息／批次重新生成。
 - 重新生成不覆盖数据库原记录；成功后只软删除被替换批次中的 Silas 消息，`delete_reason = "regenerated"`，绝不删除后来的 Mori 消息、其他 turn 的消息或无关消息。
 - 新的重新生成 turn 保存 `replaces_turn_id`，明确关联被替换批次的来源 turn；替代关系不靠客户端临时快照推断。
@@ -145,7 +145,7 @@
 - `version`：严格正整数，现有消息迁移后为 `1`；每次实际可见状态变化递增；
 - 支撑真实查询和约束所必需的索引。
 
-通过独立接口创建的 `nudge` 不属于聊天 turn，`turn_id` 必须为 `NULL`；它仍是服务端主时间线中的 Mori 轻量事件，但不得进入 Provider 上下文或产生 Silas 回复。
+通过独立接口创建的 `nudge` 不属于聊天 turn，`turn_id` 必须为 `NULL`；它仍是服务端主时间线中的 Mori 轻量事件。创建时不得触发 Provider 或产生 Silas 回复，2B-3B1 的固定 Provider 替身也不消费它；未来真实模型是否读取历史 `nudge`，由阶段 3 的上下文契约决定。
 
 现有 `client_id`、`role`、`type`、`content`、`status`、`reply_to_id`、`group_id`、`is_favorite`、`original_content`、时间和软删除字段继续复用。不得把正文塞入新增 JSON 审计字段，也不得为未确定能力预建通用事件系统。
 
@@ -244,6 +244,7 @@ POST /api/sessions/{session_id}/turns/{client_turn_id}/retry
 - 只允许 `failed` 且当前 `attempt_no == expected_attempt_no` 的 turn 开始新尝试；
 - 服务端必须依据原 turn 字段和数据库已保存的 Mori 消息重试，不能由客户端改写原载荷；
 - 重试不会重复创建 Mori 消息；
+- failed `regenerate` 在进入新一轮 `pending` 前必须重新校验原目标仍是最新可见完整回复批次且版本匹配；若仍不满足，保持原 turn 为 `failed / REGENERATION_TARGET_NOT_LATEST`、不递增 `attempt_no`、不调用 Provider，并以 `200 OK` 返回带身份的 failed turn 资源，不能短暂伪装成 `pending`；
 - 获得执行权的重试原子递增 `attempt_no`、写入新的尝试期限并进入 `pending`；
 - 同一 `expected_attempt_no` 的重复请求返回已开始的同一尝试，`replayed = true`，不得再次递增；只有客户端观察到新一轮 `failed` 后，才能携带新的 `expected_attempt_no` 明确开始下一次尝试；
 - `completed`、不匹配的活动 `pending` 或 `canceled` 返回稳定状态／尝试冲突；
@@ -268,17 +269,21 @@ POST /api/sessions/{session_id}/turns/{client_turn_id}/cancel
 
 | 情况 | HTTP | `replayed` | 返回语义 |
 | --- | --- | --- | --- |
-| 首次创建，当前请求内完成或稳定失败 | `201 Created` | `false` | 返回完整 turn；Provider 成功为 `completed`，Provider 不可用或响应非法为 `failed` 并携带稳定 `error_code`；Mori 消息均返回 |
+| 首次创建，当前请求内完成或发生稳定 Provider／响应契约失败 | `201 Created` | `false` | 返回完整 turn；Provider 成功为 `completed`，Provider 不可用或响应非法为 `failed` 并携带稳定 `error_code`；Mori 消息均返回。第二笔事务的重新生成迟到冲突按下方专门的 `200` 行处理 |
 | 首次创建已提交第一笔事务，但当前请求不能安全完成后续编排 | `202 Accepted` | `false` | 返回 `pending` turn、已保存 Mori 消息和 `recovery_required = true`；前端随后按 `client_turn_id` 查询 |
 | 相同载荷重放已完成、已失败或已取消的 turn | `200 OK` | `true` | 返回原终态和原消息，不重复任何副作用 |
 | 相同载荷重放已存在的 `pending` turn | `202 Accepted` | `true` | 返回同一 `pending` turn，不启动第二个执行者 |
+| `regenerate` 在第一笔事务创建 turn 前发现目标不是最新或版本冲突 | `409 Conflict` | 不适用 | 返回顶层 `REGENERATION_TARGET_NOT_LATEST`，不创建 turn、不调用 Provider |
+| `regenerate` 已有可靠 turn，第二笔事务才发现目标不再最新 | `200 OK` | `false` | 原子返回 `failed / REGENERATION_TARGET_NOT_LATEST` turn；丢弃 Provider 结果，保留旧批次及其后全部消息；后续 GET 返回同一 failed turn |
+| 相同 `client_turn_id` 重放上述 failed `regenerate` | `200 OK` | `true` | 返回同一 failed turn 与原消息，不重复调用 Provider 或改写时间线 |
 | retry 首次获得下一尝试执行权，并在请求内完成或失败 | `200 OK` | `false` | 返回递增后的 `attempt_no`、终态和消息；失败不丢 Mori 消息 |
+| failed `regenerate` retry 重新校验仍不是最新 | `200 OK` | `false` | 返回原 failed turn；不递增 `attempt_no`、不进入 `pending`、不调用 Provider |
 | retry 已启动但尚未安全完成 | `202 Accepted` | `false` | 返回新 `pending` 尝试；前端继续 GET |
 | 相同 `expected_attempt_no` 的 retry 重放 | 当前仍 `pending` 为 `202`，已终结为 `200` | `true` | 返回同一尝试，不再次递增 `attempt_no` |
 | cancel 首次成功 | `200 OK` | `false` | 返回 `canceled` turn；不删除 Mori 消息 |
 | 相同 `expected_attempt_no` 的 cancel 重放 | `200 OK` | `true` | 返回同一 `canceled` turn |
 
-Provider 调用失败、Provider 返回非法结果或第二笔事务暂时失败发生在第一笔事务成功之后时，不得返回一个没有 turn 身份的顶层 `502/503`。前两者应把匹配的当前尝试原子落为 `failed` 后按表返回；第二笔事务暂时不可完成且无法安全落为 `failed` 时返回带可靠 turn 身份的 `202 pending`，由 GET／失联恢复规则继续处理。只有数据库不可用导致 turn 与 Mori 消息从未可靠持久化时，才返回没有 turn 资源的 `503 DATASTORE_UNAVAILABLE`。
+Provider 调用失败、Provider 返回非法结果、第二笔事务发现重新生成目标已过时，或第二笔事务暂时失败发生在第一笔事务成功之后时，不得返回一个没有 turn 身份的顶层错误。Provider 两类失败与重新生成迟到冲突应把匹配的当前尝试原子落为 `failed` 后按表返回；第二笔事务暂时不可完成且无法安全落为 `failed` 时返回带可靠 turn 身份的 `202 pending`，由 GET／失联恢复规则继续处理。只有第一笔事务创建 turn 前发现领域冲突才使用顶层 `409`；只有数据库不可用导致 turn 与 Mori 消息从未可靠持久化时，才返回没有 turn 资源的 `503 DATASTORE_UNAVAILABLE`。
 
 ## 6. 服务端编排与事务边界
 
@@ -288,10 +293,10 @@ Provider 调用失败、Provider 返回非法结果或第二笔事务暂时失�
 
 使用 `BEGIN IMMEDIATE`，原子完成：
 
-1. 校验会话、`client_turn_id` 和 turn 幂等载荷；
-2. 生成服务端 `id` 并创建 turn，或安全重放已有 turn；
-3. 对 `submit` 按数组顺序创建／重放 Mori `text / link` 消息；
-4. 对 `regenerate` 根据目标批次最后一条 Silas 消息 ID 解析完整回复批次，确认它来自最新一个已完成且仍可见的 turn、版本匹配，并确认其后没有任何新可见消息；此时不删除旧批次；
+1. 校验会话、`client_turn_id` 和 turn 幂等载荷；已有 turn 只按 5.1 的重放／冲突语义返回；
+2. 对尚未创建 turn 的新 `regenerate`，根据目标批次最后一条 Silas 消息 ID 解析完整回复批次，确认它来自最新一个已完成且仍可见的 turn、版本匹配，并确认其后没有任何新可见消息；此时不删除旧批次，校验失败返回顶层 `409 REGENERATION_TARGET_NOT_LATEST` 且不创建 turn；
+3. 生成服务端 `id` 并创建新 turn；
+4. 对 `submit` 按数组顺序创建／重放 Mori `text / link` 消息；
 5. 每次开始首次执行或新重试时原子递增 `attempt_no`，写入 `attempt_started_at_ms / attempt_expires_at_ms`，将 turn 置为 `pending` 并提交；
 6. Provider 调用前捕获本次 `attempt_no`，后续任何完成、失败或取消写入都必须携带它进行条件校验。
 
@@ -299,9 +304,9 @@ Provider 调用失败、Provider 返回非法结果或第二笔事务暂时失�
 
 ### 6.2 Provider 调用
 
-- 只读取服务端当前有效时间线构造上下文；不读取旧本机记录、撤回原文、软删除内容或浏览器草稿；
-- 独立 `nudge` 事件不得进入 Provider 上下文，也不得触发 Provider；
-- 2B-3B1 使用可控的固定 Provider 替身／现有固定回复能力，不接真实模型；
+- 只读取服务端当前有效时间线构造本阶段输入；不读取旧本机记录、撤回原文、软删除内容或浏览器草稿；
+- 独立 `nudge` 事件的创建不得触发 Provider；2B-3B1 的固定 Provider 替身不消费历史 `nudge`，但阶段 3 可以另行决定真实模型上下文是否读取当前有效的历史 `nudge`；
+- 2B-3B1 使用可控的固定 Provider 替身／现有固定回复能力，不接真实模型，也不提前固定阶段 3 的完整上下文选择规则；
 - Provider 必须返回受控数量的 `text / link` Silas 消息；`nudge` 不是合法 Provider 输出；
 - 空列表、非法类型、超限、错误角色或错误结构映射为 `RESPONSE_CONTRACT_ERROR`；
 - Provider 原始输出不得写日志或错误响应。
@@ -312,7 +317,7 @@ Provider 调用失败、Provider 返回非法结果或第二笔事务暂时失�
 
 1. 重新读取 turn，并同时确认 `status = pending` 且 `attempt_no` 与本次 Provider 调用捕获值一致；
 2. 重新校验重新生成目标批次的最后消息版本、来源 turn、完整批次范围和“其后没有任何新可见消息”条件；
-3. 对重新生成，成功时只软删除被替换批次中的 Silas 消息；若出现任何后续可见消息，原子将当前尝试置为 `failed / REGENERATION_TARGET_NOT_LATEST`，丢弃 Provider 结果且不删除任何消息；
+3. 对重新生成，成功时只软删除被替换批次中的 Silas 消息；若出现任何后续可见消息，原子将当前尝试置为 `failed / REGENERATION_TARGET_NOT_LATEST`，丢弃 Provider 结果且不删除任何消息，并以 `200 OK` 返回带 `id / client_turn_id` 的 failed turn 资源；后续 GET 必须稳定返回该 failed 终态；
 4. 按 Provider 顺序保存全部 Silas 消息，`role = "silas"`，关联同一 `turn_id`；
 5. 将 turn 置为 `completed`；
 6. 更新会话时间。
@@ -408,10 +413,10 @@ DELETE /api/sessions/{session_id}/messages/{message_id}
 重新生成统一使用 `POST /turns`，`kind = "regenerate"`，而不是客户端先删除消息再调用 `/api/chat`。
 
 - 目标必须是最新已完成且仍可见的 Silas 回复批次，请求携带该批次最后一条 Silas 消息的 ID 与当前版本；服务端解析同一来源 turn 的完整批次；
-- 第一笔和第二笔事务都必须确认该批次仍在时间线末尾，后面没有任何新可见消息；否则返回 `409 REGENERATION_TARGET_NOT_LATEST`；
+- 第一笔和第二笔事务都必须确认该批次仍在时间线末尾，后面没有任何新可见消息；第一笔事务创建 turn 前失败使用顶层 `409 REGENERATION_TARGET_NOT_LATEST` 且不创建 turn，第二笔事务迟到失败则原子保存带身份的 `failed / REGENERATION_TARGET_NOT_LATEST` turn 并返回 `200 OK`；
 - 成功时只软删除该 Silas 批次并保存新的替代 turn／回复批次；不得删除后来的 Mori 消息或无关消息；
 - 新 turn 通过 `replaces_turn_id` 记录明确替代关系；
-- 成功、相同 `client_turn_id` 重放、失败保留旧批次、非最新拒绝和并发版本冲突均按本文 turn 语义处理；
+- 成功、相同 `client_turn_id` 重放、失败保留旧批次、非最新拒绝和并发版本冲突均按本文 turn 语义处理；已有 failed turn 的相同 POST 重放返回 `200 OK / replayed = true`，retry 进入 `pending` 前必须重新校验目标仍为最新；
 - 客户端不得用旧 generation snapshot 覆盖服务端时间线。
 
 ## 9. 服务端搜索
@@ -446,7 +451,15 @@ GET /api/sessions/{session_id}/messages/search
 5. `canceled`：清除活动状态，不追加回复；
 6. 契约错误：停止自动重试，保留已确认服务端时间线并显示稳定错误。
 
-### 10.2 用户可见失败
+### 10.2 单个前端实例的活动 turn 门禁
+
+- 单个前端实例同一时间只允许一个活动的 `submit` 或 `regenerate` turn；服务端仍必须正确处理多设备竞争、网络重放和异常并发，现有并发 turn 稳定排序规则继续保留，两者不冲突。
+- 活动 turn 为 `pending` 时，新输入继续保存在草稿中，但不得发送第二个 `POST /turns`；发送与重新生成入口必须禁用或显示稳定的“生成中”状态。
+- 刷新后恢复到 `pending` 时沿用同一门禁，不得因页面重建绕过限制或丢失草稿。
+- turn 到达 `completed / failed / canceled` 后可以恢复发送；用户发起取消时，必须等服务端确认 `canceled` 后才解除门禁。
+- 门禁只约束当前前端实例的产品行为，不替代服务端的幂等、尝试隔离、取消竞态或多设备并发处理。
+
+### 10.3 用户可见失败
 
 - 创建 turn 在数据库可靠持久化前失败：临时 Mori 消息保持可重试，不伪装为服务端已保存；
 - Mori 已保存但 Provider 失败：显示服务端 Mori 消息和 turn 失败／重试，不删除 Mori 消息；
@@ -478,9 +491,9 @@ GET /api/sessions/{session_id}/messages/search
 
 - 400：不支持的消息类型、非法游标等稳定领域输入错误；
 - 404：会话、消息或按 `client_turn_id` 查询的 turn 不存在；
-- 409：幂等载荷冲突、尝试号不匹配、消息版本冲突、非最新重新生成、已取消或状态不可操作；
+- 409：幂等载荷冲突、尝试号不匹配、消息版本冲突、turn 创建前发现的非最新重新生成、已取消或状态不可操作；
 - 422：严格请求结构、类型、长度或语义校验失败；
-- turn 已可靠保存后，Provider 不可用或响应非法属于 turn 资源的 `failed` 终态，分别保存 `PROVIDER_UNAVAILABLE` 或 `RESPONSE_CONTRACT_ERROR`，按 5.5 的成功响应返回，不再用无身份的顶层 `502/503`；
+- turn 已可靠保存后，Provider 不可用、响应非法或第二笔事务发现重新生成目标不再最新，都属于 turn 资源的 `failed` 终态，分别保存 `PROVIDER_UNAVAILABLE`、`RESPONSE_CONTRACT_ERROR` 或 `REGENERATION_TARGET_NOT_LATEST`，按 5.5 返回带身份的成功响应，不再使用顶层 `409/502/503`；
 - `503 DATASTORE_UNAVAILABLE`：数据库不可用且没有任何可靠 turn 资源可返回；其他已经持久化的 turn 故障必须返回可恢复的 `201/202/200` turn 资源。
 
 用户提示、日志和错误响应不得包含：
@@ -506,7 +519,7 @@ GET /api/sessions/{session_id}/messages/search
 - Mori 消息先保存且 Provider 失败不丢失；
 - Provider 失败但 Mori 与 turn 已保存时仍返回 `id / client_turn_id`；只有无法持久化可靠 turn 时才返回无资源的 503；
 - Silas 消息只能由服务端生成并保存；
-- `nudge` 只经独立 Mori 消息接口保存，不创建 turn、不调用 Provider、不产生 Silas 回复；Provider 输出 `nudge` 被拒绝；
+- `nudge` 只经独立 Mori 消息接口保存，不创建 turn、不调用本次 Provider、不产生 Silas 回复；2B-3B1 固定 Provider 替身不消费它，测试不得据此证明它永远不能成为阶段 3 的历史上下文；Provider 输出 `nudge` 被拒绝；
 - 每次进入 `pending` 递增 `attempt_no`，完成、失败、取消均校验本次尝试；
 - 第一次尝试的迟到成功／失败不能完成或覆盖第二次尝试；取消与完成竞态只能有一个胜者；
 - 进程／模拟崩溃发生在两笔事务之间后，过期 `pending` 原子恢复为 `failed / TURN_ATTEMPT_INTERRUPTED`，不会永久挂起；
@@ -520,7 +533,8 @@ GET /api/sessions/{session_id}/messages/search
 - 删除幂等、会话隔离与引用占位；
 - Provider 一次返回多条 Silas 消息时形成同一回复批次；
 - 重新生成只解析和替换最新可见回复批次，成功只软删除该批次，失败保留整个旧批次；
-- 第一笔与第二笔事务之间出现后续 Mori／Silas 消息时返回 `REGENERATION_TARGET_NOT_LATEST`，不删除后续消息；
+- 第一笔事务创建 turn 前发现非最新返回顶层 `409` 且不创建 turn；第一笔与第二笔事务之间出现后续 Mori／Silas 消息时返回带身份的 `200 failed / REGENERATION_TARGET_NOT_LATEST` turn，丢弃 Provider 结果且不删除旧批次或后续消息；
+- 上述 failed `regenerate` 的后续 GET 返回同一 failed 资源，相同 `client_turn_id` POST 重放返回同一 failed 资源及 `replayed = true`；retry 仍非最新时保持 failed，不递增 `attempt_no`、不进入 `pending`、不调用 Provider；
 - 重新生成保存 `replaces_turn_id`，相同 `client_turn_id` 重放不重复替换；
 - 服务端搜索不返回撤回原文或删除内容；
 - turn GET、重试和取消路径；
@@ -547,6 +561,8 @@ GET /api/sessions/{session_id}/messages/search
 - 分页、同 ID 去重和按版本合并；
 - 临时 Mori 消息采用服务端结果且不重复；
 - Silas 回复只采用 turn 的服务端结果；独立 `nudge` 不创建等待中的 Silas 状态；
+- 单个前端实例在活动 `pending submit / regenerate` 期间第二次发送或重新生成不发请求，新输入草稿不丢失；刷新恢复到 `pending` 后仍执行同一门禁；
+- `completed / failed / canceled` 或服务端确认取消后恢复发送与重新生成能力；
 - 浏览器活动记录保存 `client_turn_id`，不会把服务端 `id` 当成本地生成值；
 - 刷新后按 `client_turn_id` GET 恢复 `pending / completed / failed / canceled / 404`；
 - failed 使用原 `client_turn_id + attempt_no` 重试；404 使用原 `client_turn_id` 和原载荷重新 POST；
@@ -556,7 +572,7 @@ GET /api/sessions/{session_id}/messages/search
 - 收藏成功、幂等、冲突；
 - 撤回成功、幂等、冲突和原文隐藏；
 - 删除幂等与引用占位；
-- 多消息回复批次的重新生成成功、失败保留完整旧批次、出现后续消息时拒绝和重复重放；
+- 多消息回复批次的重新生成成功、失败保留完整旧批次、创建 turn 前顶层 409、已有 turn 后返回带身份 failed 资源、出现后续消息时拒绝和重复重放；
 - 服务端搜索不返回撤回原文或删除内容；
 - 主时间线不读取旧本地消息；
 - 旧本机记录独立只读；
