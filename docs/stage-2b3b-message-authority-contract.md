@@ -1,0 +1,545 @@
+# 阶段 2B-3B｜消息权威切换契约
+
+> 状态：产品与技术契约已固定；运行代码尚未开始。
+> 基线：`main` `9c85d45438f3d1a66417b56d957c4ec6bc2f79e1`。
+> 本文是 2B-3B1 与 2B-3B2 的最终阶段契约；旧文档或现有临时前端行为与本文冲突时，以本文为准。
+> 2B-3B1 合并验收前不得开始 2B-3B2。
+
+## 1. 目标与分包
+
+2B-3B 的目标是把 Home 主时间线的消息权威从浏览器切换到服务端，同时保留失败恢复、幂等、并发安全、原始记录和明确的旧记录边界。
+
+施工必须拆成两个独立包：
+
+### 1.1 2B-3B1｜服务端消息能力补齐
+
+只实现并验收：
+
+- 不可修改的前向迁移；
+- 服务端 turn 记录与状态机；
+- Mori 消息先保存、Silas 回复由服务端编排并保存；
+- 收藏、撤回、删除和重新生成的服务端资源语义；
+- 消息版本、幂等、并发和稳定排序；
+- 服务端消息搜索；
+- turn 查询、重试和取消；
+- 私密错误映射和独立后端测试。
+
+2B-3B1 不修改前端消息权威，不接真实 Provider，不开始旧数据导入或附件。
+
+### 1.2 2B-3B2｜前端消息 Repository 与权威切换
+
+只能在 2B-3B1 合并验收后开始，并只实现：
+
+- 将统一 Repository 的消息方法接到已经验收的服务端能力；
+- 从服务端加载、分页、搜索和操作主时间线；
+- 发送时用临时界面消息承接等待状态，并按服务端 ID／版本归并；
+- 用服务端 turn 记录恢复提交、失败、取消和重新生成；
+- 将旧浏览器消息放进独立只读入口；
+- 明确停用尚无服务端附件能力的本地媒体发送入口；
+- 失败、冲突和乱序响应不回退本地消息权威。
+
+## 2. 已有能力与必须补齐的差距
+
+当前服务端已经具备：
+
+- 固定 Home 会话；
+- Mori `text / link / nudge` 消息创建；
+- `session_id + client_id` 幂等创建；
+- `(created_at_ms, id)` 稳定游标分页；
+- 会话限定软删除；
+- 消息表中的引用、收藏、撤回和软删除字段基础。
+
+当前仍缺少：
+
+- Silas 消息的受保护服务端写入链路；
+- 把一批 Mori 消息、一次生成尝试和一批 Silas 回复关联起来的 turn；
+- Provider 失败、进程中断、取消和重试的服务端恢复状态；
+- 收藏、撤回和重新生成 HTTP 契约；
+- 消息版本和动作并发冲突；
+- 服务端搜索和撤回／删除隐私过滤；
+- 前端服务端消息 Repository；
+- 旧本机记录与服务端时间线的明确隔离。
+
+因此不得仅把现有 `GET /messages` 接到前端，也不得用 `/api/chat` 固定回复绕过这些缺口。
+
+## 3. 固定产品决定
+
+### 3.1 消息类型
+
+2B-3B 主时间线只接受：
+
+- `text`；
+- `link`；
+- `nudge`。
+
+`image / video / file`、Data URL、Blob、附件路径和 `backgroundAttachmentId` 均留到阶段 2C。2B-3B2 必须明确禁用新媒体发送入口并显示稳定说明，不能继续生成只在本地存在的主时间线媒体消息。
+
+### 3.2 消息权威
+
+- 2B-3B2 切换后，服务端消息、turn、消息版本和分页结果是 Home 主时间线唯一权威。
+- 浏览器可以保存输入草稿、界面状态、活动 `turn_id` 与恢复所需的原请求副本，但这些记录不是消息权威。
+- 服务端读取失败时显示失败和重试；不得回退旧浏览器消息作为主时间线。
+- 不得静默拼接、去重或合并旧本机消息与服务端消息。
+
+### 3.3 旧本机记录
+
+- 2B-3B 不导入、不改写、不删除旧消息 `localStorage`。
+- 检测到旧消息时，只提供明确标记的“旧本机记录（只读）”独立入口。
+- 旧本机记录不参与服务端主时间线、服务端搜索、引用目标、Provider 上下文或消息操作。
+- 旧 generation key 中的旧本地恢复事务只允许在“旧本机记录”范围恢复，不得混入服务端主时间线。
+- 正式预检、幂等导入、来源标记和导入后清理继续属于阶段 2C。
+
+### 3.4 重新生成
+
+- 只允许从当前服务端时间线中最新一条可见、已完成的 Silas 回复重新生成。
+- 不允许从 Mori、system、撤回、删除、失败、非最新或不属于当前会话的消息重新生成。
+- 重新生成不覆盖数据库原记录；成功后软删除目标回复及其后的可见消息，`delete_reason = "regenerated"`，并保存新的 Silas 回复。
+- 只有新回复完整保存成功后才能切换可见分支。
+- Provider、响应契约或数据库失败时保留旧回复和原时间线可见状态。
+- 不在 2B-3B 建立多分支浏览界面；软删除记录保留未来恢复和审计基础。
+
+### 3.5 收藏、撤回与删除
+
+- 收藏是单条消息的布尔状态更新，不改变正文、角色、类型或时间线位置。
+- 撤回保留原始记录，但普通列表、搜索、日志和错误不得返回原始撤回内容；客户端只收到稳定撤回占位。
+- 删除继续采用会话限定软删除，重复删除返回同一 tombstone，不产生新副作用。
+- 被其他消息引用的记录删除或撤回后，引用关系保留；普通响应只返回“原消息已不可用”的私密占位，不返回原正文。
+- 删除、撤回和重新生成产生的历史记录不得被摘要、搜索或未来 Provider 上下文读取。
+
+## 4. 数据模型与迁移契约
+
+2B-3B1 必须使用新的不可修改前向迁移；不得修改 `0001_initial.sql` 或 `0002_session_settings.sql`。
+
+### 4.1 `turns`
+
+新增 turn 记录，至少包含：
+
+- `id`：客户端生成的 UUID，主键和幂等键；
+- `session_id`：真实外键；
+- `kind`：`submit` 或 `regenerate`；
+- `request_hash`：规范化语义载荷的稳定摘要；
+- `status`：`pending / completed / failed / canceled`；
+- `regenerate_from_message_id`：普通提交为 `NULL`；
+- `expected_message_version`：重新生成目标版本，普通提交为 `NULL`；
+- `error_code`：只保存稳定私密错误码，不保存 Provider 原始输出或底层异常；
+- `attempt_count`；
+- `created_at_ms / updated_at_ms / completed_at_ms / failed_at_ms / canceled_at_ms`。
+
+`turns` 不保存请求正文副本、Provider 原始输出、搜索词、秘密或私人配置。为相同载荷比较所需的信息应使用规范化字段和稳定摘要；数据库内已保存的 Mori 消息是事实记录。
+
+### 4.2 `messages`
+
+通过同一前向迁移补齐：
+
+- `turn_id`：可空外键；2B-3B turn 产生的 Mori 与 Silas 消息必须关联 turn；
+- `version`：严格正整数，现有消息迁移后为 `1`；每次实际可见状态变化递增；
+- 支撑真实查询和约束所必需的索引。
+
+现有 `client_id`、`role`、`type`、`content`、`status`、`reply_to_id`、`group_id`、`is_favorite`、`original_content`、时间和软删除字段继续复用。不得把正文塞入新增 JSON 审计字段，也不得为未确定能力预建通用事件系统。
+
+### 4.3 稳定时间线顺序
+
+- 展示顺序继续由 `(created_at_ms, id)` 决定，游标版本和方向保持兼容。
+- 同一写事务内的批量消息必须按请求／Provider 返回顺序分配严格递增的服务端时间。
+- 并发 turn 在 `BEGIN IMMEDIATE` 写入边界下取得唯一、稳定的服务端顺序；不得依赖客户端时间或随机 UUID 顺序决定批内顺序。
+- `sessions.last_message_at_ms` 只随成功插入的最新消息单调前进。
+
+## 5. turn 请求与资源契约
+
+统一响应继续使用 `ok / data / error` 外壳，所有正文受现有 192 KiB 原始请求体上限和更严格的字段／语义载荷限制。
+
+### 5.1 创建或重放 turn
+
+```text
+POST /api/sessions/{session_id}/turns
+```
+
+请求至少包含：
+
+```json
+{
+  "turn_id": "uuid",
+  "kind": "submit",
+  "mori_messages": [
+    {
+      "client_id": "stable-client-id",
+      "type": "text",
+      "content": "...",
+      "reply_to_id": null,
+      "group_id": null,
+      "metadata": {}
+    }
+  ],
+  "regenerate_from_message_id": null,
+  "expected_message_version": null
+}
+```
+
+严格要求：
+
+- 禁止额外字段和宽松类型转换；
+- `turn_id`、消息 `client_id`、消息数组顺序和完整语义载荷参与幂等比较；
+- `submit` 必须包含 1 至受控上限条 Mori 消息，且只能为 `text / link / nudge`；
+- `regenerate` 不接受新 Mori 消息，必须提供目标 Silas 消息 ID 和当前 `expected_message_version`；
+- 身份、正式消息 ID、状态、版本和时间均由服务端生成；客户端不能写 Silas、system、`original_content`、删除或撤回字段；
+- 相同 `turn_id` 与相同语义载荷重放返回原 turn 和已保存消息，不再次插入 Mori 消息、不重复保存 Silas 回复；
+- 相同 `turn_id` 与不同语义载荷稳定返回 `409 TURN_IDEMPOTENCY_CONFLICT`；
+- 已 `completed` 的相同重放返回原完成结果；已 `canceled` 的 turn 不允许复活。
+
+### 5.2 查询 turn
+
+```text
+GET /api/sessions/{session_id}/turns/{turn_id}
+```
+
+返回 turn 的稳定状态、私密错误码、已保存 Mori 消息和已保存 Silas 消息；不得返回请求正文副本、Provider 原始输出或底层异常。
+
+### 5.3 重试 turn
+
+```text
+POST /api/sessions/{session_id}/turns/{turn_id}/retry
+```
+
+- 只允许 `failed` turn；
+- 请求必须携带原 `POST /turns` 的完整规范载荷；服务端先与原 `request_hash` 和已保存 Mori 消息核对，任何差异返回 `TURN_IDEMPOTENCY_CONFLICT`；
+- 核对后必须依据原 turn 与数据库已保存的 Mori 消息重试，不能由客户端改写原载荷；
+- 重试不会重复创建 Mori 消息；
+- 重试增加 `attempt_count`，重新进入 `pending`；
+- `completed`、`pending` 或 `canceled` 返回稳定状态错误；
+- 并发重试只能有一个尝试获得执行权。
+
+### 5.4 取消 turn
+
+```text
+POST /api/sessions/{session_id}/turns/{turn_id}/cancel
+```
+
+- `pending -> canceled`；
+- 重复取消是安全重放；
+- `completed` 或 `failed` 不得伪装成取消成功；
+- 客户端取消／中止 HTTP 连接本身不等于服务端已取消，必须以取消接口的服务端结果为准；
+- 取消后到达的迟到 Provider 结果必须丢弃，不追加 Silas 回复；
+- 已保存 Mori 消息保留。
+
+## 6. 服务端编排与事务边界
+
+外部 Provider 调用绝不能位于 SQLite 事务内。
+
+### 6.1 第一笔事务
+
+使用 `BEGIN IMMEDIATE`，原子完成：
+
+1. 校验会话和 turn 幂等载荷；
+2. 创建或恢复 turn；
+3. 对 `submit` 按数组顺序创建／重放 Mori 消息；
+4. 对 `regenerate` 校验目标仍是最新可重新生成回复且版本匹配，但不删除旧回复；
+5. 将 turn 置为 `pending` 并提交。
+
+只有第一笔事务成功后才能调用 Provider。第一笔事务失败不得留下半个 turn 或部分 Mori 批次。
+
+### 6.2 Provider 调用
+
+- 只读取服务端当前有效时间线构造上下文；不读取旧本机记录、撤回原文、软删除内容或浏览器草稿；
+- 2B-3B1 使用可控的固定 Provider 替身／现有固定回复能力，不接真实模型；
+- Provider 必须返回受控数量的 `text / link / nudge` Silas 消息；
+- 空列表、非法类型、超限、错误角色或错误结构映射为 `RESPONSE_CONTRACT_ERROR`；
+- Provider 原始输出不得写日志或错误响应。
+
+### 6.3 第二笔事务
+
+使用新的 `BEGIN IMMEDIATE`，原子完成：
+
+1. 重新读取 turn 并确认仍为当前有效的 `pending` 尝试；
+2. 重新校验重新生成目标的版本与“最新回复”条件；
+3. 对重新生成，成功时才软删除目标及其后的可见消息；
+4. 按 Provider 顺序保存全部 Silas 消息，`role = "silas"`，关联同一 `turn_id`；
+5. 将 turn 置为 `completed`；
+6. 更新会话时间。
+
+任何一步失败必须完整回滚：不能留下部分 Silas 回复，重新生成也不能隐藏旧回复。
+
+### 6.4 失败和进程中断
+
+- Provider 不可用：在独立短事务中将仍有效的 `pending` turn 置为 `failed`，保存稳定 `PROVIDER_UNAVAILABLE`；Mori 消息保留。
+- Provider 响应非法：置为 `failed`，保存 `RESPONSE_CONTRACT_ERROR`；Mori 消息保留。
+- 第二笔数据库事务失败：不追加部分回复，不改变旧可见分支；客户端通过 GET 看到 `pending` 或随后由恢复逻辑安全落为 `failed`。
+- 进程在两笔事务之间崩溃：第一笔已提交的 Mori 消息和 turn 保留；恢复不得重复插入 Mori 消息，允许使用原 ID 重试。
+- 进程在 Provider 返回后、第二笔事务提交前崩溃：重试可能重新调用 Provider，但只能有一批服务端结果被原子保存，不能产生重复 Silas 消息。
+
+## 7. 消息读取、分页与合并
+
+现有消息分页继续使用：
+
+```text
+GET /api/sessions/{session_id}/messages
+```
+
+2B-3B1 响应补齐并固定：
+
+- 每条消息包含严格正整数 `version` 和可空 `turn_id`；
+- 正常列表不返回软删除消息；
+- 撤回消息只返回撤回占位，绝不返回 `original_content`；
+- 引用目标可见时返回受控预览；目标已撤回／删除／不存在时返回不可用占位，不返回原正文；
+- 同一页和跨页继续按展示顺序返回；同毫秒、并发 turn、删除占位和版本更新不得造成重复或遗漏。
+
+2B-3B2 合并规则：
+
+- 按服务端消息 ID 去重；
+- 同 ID 只接受版本不低于当前已确认版本的结果；
+- 较旧分页、搜索或动作响应不得覆盖较新版本；
+- 临时 Mori 消息按 `client_id` 替换为服务端消息；临时 Silas 等待状态按 `turn_id` 清除或替换；
+- 采用服务端返回的 ID、状态、版本、时间、正文和顺序，不保留本地生成的权威字段；
+- 分页失败保留已确认页面并显示重试，不切换旧本机消息。
+
+## 8. 消息动作 API
+
+### 8.1 收藏
+
+```text
+PATCH /api/sessions/{session_id}/messages/{message_id}/favorite
+```
+
+请求：
+
+```json
+{
+  "is_favorite": true,
+  "expected_version": 1
+}
+```
+
+- 实际变化递增 `version` 和 `updated_at_ms`；
+- 相同目标值是安全重放，即使 `expected_version` 已旧也不递增；
+- 不同目标值且版本旧返回 `409 MESSAGE_VERSION_CONFLICT`；
+- 删除消息和不可操作状态返回稳定错误。
+
+### 8.2 撤回
+
+```text
+POST /api/sessions/{session_id}/messages/{message_id}/recall
+```
+
+请求只含严格 `expected_version`：
+
+- 第一次成功时保存一次原始内容、设置撤回状态／时间、写入稳定占位并递增版本；
+- 相同撤回重放返回当前撤回结果，不再次改写原始内容或递增版本；
+- 不同并发状态或旧版本返回稳定冲突；
+- 对删除、失败、system 或其他不可操作消息返回 `MESSAGE_STATE_NOT_ACTIONABLE`。
+
+### 8.3 删除
+
+```text
+DELETE /api/sessions/{session_id}/messages/{message_id}
+```
+
+- 继续采用服务端生成时间的会话限定软删除；
+- 第一次成功返回 tombstone；重复请求返回同一 tombstone；
+- 不存在或不属于会话统一返回私密 `MESSAGE_NOT_FOUND`；
+- 引用该消息的其他记录不级联删除，列表和搜索使用不可用占位；
+- 删除内容不再进入正常列表、搜索、Provider 上下文或未来记忆提取。
+
+### 8.4 重新生成
+
+重新生成统一使用 `POST /turns`，`kind = "regenerate"`，而不是客户端先删除消息再调用 `/api/chat`。
+
+- 目标必须是最新可见 Silas 回复；
+- 请求必须带目标当前版本；
+- 成功、相同 turn 重放、失败保留旧回复、非最新拒绝和并发版本冲突均按本文 turn 语义处理；
+- 客户端不得用旧 generation snapshot 覆盖服务端时间线。
+
+## 9. 服务端搜索
+
+```text
+GET /api/sessions/{session_id}/messages/search
+```
+
+- 使用受控长度的 `query` 和版本化透明游标；空白、超长、额外参数或非法游标返回稳定校验错误；
+- 只搜索当前会话、未删除且未撤回的当前可见 `text / link / nudge` 内容；
+- 不搜索 `original_content`、删除内容、旧本机记录、Provider 原始输出或 metadata 中的任意私人字段；
+- 返回消息使用与主列表相同的私密序列化和版本字段；
+- 搜索词不得进入用户提示、日志、错误响应或持久化记录；
+- 同毫秒结果、分页和并发版本更新必须稳定、不重不漏。
+
+## 10. 前端恢复与界面状态
+
+### 10.1 活动 turn 恢复记录
+
+2B-3B2 可以在浏览器保存最小恢复记录：
+
+- `turn_id`；
+- 原 `POST /turns` 的规范请求副本；
+- 记录版本和开始时间。
+
+它只用于重新定位服务端 turn，不是消息事实源。恢复时先 GET turn：
+
+1. `pending`：保持生成中界面，允许继续查询或取消，不追加本地回复；
+2. `completed`：采用服务端 turn 与消息结果，按 ID／版本归并并清除活动记录；
+3. `failed`：保留已保存 Mori 消息，使用原 ID 和原载荷调用 retry；
+4. `404`：仅表示第一笔事务可能从未成功，可使用原 ID 和原载荷重新 `POST /turns`；
+5. `canceled`：清除活动状态，不追加回复；
+6. 契约错误：停止自动重试，保留已确认服务端时间线并显示稳定错误。
+
+### 10.2 用户可见失败
+
+- 创建 turn 暂时失败：临时 Mori 消息保持可重试，不伪装为服务端已保存；
+- Mori 已保存但 Provider 失败：显示服务端 Mori 消息和 turn 失败／重试，不删除 Mori 消息；
+- 动作失败：保留上一次服务端已确认消息版本和界面草稿；
+- 版本冲突：刷新对应消息或页面并显示“消息已在其他位置更新，请重试”；
+- 数据库或网络不可用：保留已确认服务端消息，不回退旧本机权威；
+- 取消：只有服务端确认 `canceled` 后才退出生成状态；迟到结果不显示。
+
+## 11. 错误与隐私
+
+至少固定以下稳定错误码：
+
+- `TURN_IDEMPOTENCY_CONFLICT`；
+- `MESSAGE_VERSION_CONFLICT`；
+- `REGENERATION_TARGET_NOT_LATEST`；
+- `TURN_CANCELED`；
+- `TURN_STATE_NOT_ACTIONABLE`；
+- `MESSAGE_TYPE_NOT_SUPPORTED`；
+- `MESSAGE_NOT_FOUND`；
+- `PROVIDER_UNAVAILABLE`；
+- `DATASTORE_UNAVAILABLE`；
+- `RESPONSE_CONTRACT_ERROR`；
+- 现有 `SESSION_NOT_FOUND`、`REPLY_TARGET_NOT_FOUND`、`REPLY_TARGET_SESSION_MISMATCH`、`INVALID_CURSOR`、`VALIDATION_ERROR` 和 `PAYLOAD_TOO_LARGE`。
+
+状态码固定原则：
+
+- 400：不支持的消息类型、非法游标等稳定领域输入错误；
+- 404：会话、消息或 turn 不存在；
+- 409：幂等载荷冲突、消息版本冲突、非最新重新生成、已取消或状态不可操作；
+- 422：严格请求结构、类型、长度或语义校验失败；
+- 502：Provider 返回不符合响应契约；
+- 503：Provider、数据库或暂时网络依赖不可用。
+
+用户提示、日志和错误响应不得包含：
+
+- 聊天正文；
+- 原始撤回内容；
+- 请求正文；
+- 搜索词；
+- Provider 原始输出；
+- SQL；
+- 数据库路径；
+- 私人配置或秘密；
+- 底层异常详情。
+
+日志只允许稳定操作名、HTTP 状态、领域错误码、不含私人值的关联 ID 和耗时。不得打印完整请求、完整响应、message/turn 对象或 Provider 输出。
+
+## 12. 2B-3B1 自动化验收矩阵
+
+2B-3B1 必须有独立后端测试，至少覆盖：
+
+- turn 首次创建、相同重放、不同载荷冲突；
+- Mori 消息先保存且 Provider 失败不丢失；
+- Silas 消息只能由服务端生成并保存；
+- 进程／模拟崩溃发生在两笔事务之间后的恢复；
+- `pending / completed / failed / canceled` 合法状态转换；
+- 取消后的迟到结果被丢弃；
+- 批量 Mori 消息顺序；
+- 并发 turn 稳定排序；
+- 收藏成功、安全幂等重放和版本冲突；
+- 撤回成功、安全幂等重放、版本冲突和原文隐藏；
+- 删除幂等、会话隔离与引用占位；
+- 重新生成成功、失败保留旧回复、非最新拒绝和相同 turn 重放；
+- 服务端搜索不返回撤回原文或删除内容；
+- turn GET、重试和取消路径；
+- 临时／重复 Silas 结果只采用一个服务端结果；
+- 旧列表或动作响应不能覆盖较新消息版本的契约数据；
+- 不支持类型、消息不存在、会话不匹配、Provider 与数据库故障；
+- 全部日志和错误不泄露聊天正文、搜索词、Provider 输出、SQL、路径、配置或异常。
+
+迁移测试还必须覆盖：
+
+- 全新数据库顺序执行全部迁移；
+- 从当前 `0002` 数据库前向升级；
+- 已有会话、消息、引用、收藏、撤回和软删除记录保持不变；
+- 新消息版本与外键／索引正确；
+- 重复升级幂等、checksum 修改拒绝、失败完整回滚；
+- 应用停在旧 schema 时启动失败且不自动升级。
+
+## 13. 2B-3B2 自动化验收矩阵
+
+2B-3B2 必须有独立前端测试，至少覆盖：
+
+- 初始化从服务端加载最新页，浏览器消息不进入主时间线；
+- 服务端失败不回退本地消息权威；
+- 分页、同 ID 去重和按版本合并；
+- 临时 Mori 消息采用服务端结果且不重复；
+- Silas 回复只采用 turn 的服务端结果；
+- 刷新后按 turn GET 恢复 `pending / completed / failed / canceled / 404`；
+- failed 使用原 ID 和原载荷重试；404 使用原 ID 和原载荷重新 POST；
+- 取消成功后退出生成，迟到结果不追加；
+- 批量 Mori 消息顺序与并发 turn 排序；
+- 收藏成功、幂等、冲突；
+- 撤回成功、幂等、冲突和原文隐藏；
+- 删除幂等与引用占位；
+- 重新生成成功、失败保留旧回复、非最新拒绝和重复重放；
+- 服务端搜索不返回撤回原文或删除内容；
+- 主时间线不读取旧本地消息；
+- 旧本机记录独立只读；
+- 旧 generation key 只影响旧本机记录；
+- 本地媒体发送入口明确停用；
+- 旧响应不覆盖较新消息版本；
+- 服务端故障不回退本地权威；
+- 现有设置同步、草稿和生成恢复相关测试继续通过；
+- 用户提示、控制台和错误对象不泄露私人内容。
+
+测试使用临时数据库、可控 Provider／Repository／传输替身，不接真实私人数据、真实 Provider 或外部模型。
+
+## 14. 施工边界
+
+本轮契约 PR 允许：
+
+- 新增本文；
+- 更新 `PROJECT_STATUS.md`、`docs/ROADMAP.md` 和必要的 `docs/ENGINEERING_FOUNDATION.md`；
+- 核对现有代码和测试作为契约依据。
+
+本轮契约 PR 禁止：
+
+- 修改任何运行代码；
+- 新增数据库迁移；
+- 修改依赖、锁文件、配置或生成产物；
+- 修改 `/api/chat`；
+- 开始 turn API、消息版本或动作接口；
+- 开始前端消息权威切换；
+- 开始旧记录导入、附件或媒体服务端化；
+- 接入真实模型、Codex CLI、Ombre Brain、认证、主动消息、推送或部署。
+
+后续 2B-3B1 只允许服务端能力施工；不得顺手修改前端权威。后续 2B-3B2 只允许在 2B-3B1 合并验收后施工；不得顺手开始 2C。
+
+## 15. 合并后仍成立的状态
+
+本契约 PR 合并后，项目状态必须写成：
+
+- 2B-3A 已完成；
+- 2B-3B 产品与技术契约已固定；
+- 2B-3B 运行代码尚未开始；
+- 下一步为 2B-3B1 服务端消息能力施工；
+- 2B-3B2 必须等待 2B-3B1 合并验收；
+- 2C、旧记录导入、附件和真实模型均未开始；
+- 不把 2B-3 整体标记为完成。
+
+## 16. 验证与 PR
+
+本轮是纯文档包：
+
+- 检查文档内部一致性；
+- 检查与现有迁移、消息 API、2B-3A 实现和路线图不矛盾；
+- 运行 `git diff --check`；
+- 确认没有运行代码、依赖、配置、迁移或生成产物改变。
+
+提交、推送并创建 Draft PR。保持 Draft，不标记 Ready，不合并，不删除分支，不开始 2B-3B1。
+
+最终汇报必须包含：
+
+- 实际 base SHA；
+- 分支名；
+- HEAD SHA；
+- ahead / behind；
+- 精确改动文件；
+- 契约固定的关键决定；
+- 与现有能力的差距；
+- 文档检查结果；
+- Draft PR 链接。
