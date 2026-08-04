@@ -17,7 +17,10 @@ from .api.database import validate_datastore
 from .api.errors import ApiProblem
 from .api.routes import router as data_router
 from .db.connection import database_path_from_env
+from .db.connection import connect_existing_database
+from .db.message_authority import TurnRepository
 from .schemas import ApiError, ApiResponse, ChatData, ChatRequest, HealthData
+from .turn_service import FixedTurnProvider, TurnProvider
 
 
 def error_response(
@@ -33,7 +36,11 @@ def error_response(
     return JSONResponse(status_code=status_code, content=response.model_dump())
 
 
-def create_app(database_path: str | Path | None = None) -> FastAPI:
+def create_app(
+    database_path: str | Path | None = None,
+    *,
+    turn_provider: TurnProvider | None = None,
+) -> FastAPI:
     resolved_database_path = (
         database_path_from_env()
         if database_path is None
@@ -43,10 +50,16 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         validate_datastore(resolved_database_path)
+        connection = connect_existing_database(resolved_database_path)
+        try:
+            TurnRepository(connection).recover_all_expired()
+        finally:
+            connection.close()
         yield
 
     application = FastAPI(title="Mori & Silas API", lifespan=lifespan)
     application.state.database_path = resolved_database_path
+    application.state.turn_provider = turn_provider or FixedTurnProvider()
     application.add_middleware(
         RequestBodyLimitMiddleware,
         max_body_bytes=MAX_REQUEST_BODY_BYTES,

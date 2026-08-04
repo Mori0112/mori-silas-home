@@ -1,9 +1,11 @@
 # Mori & Silas
 
 Mori & Silas is a private React and FastAPI prototype. The backend includes a
-versioned SQLite data foundation plus server-backed session, message, and
-synchronized-setting APIs. The current chat endpoint still returns a fixed
-reply; it does not connect to a real model or save `/api/chat` requests.
+versioned SQLite data foundation plus server-backed session, message, turn,
+message-action, search, and synchronized-setting APIs. The stage 2B-3B1 turn
+path uses a fixed, controllable Provider substitute and persists Mori and Silas
+messages; it does not connect to a real model. The legacy `/api/chat` endpoint
+still returns a fixed reply and does not save its request.
 
 ## Requirements
 
@@ -110,17 +112,27 @@ Initialize the database before starting FastAPI:
 ```powershell
 Set-Location backend
 ./.venv/Scripts/python.exe -m app.db.migrator upgrade
-./.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000
+./.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000 --no-access-log
 ```
 
 Startup validates that the database file exists, all repository migrations are
 applied with matching checksums, and the default Home session exists. It fails
 closed when any check fails; it never creates or upgrades a database implicitly.
+On a valid current schema, startup conditionally changes only expired `pending`
+turn attempts to `failed / TURN_ATTEMPT_INTERRUPTED`; it does not retry them or
+call the Provider automatically.
 
 The backend listens locally on port `8000`. During development,
 `vite.config.js` forwards browser requests beginning with `/api` from the Vite
 server to that backend port. The front end therefore calls `/api/chat` as a
 same-origin relative URL.
+
+Search terms are private content carried in the request query string. Until a
+redacted structured access log exists, every supported Uvicorn startup command
+must keep access logging disabled with `--no-access-log`. Future reverse proxies
+and deployment layers must likewise avoid recording query strings that contain
+search terms. Production logging and deployment configuration are outside this
+stage.
 
 ## SQLite setup
 
@@ -136,6 +148,13 @@ The command uses `DATABASE_PATH` when set and otherwise creates
 requires applied history to remain consecutive from `0001`, checks SHA-256
 values for already applied files, and creates the single default home session
 with the same deterministic UUID in every fresh database.
+
+`0003_message_authority.sql` adds `turns`, `messages.turn_id`, and the strictly
+positive `messages.version`. Upgrading from `0002` preserves existing message
+IDs, references, favorite/recall/delete state, and gives every existing message
+`turn_id = NULL` and `version = 1`. A failed `0003` transaction rolls back the
+table, columns, indexes, and migration record together. There is no automatic
+downgrade; take and validate a backup before applying migrations to real data.
 
 The backup helper requires an existing readable source database and rejects a
 source that resolves to the destination. It writes to a same-directory temporary
@@ -165,9 +184,28 @@ applied-history gaps, checksum rejection, transaction rollback, concurrent
 migration locking, safe atomic backup and restore, message idempotency,
 payload-conflict rejection, references, soft deletion, stable cursor
 pagination, setting defaults and validation, optimistic version conflicts,
-corrupt-setting failure behavior, and repeated concurrent setting writes. They
-do not use real configuration, a real chat database, an external model, or a
-running server.
+corrupt-setting failure behavior, repeated concurrent setting writes, the
+`0002 -> 0003` migration and rollback, turn creation/replay/retry/cancel,
+attempt isolation, startup recovery, Provider failure, full-batch regeneration,
+message actions, search privacy, and concurrency races. They do not use real
+configuration, a real chat database, an external model, or a running server.
+
+Before accepting a stage 2B-3B1 change, run the complete local matrix rather
+than only the new tests:
+
+```powershell
+Set-Location backend
+./.venv/Scripts/python.exe -m unittest discover -s tests -v
+./.venv/Scripts/python.exe -m compileall app tests
+Set-Location ..
+pnpm run test:frontend
+pnpm run build
+git diff --check
+```
+
+The migration tests create only temporary databases. Do not point tests at a
+private chat database, and do not print request bodies, search terms, Provider
+output, SQL, paths, settings, or secrets while diagnosing failures.
 
 ## Files that must not be committed
 
@@ -186,9 +224,10 @@ generated or secret files while allowing safe example templates.
 
 ## Current API
 
-The browser now initializes the default session and consumes the stage 2B-2
-synchronized-setting API through one unified Repository. Message methods remain
-browser-backed until stage 2B-3B; the controller does not mix two repositories.
+The browser initializes the default session and consumes the stage 2B-2
+synchronized-setting API through one unified Repository. Stage 2B-3B1 server
+message authority is complete, but message methods remain browser-backed until
+the separate stage 2B-3B2; the controller does not mix two repositories.
 
 ```text
 GET /api/health
@@ -196,7 +235,14 @@ POST /api/chat
 GET /api/sessions
 GET /api/sessions/{session_id}/messages
 POST /api/sessions/{session_id}/messages
+GET /api/sessions/{session_id}/messages/search
 DELETE /api/sessions/{session_id}/messages/{message_id}
+PATCH /api/sessions/{session_id}/messages/{message_id}/favorite
+POST /api/sessions/{session_id}/messages/{message_id}/recall
+POST /api/sessions/{session_id}/turns
+GET /api/sessions/{session_id}/turns/{client_turn_id}
+POST /api/sessions/{session_id}/turns/{client_turn_id}/retry
+POST /api/sessions/{session_id}/turns/{client_turn_id}/cancel
 GET /api/sessions/{session_id}/settings
 PATCH /api/sessions/{session_id}/settings/{key}
 ```
@@ -228,8 +274,36 @@ content returns `409 MESSAGE_IDEMPOTENCY_CONFLICT`.
 
 Message listing returns the latest page in display order and uses an opaque,
 versioned Base64URL cursor to fetch older pages. Deletion is soft, scoped to the
-session, and idempotent. The fixed-reply `/api/chat` endpoint still does not
-store messages or call a model.
+session, and idempotent. Every message response includes `version` and nullable
+`turn_id`; recalled and deleted content is filtered from ordinary responses.
+Search is session-scoped and reads only current, visible `text`, `link`, and
+`nudge` content—not recall originals, deleted content, metadata, or Provider
+output.
+
+`POST /turns` accepts a client UUID `client_turn_id`. A `submit` turn atomically
+saves one bounded Mori `text`/`link` batch and `pending` attempt before calling
+the fixed Provider outside any database transaction. A second short transaction
+saves the complete Silas batch and terminal state. Responses use `201` for a
+first handled creation, `202` for a reliably saved pending resource that needs
+recovery, and `200` for replays and turn operations. Provider or response
+contract failures keep Mori messages and return an identified failed turn;
+only a datastore failure before reliable turn creation returns a resource-less
+`503`.
+
+Turn GET, retry, and cancel are addressed by `client_turn_id`. Each new attempt
+increments `attempt_no`; completion, failure, cancellation, and expiry recovery
+are conditional on the current pending attempt, so late results are discarded.
+`nudge` remains an independent Mori message with `turn_id = NULL`: creating one
+does not create a turn, call this Provider, or fabricate a Silas reply.
+
+Favorite and recall actions use `expected_version`; effective changes increment
+the version, same-value replays are idempotent, and stale different changes
+return stable conflicts. Regeneration uses `POST /turns` with `kind =
+"regenerate"`, validates the latest complete visible Silas batch before and
+after the Provider call, preserves the old batch on every failure, and soft
+deletes only that full batch after the replacement is saved atomically. The
+fixed-reply `/api/chat` compatibility endpoint still does not store messages or
+call a real model.
 
 The setting API exposes only `remark`, `backgroundId`, `nudgeSuffix`, `muted`,
 `aiStatus`, `userStatus`, and `userCustomStatus`, in that fixed order. Missing

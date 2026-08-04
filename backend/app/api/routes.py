@@ -1,15 +1,29 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
+from ..db.message_authority import (
+    MoriMessageInput,
+    RegenerationTargetNotLatestError,
+    TurnAttemptMismatchError,
+    TurnIdempotencyConflictError,
+    TurnNotFoundError,
+    TurnRepository,
+    TurnSnapshot,
+    TurnStateNotActionableError,
+)
 from ..db.repositories import (
     DEFAULT_SESSION_ID,
     MessageIdempotencyConflictError,
     MessageRepository,
+    MessageStateNotActionableError,
+    MessageVersionConflictError,
     ReplyTargetNotFoundError,
     ReplyTargetSessionMismatchError,
     SessionRepository,
@@ -24,6 +38,7 @@ from ..settings_contract import (
     setting_definition,
 )
 from ..schemas import ApiResponse
+from ..turn_service import TurnOrchestrator
 from .cursor import CursorError, decode_message_cursor, encode_message_cursor
 from .database import database_connection
 from .errors import ApiProblem
@@ -31,14 +46,22 @@ from .models import (
     MessageCreateData,
     MessageCreateRequest,
     MessageData,
+    MessageFavoriteRequest,
     MessageListData,
+    MessageMutationData,
+    MessageRecallRequest,
     MessageTombstoneData,
+    ReplyPreviewData,
     SessionData,
     SessionListData,
     SettingData,
     SettingListData,
     SettingUpdateData,
     SettingUpdateRequest,
+    TurnAttemptRequest,
+    TurnCreateRequest,
+    TurnData,
+    TurnResourceData,
 )
 
 
@@ -60,12 +83,106 @@ def _require_session(
     return session
 
 
-def _message_data(record) -> MessageData:
-    return MessageData.model_validate(record)
+def _message_data(record, repository: MessageRepository) -> MessageData:
+    reply_preview = None
+    recalled = record.recalled_at_ms is not None or record.status == "recalled"
+    deleted = record.deleted_at_ms is not None
+    if record.reply_to_id is not None and not recalled and not deleted:
+        target = repository.get_for_session(record.session_id, record.reply_to_id)
+        if (
+            target is None
+            or target.deleted_at_ms is not None
+            or target.recalled_at_ms is not None
+            or target.status == "recalled"
+        ):
+            reply_preview = ReplyPreviewData(
+                available=False,
+                content="原消息已不可用",
+            )
+        else:
+            reply_preview = ReplyPreviewData(
+                available=True,
+                content=target.content[:256],
+                role=target.role,
+                type=target.type,
+            )
+    return MessageData(
+        id=record.id,
+        session_id=record.session_id,
+        client_id=record.client_id,
+        role=record.role,
+        type=record.type,
+        content=(
+            "消息已撤回"
+            if recalled
+            else "消息已删除"
+            if deleted
+            else record.content
+        ),
+        status=record.status,
+        reply_to_id=record.reply_to_id,
+        group_id=record.group_id,
+        is_favorite=record.is_favorite,
+        original_content=None,
+        metadata={} if recalled or deleted else record.metadata,
+        created_at_ms=record.created_at_ms,
+        updated_at_ms=record.updated_at_ms,
+        recalled_at_ms=record.recalled_at_ms,
+        deleted_at_ms=record.deleted_at_ms,
+        delete_reason=record.delete_reason,
+        turn_id=record.turn_id,
+        version=record.version,
+        reply_preview=reply_preview,
+    )
 
 
 def _setting_data(record) -> SettingData:
     return SettingData.model_validate(record)
+
+
+def _turn_resource(
+    snapshot: TurnSnapshot,
+    repository: MessageRepository,
+    *,
+    replayed: bool,
+    recovery_required: bool,
+) -> TurnResourceData:
+    return TurnResourceData(
+        turn=TurnData.model_validate(snapshot.turn),
+        mori_messages=[
+            _message_data(message, repository) for message in snapshot.mori_messages
+        ],
+        silas_messages=[
+            _message_data(message, repository) for message in snapshot.silas_messages
+        ],
+        replayed=replayed,
+        recovery_required=recovery_required,
+    )
+
+
+def _request_hash(payload: TurnCreateRequest) -> str:
+    encoded = json.dumps(
+        payload.model_dump(mode="json"),
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _raise_turn_problem(error: Exception) -> None:
+    if isinstance(error, TurnNotFoundError):
+        raise ApiProblem(status_code=404, code="TURN_NOT_FOUND", message="生成记录不存在。") from error
+    if isinstance(error, TurnIdempotencyConflictError):
+        raise ApiProblem(status_code=409, code="TURN_IDEMPOTENCY_CONFLICT", message="该生成编号已用于其他内容。") from error
+    if isinstance(error, TurnAttemptMismatchError):
+        raise ApiProblem(status_code=409, code="TURN_ATTEMPT_MISMATCH", message="生成尝试编号不匹配。") from error
+    if isinstance(error, TurnStateNotActionableError):
+        raise ApiProblem(status_code=409, code="TURN_STATE_NOT_ACTIONABLE", message="当前生成状态不可执行该操作。") from error
+    if isinstance(error, RegenerationTargetNotLatestError):
+        raise ApiProblem(status_code=409, code="REGENERATION_TARGET_NOT_LATEST", message="只能重新生成最新回复。") from error
+    raise error
 
 
 @router.get("/sessions", response_model=ApiResponse[SessionListData])
@@ -111,7 +228,8 @@ def list_messages(
             ) from error
         before = (decoded.created_at_ms, decoded.message_id)
 
-    records = MessageRepository(connection).list_for_session(
+    repository = MessageRepository(connection)
+    records = repository.list_for_session(
         resolved_session_id,
         limit=limit + 1,
         before=before,
@@ -129,7 +247,7 @@ def list_messages(
     return ApiResponse(
         ok=True,
         data=MessageListData(
-            items=[_message_data(record) for record in reversed(selected)],
+            items=[_message_data(record, repository) for record in reversed(selected)],
             next_cursor=next_cursor,
             has_more=has_more,
         ),
@@ -151,7 +269,8 @@ def create_message(
     _require_session(connection, resolved_session_id)
 
     try:
-        result = MessageRepository(connection).create_idempotent(
+        repository = MessageRepository(connection)
+        result = repository.create_idempotent(
             session_id=resolved_session_id,
             client_id=payload.client_id,
             role="mori",
@@ -187,8 +306,279 @@ def create_message(
     return ApiResponse(
         ok=True,
         data=MessageCreateData(
-            message=_message_data(result.message),
+            message=_message_data(result.message, repository),
             replayed=result.replayed,
+        ),
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/messages/search",
+    response_model=ApiResponse[MessageListData],
+)
+def search_messages(
+    session_id: UUID,
+    request: Request,
+    connection: Database,
+    query: Annotated[str, Query(min_length=1, max_length=256)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
+) -> ApiResponse[MessageListData]:
+    if set(request.query_params) - {"query", "limit", "cursor"}:
+        raise ApiProblem(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="请求参数无效。",
+        )
+    normalized_query = query.strip()
+    if not normalized_query:
+        raise ApiProblem(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="请求参数无效。",
+        )
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    before = None
+    if cursor is not None:
+        try:
+            decoded = decode_message_cursor(cursor)
+        except CursorError as error:
+            raise ApiProblem(
+                status_code=400,
+                code="INVALID_CURSOR",
+                message="分页游标无效。",
+            ) from error
+        before = (decoded.created_at_ms, decoded.message_id)
+    repository = MessageRepository(connection)
+    records = repository.search_for_session(
+        resolved_session_id,
+        normalized_query,
+        limit=limit + 1,
+        before=before,
+    )
+    has_more = len(records) > limit
+    selected = records[:limit]
+    next_cursor = (
+        encode_message_cursor(selected[-1].created_at_ms, selected[-1].id)
+        if has_more and selected
+        else None
+    )
+    return ApiResponse(
+        ok=True,
+        data=MessageListData(
+            items=[_message_data(record, repository) for record in reversed(selected)],
+            next_cursor=next_cursor,
+            has_more=has_more,
+        ),
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/turns",
+    response_model=ApiResponse[TurnResourceData],
+    status_code=201,
+)
+def create_turn(
+    session_id: UUID,
+    payload: TurnCreateRequest,
+    response: Response,
+    request: Request,
+    connection: Database,
+) -> ApiResponse[TurnResourceData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    unsupported = [
+        message.type
+        for message in payload.mori_messages
+        if message.type not in {"text", "link"}
+    ]
+    if unsupported:
+        raise ApiProblem(
+            status_code=400,
+            code="MESSAGE_TYPE_NOT_SUPPORTED",
+            message="该消息类型暂不支持。",
+        )
+    inputs = tuple(
+        MoriMessageInput(
+            client_id=message.client_id,
+            type=message.type,
+            content=message.content,
+            reply_to_id=(
+                None if message.reply_to_id is None else str(message.reply_to_id)
+            ),
+            group_id=message.group_id,
+            metadata=message.metadata,
+        )
+        for message in payload.mori_messages
+    )
+    try:
+        result = TurnOrchestrator(
+            connection,
+            request.app.state.turn_provider,
+        ).create(
+            session_id=resolved_session_id,
+            client_turn_id=str(payload.client_turn_id),
+            kind=payload.kind,
+            request_hash=_request_hash(payload),
+            mori_messages=inputs,
+            regenerate_from_message_id=(
+                None
+                if payload.regenerate_from_message_id is None
+                else str(payload.regenerate_from_message_id)
+            ),
+            expected_message_version=payload.expected_message_version,
+        )
+    except (
+        TurnNotFoundError,
+        TurnIdempotencyConflictError,
+        RegenerationTargetNotLatestError,
+    ) as error:
+        _raise_turn_problem(error)
+        raise AssertionError("unreachable")
+    except MessageIdempotencyConflictError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="MESSAGE_IDEMPOTENCY_CONFLICT",
+            message="该客户端消息编号已用于其他内容。",
+        ) from error
+    except ReplyTargetNotFoundError as error:
+        raise ApiProblem(
+            status_code=404,
+            code="REPLY_TARGET_NOT_FOUND",
+            message="被引用的消息不存在。",
+        ) from error
+    except ReplyTargetSessionMismatchError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="REPLY_TARGET_SESSION_MISMATCH",
+            message="被引用的消息不属于当前会话。",
+        ) from error
+
+    if result.replayed:
+        response.status_code = 202 if result.snapshot.turn.status == "pending" else 200
+    elif result.recovery_required:
+        response.status_code = 202
+    elif result.regeneration_conflict:
+        response.status_code = 200
+    else:
+        response.status_code = 201
+    repository = MessageRepository(connection)
+    return ApiResponse(
+        ok=True,
+        data=_turn_resource(
+            result.snapshot,
+            repository,
+            replayed=result.replayed,
+            recovery_required=result.recovery_required,
+        ),
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/turns/{client_turn_id}",
+    response_model=ApiResponse[TurnResourceData],
+)
+def get_turn(
+    session_id: UUID,
+    client_turn_id: UUID,
+    connection: Database,
+) -> ApiResponse[TurnResourceData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    try:
+        snapshot = TurnRepository(connection).get_and_recover(
+            resolved_session_id,
+            str(client_turn_id),
+        )
+    except TurnNotFoundError as error:
+        _raise_turn_problem(error)
+        raise AssertionError("unreachable")
+    return ApiResponse(
+        ok=True,
+        data=_turn_resource(
+            snapshot,
+            MessageRepository(connection),
+            replayed=False,
+            recovery_required=snapshot.turn.status == "pending",
+        ),
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{client_turn_id}/retry",
+    response_model=ApiResponse[TurnResourceData],
+)
+def retry_turn(
+    session_id: UUID,
+    client_turn_id: UUID,
+    payload: TurnAttemptRequest,
+    response: Response,
+    request: Request,
+    connection: Database,
+) -> ApiResponse[TurnResourceData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    try:
+        result = TurnOrchestrator(
+            connection,
+            request.app.state.turn_provider,
+        ).retry(
+            session_id=resolved_session_id,
+            client_turn_id=str(client_turn_id),
+            expected_attempt_no=payload.expected_attempt_no,
+        )
+    except (
+        TurnNotFoundError,
+        TurnAttemptMismatchError,
+        TurnStateNotActionableError,
+    ) as error:
+        _raise_turn_problem(error)
+        raise AssertionError("unreachable")
+    response.status_code = 202 if result.snapshot.turn.status == "pending" else 200
+    return ApiResponse(
+        ok=True,
+        data=_turn_resource(
+            result.snapshot,
+            MessageRepository(connection),
+            replayed=result.replayed,
+            recovery_required=result.recovery_required,
+        ),
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/turns/{client_turn_id}/cancel",
+    response_model=ApiResponse[TurnResourceData],
+)
+def cancel_turn(
+    session_id: UUID,
+    client_turn_id: UUID,
+    payload: TurnAttemptRequest,
+    connection: Database,
+) -> ApiResponse[TurnResourceData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    try:
+        snapshot, replayed = TurnRepository(connection).cancel(
+            resolved_session_id,
+            str(client_turn_id),
+            payload.expected_attempt_no,
+        )
+    except (
+        TurnNotFoundError,
+        TurnAttemptMismatchError,
+        TurnStateNotActionableError,
+    ) as error:
+        _raise_turn_problem(error)
+        raise AssertionError("unreachable")
+    return ApiResponse(
+        ok=True,
+        data=_turn_resource(
+            snapshot,
+            MessageRepository(connection),
+            replayed=replayed,
+            recovery_required=False,
         ),
     )
 
@@ -225,6 +615,100 @@ def delete_message(
             session_id=deleted.session_id,
             deleted_at_ms=deleted.deleted_at_ms,
             delete_reason=deleted.delete_reason,
+            version=deleted.version,
+        ),
+    )
+
+
+@router.patch(
+    "/sessions/{session_id}/messages/{message_id}/favorite",
+    response_model=ApiResponse[MessageMutationData],
+)
+def set_message_favorite(
+    session_id: UUID,
+    message_id: UUID,
+    payload: MessageFavoriteRequest,
+    connection: Database,
+) -> ApiResponse[MessageMutationData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    repository = MessageRepository(connection)
+    try:
+        message, changed = repository.set_favorite_for_session(
+            resolved_session_id,
+            str(message_id),
+            is_favorite=payload.is_favorite,
+            expected_version=payload.expected_version,
+        )
+    except LookupError as error:
+        raise ApiProblem(
+            status_code=404,
+            code="MESSAGE_NOT_FOUND",
+            message="消息不存在。",
+        ) from error
+    except MessageVersionConflictError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="MESSAGE_VERSION_CONFLICT",
+            message="消息已在其他位置更新。",
+        ) from error
+    except MessageStateNotActionableError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="MESSAGE_STATE_NOT_ACTIONABLE",
+            message="当前消息状态不可执行该操作。",
+        ) from error
+    return ApiResponse(
+        ok=True,
+        data=MessageMutationData(
+            message=_message_data(message, repository),
+            changed=changed,
+        ),
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/messages/{message_id}/recall",
+    response_model=ApiResponse[MessageMutationData],
+)
+def recall_message(
+    session_id: UUID,
+    message_id: UUID,
+    payload: MessageRecallRequest,
+    connection: Database,
+) -> ApiResponse[MessageMutationData]:
+    resolved_session_id = str(session_id)
+    _require_session(connection, resolved_session_id)
+    repository = MessageRepository(connection)
+    try:
+        message, changed = repository.recall_for_session(
+            resolved_session_id,
+            str(message_id),
+            expected_version=payload.expected_version,
+        )
+    except LookupError as error:
+        raise ApiProblem(
+            status_code=404,
+            code="MESSAGE_NOT_FOUND",
+            message="消息不存在。",
+        ) from error
+    except MessageVersionConflictError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="MESSAGE_VERSION_CONFLICT",
+            message="消息已在其他位置更新。",
+        ) from error
+    except MessageStateNotActionableError as error:
+        raise ApiProblem(
+            status_code=409,
+            code="MESSAGE_STATE_NOT_ACTIONABLE",
+            message="当前消息状态不可执行该操作。",
+        ) from error
+    return ApiResponse(
+        ok=True,
+        data=MessageMutationData(
+            message=_message_data(message, repository),
+            changed=changed,
         ),
     )
 

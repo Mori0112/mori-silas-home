@@ -1,9 +1,11 @@
 # Mori & Silas｜阶段 2 数据层审查
 
-> 审查日期：2026-07-29  
+> 审查日期：2026-08-04
 > 审查基线：`main` at `d7422e21d1bca48fbd36e6872744b667f3cdc017`  
 > 范围：浏览器持久化、前端数据模型、SQLite 候选模型、旧数据导入、接口边界和后续施工顺序。  
 > 本文只做设计审查，不创建数据库、不增加依赖、不接入真实模型，也不修改真实配置。
+
+> 实现更新（2026-08-04）：阶段 2A、2B-1、2B-2 与 2B-3B1 已完成。当前实际 schema 为 `0001_initial.sql`、`0002_session_settings.sql`、`0003_message_authority.sql`。服务端消息能力已经具备；旧记录导入、附件实体、真实模型和前端消息权威切换仍未开始。
 
 ## 1. 结论
 
@@ -147,7 +149,7 @@
 
 ## 5. SQLite 最小模型
 
-本节同时记录长期候选模型与分期落地顺序。`0001_initial.sql` 只落地 `schema_migrations`、`sessions`、`messages`；`attachments`、`settings`、`import_batches` 都是后续迁移候选，不属于首个迁移。
+本节同时记录长期候选模型与分期落地顺序。`0001_initial.sql` 落地 `schema_migrations`、`sessions`、`messages`；`0002_session_settings.sql` 已加入白名单会话设置；`0003_message_authority.sql` 已加入 turn、消息版本和消息到 turn 的关联。`attachments` 与 `import_batches` 仍属于后续迁移候选。
 
 第一版不建立 `users`、`memories`、`summaries`、`embeddings`、`model_runs` 或通知表。正式认证和真实模型仍属于后续阶段。
 
@@ -199,6 +201,8 @@
 | `recalled_at_ms` | INTEGER |
 | `deleted_at_ms` | INTEGER |
 | `delete_reason` | TEXT |
+| `turn_id` | TEXT REFERENCES `turns(id)`；独立 `nudge` 为 NULL |
+| `version` | INTEGER NOT NULL DEFAULT 1，实际动作才递增 |
 
 约束与索引：
 
@@ -216,6 +220,26 @@
 - 后续单独提供彻底清除流程；备份按保留周期自然淘汰，不能承诺删除后立刻从所有历史备份消失。
 
 阶段 2C 增加旧数据导入时，新迁移必须先创建 `import_batches`，再通过 SQLite 表重建方式向 `messages` 增加 `import_batch_id`、`source_message_id`、对应外键和 `UNIQUE(import_batch_id, source_message_id)`。不能回头修改已经应用的 `0001_initial.sql`。
+
+### 5.3.1 `turns`（阶段 2B-3B1 已实现）
+
+`0003_message_authority.sql` 新增 turn 资源，核心字段为：
+
+| 字段 | 约束或用途 |
+| --- | --- |
+| `id` | 服务端生成的 TEXT UUID 主键；消息外键只引用它 |
+| `session_id` | 会话外键 |
+| `client_turn_id` | 客户端幂等身份；`UNIQUE(session_id, client_turn_id)` |
+| `kind` | `submit` 或 `regenerate` |
+| `request_hash` | 规范语义载荷的稳定摘要，不保存请求正文副本 |
+| `status` | `pending / completed / failed / canceled` |
+| `attempt_no` | 当前尝试号；完成、失败、取消和恢复均条件校验 |
+| `attempt_started_at_ms / attempt_expires_at_ms` | 服务端受控尝试期限，用于失联恢复 |
+| `regenerate_from_message_id / expected_message_version` | 重新生成目标批次最后一条消息及期望版本 |
+| `replaces_turn_id` | 新回复批次替代的来源 turn |
+| `error_code` | 只保存稳定领域错误码，不保存 Provider 或数据库异常 |
+
+turn 首次事务原子保存 `pending` 与 Mori 批次；Provider 在事务外调用；第二个短事务原子保存完整 Silas 批次与终态。重新生成只在成功时软删除最新完整 Silas 批次。第一笔事务前的目标冲突不创建 turn；已有 turn 后发现的迟到冲突保存为带身份的 failed turn。
 
 ### 5.4 `attachments`（阶段 2C 候选）
 
@@ -242,24 +266,22 @@
 
 SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能直接拼接服务端路径。
 
-### 5.5 `settings`（阶段 2B 候选）
+### 5.5 `session_settings`（阶段 2B-2 已实现）
 
 | 字段 | 约束 |
 | --- | --- |
-| `scope` | TEXT NOT NULL：首期为 `session` |
-| `scope_id` | TEXT NOT NULL |
+| `session_id` | TEXT NOT NULL REFERENCES `sessions(id)` |
 | `key` | TEXT NOT NULL |
 | `value_json` | TEXT NOT NULL |
-| `version` | INTEGER NOT NULL DEFAULT 1 |
+| `version` | INTEGER NOT NULL |
 | `updated_at_ms` | INTEGER NOT NULL |
 
-主键为 `(scope, scope_id, key)`。服务层只接受白名单 key，并逐项校验值；不能把任意 JSON 原样写进数据库。
+主键为 `(session_id, key)`。服务层只接受白名单 key，并逐项校验值；不能把任意 JSON 原样写进数据库。
 
 首批白名单：
 
 - `remark`
 - `backgroundId`
-- `backgroundAttachmentId`
 - `nudgeSuffix`
 - `muted`
 - `aiStatus`
@@ -377,18 +399,26 @@ SQLite 不保存 Blob、Base64 或 Data URL。文件名只用于显示，不能�
 - 本地 Repository 只负责草稿、生成事务、门禁、欢迎语和迁移源读取。
 - 真实模型 Provider 仍是独立层，不能直接读写浏览器存储。
 
-### 7.2 服务端 API 候选
+### 7.2 当前服务端 API 与后续候选
 
-继续使用现有 `ok / data / error` 外壳。候选接口为：
+继续使用现有 `ok / data / error` 外壳。2B-3B1 完成后，当前消息权威相关接口为：
 
 - `GET /api/sessions`
-- `POST /api/sessions`
 - `GET /api/sessions/{session_id}/messages?cursor=...&limit=...`
 - `POST /api/sessions/{session_id}/messages`
-- `PATCH /api/messages/{message_id}`
-- `DELETE /api/messages/{message_id}`
+- `GET /api/sessions/{session_id}/messages/search?query=...&cursor=...&limit=...`
+- `PATCH /api/sessions/{session_id}/messages/{message_id}/favorite`
+- `POST /api/sessions/{session_id}/messages/{message_id}/recall`
+- `DELETE /api/sessions/{session_id}/messages/{message_id}`
+- `POST /api/sessions/{session_id}/turns`
+- `GET /api/sessions/{session_id}/turns/{client_turn_id}`
+- `POST /api/sessions/{session_id}/turns/{client_turn_id}/retry`
+- `POST /api/sessions/{session_id}/turns/{client_turn_id}/cancel`
 - `GET /api/sessions/{session_id}/settings`
 - `PATCH /api/sessions/{session_id}/settings/{key}`
+
+阶段 2C 的导入候选接口仍为：
+
 - `POST /api/imports/local-storage/preview`
 - `POST /api/imports/local-storage/commit`
 - `GET /api/imports/{import_id}`
@@ -496,12 +526,11 @@ OpenBrain（OB）必须作为独立仓库或独立模块、独立进程部署，
 
 ## 11. 下一步施工建议
 
-下一包只实现数据基础，不迁移真实聊天：
+当前 2B-3B1 服务端消息能力已经完成，前端消息权威仍在浏览器。下一步为独立的 2B-3B2：
 
-1. 增加项目内轻量编号 SQL 运行器与显式 `upgrade` 命令。
-2. 编写 `0001_initial.sql`，只创建 `schema_migrations`、`sessions`、`messages`；不包含任何 `import_batches` 外键。
-3. 创建一个默认会话。
-4. 增加临时数据库测试，覆盖首次与重复迁移、校验值篡改、失败事务、并发锁、消息幂等、引用关系、软删除和备份恢复。
-5. 更新 `.gitignore` 与安全示例配置，确保真实数据库、WAL/SHM、备份和附件目录不入库。
+1. 从届时最新 `main` 创建 2B-3B2 独立施工分支。
+2. 只切换前端消息 Repository 和主时间线权威，并按服务端 turn 恢复、版本与分页契约归并界面状态。
+3. 不导入或删除旧本机记录，不开始附件、媒体服务端化或真实模型。
+4. 2B-3B2 尚未开始；2C、旧记录导入、附件和真实模型继续后置。
 
-`attachments`、`settings`、`import_batches`、导入来源字段和加密异地备份按后续独立施工包实现。这样首个迁移不会依赖未来表，每一包也都能单独验证、恢复和合并。
+`attachments`、`import_batches`、导入来源字段和加密异地备份继续按后续独立施工包实现。旧 `localStorage`、附件和真实模型均未在 2B-3B1 中改变；前端消息权威要到 2B-3B2 才切换。

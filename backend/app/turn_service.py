@@ -1,0 +1,267 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from typing import Mapping, Protocol, Sequence
+
+from .db.message_authority import (
+    BeginTurnResult,
+    MoriMessageInput,
+    ProviderMessage,
+    TurnRepository,
+    TurnSnapshot,
+)
+
+
+MAX_PROVIDER_MESSAGES = 8
+MAX_PROVIDER_CONTENT_LENGTH = 65_536
+MAX_PROVIDER_METADATA_BYTES = 16_384
+MAX_PROVIDER_METADATA_DEPTH = 8
+
+
+class ProviderUnavailableError(RuntimeError):
+    pass
+
+
+class ProviderResponseContractError(ValueError):
+    pass
+
+
+class TurnProvider(Protocol):
+    def generate(
+        self,
+        context: Sequence[object],
+        *,
+        kind: str,
+    ) -> Sequence[object]: ...
+
+
+class FixedTurnProvider:
+    def generate(
+        self,
+        context: Sequence[object],
+        *,
+        kind: str,
+    ) -> Sequence[object]:
+        del context, kind
+        return (
+            {
+                "role": "silas",
+                "type": "text",
+                "content": "我在。",
+                "metadata": {},
+            },
+        )
+
+
+@dataclass(frozen=True)
+class TurnOperationResult:
+    snapshot: TurnSnapshot
+    replayed: bool
+    recovery_required: bool
+    created: bool
+    regeneration_conflict: bool = False
+
+
+def _metadata_depth_exceeds(value: object, limit: int) -> bool:
+    pending: list[tuple[object, int]] = [(value, 0)]
+    while pending:
+        current, parent_depth = pending.pop()
+        if not isinstance(current, (dict, list)):
+            continue
+        depth = parent_depth + 1
+        if depth > limit:
+            return True
+        children = current.values() if isinstance(current, dict) else current
+        pending.extend((child, depth) for child in children)
+    return False
+
+
+def _normalize_provider_output(raw: Sequence[object]) -> tuple[ProviderMessage, ...]:
+    if isinstance(raw, (str, bytes)) or not isinstance(raw, Sequence):
+        raise ProviderResponseContractError("Provider output is not a sequence.")
+    if not 1 <= len(raw) <= MAX_PROVIDER_MESSAGES:
+        raise ProviderResponseContractError("Provider output count is invalid.")
+    normalized: list[ProviderMessage] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise ProviderResponseContractError("Provider item is not an object.")
+        if set(item) - {"role", "type", "content", "metadata"}:
+            raise ProviderResponseContractError("Provider item has extra fields.")
+        if item.get("role") != "silas":
+            raise ProviderResponseContractError("Provider role is invalid.")
+        message_type = item.get("type")
+        content = item.get("content")
+        metadata = item.get("metadata", {})
+        if message_type not in {"text", "link"}:
+            raise ProviderResponseContractError("Provider message type is invalid.")
+        if type(content) is not str or len(content) > MAX_PROVIDER_CONTENT_LENGTH:
+            raise ProviderResponseContractError("Provider content is invalid.")
+        if message_type == "text" and not content.strip():
+            raise ProviderResponseContractError("Provider text is blank.")
+        if type(metadata) is not dict:
+            raise ProviderResponseContractError("Provider metadata is invalid.")
+        if _metadata_depth_exceeds(metadata, MAX_PROVIDER_METADATA_DEPTH):
+            raise ProviderResponseContractError("Provider metadata is too deep.")
+        try:
+            encoded = json.dumps(
+                metadata,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError) as error:
+            raise ProviderResponseContractError("Provider metadata is invalid.") from error
+        if len(encoded) > MAX_PROVIDER_METADATA_BYTES:
+            raise ProviderResponseContractError("Provider metadata is too large.")
+        normalized.append(
+            ProviderMessage(
+                type=message_type,
+                content=content,
+                metadata=metadata,
+            )
+        )
+    return tuple(normalized)
+
+
+class TurnOrchestrator:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        provider: TurnProvider,
+    ) -> None:
+        self.repository = TurnRepository(connection)
+        self.provider = provider
+
+    def create(
+        self,
+        *,
+        session_id: str,
+        client_turn_id: str,
+        kind: str,
+        request_hash: str,
+        mori_messages: Sequence[MoriMessageInput],
+        regenerate_from_message_id: str | None,
+        expected_message_version: int | None,
+    ) -> TurnOperationResult:
+        begin = self.repository.begin(
+            session_id=session_id,
+            client_turn_id=client_turn_id,
+            kind=kind,
+            request_hash=request_hash,
+            mori_messages=mori_messages,
+            regenerate_from_message_id=regenerate_from_message_id,
+            expected_message_version=expected_message_version,
+        )
+        if not begin.started:
+            return TurnOperationResult(
+                snapshot=begin.snapshot,
+                replayed=begin.replayed,
+                recovery_required=begin.snapshot.turn.status == "pending",
+                created=False,
+            )
+        return self._execute(begin, created=True)
+
+    def retry(
+        self,
+        *,
+        session_id: str,
+        client_turn_id: str,
+        expected_attempt_no: int,
+    ) -> TurnOperationResult:
+        begin = self.repository.retry(
+            session_id,
+            client_turn_id,
+            expected_attempt_no,
+        )
+        if not begin.started:
+            return TurnOperationResult(
+                snapshot=begin.snapshot,
+                replayed=begin.replayed,
+                recovery_required=begin.snapshot.turn.status == "pending",
+                created=False,
+            )
+        return self._execute(begin, created=False)
+
+    def _execute(
+        self,
+        begin: BeginTurnResult,
+        *,
+        created: bool,
+    ) -> TurnOperationResult:
+        turn = begin.snapshot.turn
+        attempt_no = turn.attempt_no
+        try:
+            context = self.repository.provider_context(turn.session_id)
+        except sqlite3.DatabaseError:
+            return TurnOperationResult(
+                snapshot=begin.snapshot,
+                replayed=False,
+                recovery_required=True,
+                created=created,
+            )
+        try:
+            raw = self.provider.generate(
+                context,
+                kind=turn.kind,
+            )
+        except Exception:
+            try:
+                failed = self.repository.fail(
+                    turn.id,
+                    attempt_no,
+                    "PROVIDER_UNAVAILABLE",
+                )
+            except sqlite3.DatabaseError:
+                return TurnOperationResult(
+                    snapshot=begin.snapshot,
+                    replayed=False,
+                    recovery_required=True,
+                    created=created,
+                )
+            return TurnOperationResult(
+                snapshot=failed.snapshot,
+                replayed=False,
+                recovery_required=failed.snapshot.turn.status == "pending",
+                created=created,
+            )
+        try:
+            messages = _normalize_provider_output(raw)
+        except ProviderResponseContractError:
+            try:
+                failed = self.repository.fail(
+                    turn.id,
+                    attempt_no,
+                    "RESPONSE_CONTRACT_ERROR",
+                )
+            except sqlite3.DatabaseError:
+                return TurnOperationResult(
+                    snapshot=begin.snapshot,
+                    replayed=False,
+                    recovery_required=True,
+                    created=created,
+                )
+            return TurnOperationResult(
+                snapshot=failed.snapshot,
+                replayed=False,
+                recovery_required=failed.snapshot.turn.status == "pending",
+                created=created,
+            )
+        try:
+            completed = self.repository.complete(turn.id, attempt_no, messages)
+        except sqlite3.DatabaseError:
+            return TurnOperationResult(
+                snapshot=begin.snapshot,
+                replayed=False,
+                recovery_required=True,
+                created=created,
+            )
+        return TurnOperationResult(
+            snapshot=completed.snapshot,
+            replayed=False,
+            recovery_required=completed.snapshot.turn.status == "pending",
+            created=created,
+            regeneration_conflict=completed.regeneration_conflict,
+        )
