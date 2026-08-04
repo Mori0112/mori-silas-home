@@ -600,5 +600,3 @@ GET /api/sessions/{session_id}/messages/search
 ## 16. 2B-3B1 验证记录
 
 2B-3B1 以临时数据库和可控 Provider 完成全量本地验证：后端 117 条、Python 编译检查、现有前端 41 条、前端生产构建、`git diff --check` 与禁止文件／秘密样式路径检查均通过。该验证不代表 2B-3B2、旧记录导入、附件、真实模型、生产日志或部署已经完成。
-- 文档检查结果；
-- Draft PR 链接。
