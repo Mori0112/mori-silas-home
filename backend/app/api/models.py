@@ -248,6 +248,9 @@ class TurnCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def turn_shape_matches_kind(self) -> "TurnCreateRequest":
+        client_ids = [message.client_id for message in self.mori_messages]
+        if len(client_ids) != len(set(client_ids)):
+            raise ValueError("mori_messages client_id values must be unique.")
         if self.kind == "submit":
             if not self.mori_messages:
                 raise ValueError("submit requires Mori messages.")

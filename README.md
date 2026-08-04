@@ -112,7 +112,7 @@ Initialize the database before starting FastAPI:
 ```powershell
 Set-Location backend
 ./.venv/Scripts/python.exe -m app.db.migrator upgrade
-./.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000
+./.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000 --no-access-log
 ```
 
 Startup validates that the database file exists, all repository migrations are
@@ -126,6 +126,13 @@ The backend listens locally on port `8000`. During development,
 `vite.config.js` forwards browser requests beginning with `/api` from the Vite
 server to that backend port. The front end therefore calls `/api/chat` as a
 same-origin relative URL.
+
+Search terms are private content carried in the request query string. Until a
+redacted structured access log exists, every supported Uvicorn startup command
+must keep access logging disabled with `--no-access-log`. Future reverse proxies
+and deployment layers must likewise avoid recording query strings that contain
+search terms. Production logging and deployment configuration are outside this
+stage.
 
 ## SQLite setup
 
@@ -219,9 +226,8 @@ generated or secret files while allowing safe example templates.
 
 The browser initializes the default session and consumes the stage 2B-2
 synchronized-setting API through one unified Repository. Stage 2B-3B1 server
-message authority is implemented locally and awaiting acceptance, but message
-methods remain browser-backed until stage 2B-3B2; the controller does not mix
-two repositories.
+message authority is complete, but message methods remain browser-backed until
+the separate stage 2B-3B2; the controller does not mix two repositories.
 
 ```text
 GET /api/health

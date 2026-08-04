@@ -224,7 +224,7 @@ class TurnOrchestrator:
             return TurnOperationResult(
                 snapshot=failed.snapshot,
                 replayed=False,
-                recovery_required=False,
+                recovery_required=failed.snapshot.turn.status == "pending",
                 created=created,
             )
         try:
@@ -246,7 +246,7 @@ class TurnOrchestrator:
             return TurnOperationResult(
                 snapshot=failed.snapshot,
                 replayed=False,
-                recovery_required=False,
+                recovery_required=failed.snapshot.turn.status == "pending",
                 created=created,
             )
         try:

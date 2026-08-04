@@ -125,6 +125,43 @@ class TurnApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error_code(conflict), "TURN_IDEMPOTENCY_CONFLICT")
         self.assertNotIn("不同正文", str(conflict))
 
+    async def _assert_duplicate_client_ids_rejected(self, contents) -> None:
+        body = self.turn_body(
+            messages=[
+                {
+                    "client_id": "duplicate-in-turn",
+                    "type": "text",
+                    "content": content,
+                    "metadata": {},
+                }
+                for content in contents
+            ],
+        )
+
+        status, response = await self.post_turn(body)
+
+        self.assertEqual(status, 422)
+        self.assertEqual(error_code(response), "VALIDATION_ERROR")
+        self.assertEqual(self.provider.calls, [])
+        connection = connect_database(self.database_path)
+        try:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM turns").fetchone()[0], 0)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM messages WHERE client_id = ?",
+                    ("duplicate-in-turn",),
+                ).fetchone()[0],
+                0,
+            )
+        finally:
+            connection.close()
+
+    async def test_duplicate_client_ids_with_identical_messages_are_rejected(self) -> None:
+        await self._assert_duplicate_client_ids_rejected(("重复正文", "重复正文"))
+
+    async def test_duplicate_client_ids_with_different_messages_are_rejected(self) -> None:
+        await self._assert_duplicate_client_ids_rejected(("第一条", "第二条"))
+
     async def test_provider_failure_keeps_mori_and_returns_identified_failed_turn(self) -> None:
         private = "Mori 的私人正文"
         self.app.state.turn_provider = RecordingProvider(error=RuntimeError("provider private output"))
@@ -256,6 +293,94 @@ class TurnApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("id", response["data"]["turn"])
         self.assertNotIn("private provider", str(response))
         self.assertNotIn("private failure write", str(response))
+
+    def _advance_current_turn_to_second_pending_attempt(self, client_turn_id: str) -> None:
+        connection = connect_database(self.database_path)
+        try:
+            repository = TurnRepository(connection)
+            snapshot = repository.get_and_recover(self.session_id, client_turn_id)
+            repository.fail(
+                snapshot.turn.id,
+                1,
+                "PROVIDER_UNAVAILABLE",
+            )
+            retry = repository.retry(self.session_id, client_turn_id, 1)
+            self.assertEqual(retry.snapshot.turn.status, "pending")
+            self.assertEqual(retry.snapshot.turn.attempt_no, 2)
+        finally:
+            connection.close()
+
+    def _assert_second_attempt_remains_pending(self, client_turn_id: str) -> None:
+        connection = connect_database(self.database_path)
+        try:
+            row = connection.execute(
+                """
+                SELECT status, attempt_no, error_code, completed_at_ms,
+                    failed_at_ms, canceled_at_ms
+                FROM turns WHERE client_turn_id = ?
+                """,
+                (client_turn_id,),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["status"], "pending")
+            self.assertEqual(row["attempt_no"], 2)
+            self.assertIsNone(row["error_code"])
+            self.assertIsNone(row["completed_at_ms"])
+            self.assertIsNone(row["failed_at_ms"])
+            self.assertIsNone(row["canceled_at_ms"])
+        finally:
+            connection.close()
+
+    async def test_late_provider_exception_returns_newer_pending_attempt_for_recovery(self) -> None:
+        body = self.turn_body()
+
+        def advance_attempt() -> None:
+            self._advance_current_turn_to_second_pending_attempt(body["client_turn_id"])
+
+        provider = RecordingProvider(
+            error=RuntimeError("late private provider failure"),
+            callback=advance_attempt,
+        )
+        self.app.state.turn_provider = provider
+
+        status, response = await self.post_turn(body)
+
+        self.assertEqual(status, 202)
+        self.assertEqual(response["data"]["turn"]["attempt_no"], 2)
+        self.assertEqual(response["data"]["turn"]["status"], "pending")
+        self.assertTrue(response["data"]["recovery_required"])
+        self.assertEqual(response["data"]["silas_messages"], [])
+        self.assertNotIn("late private provider failure", str(response))
+        self._assert_second_attempt_remains_pending(body["client_turn_id"])
+
+    async def test_late_invalid_provider_output_returns_newer_pending_attempt_for_recovery(self) -> None:
+        body = self.turn_body()
+
+        def advance_attempt() -> None:
+            self._advance_current_turn_to_second_pending_attempt(body["client_turn_id"])
+
+        provider = RecordingProvider(
+            output=(
+                {
+                    "role": "silas",
+                    "type": "nudge",
+                    "content": "invalid late private output",
+                    "metadata": {},
+                },
+            ),
+            callback=advance_attempt,
+        )
+        self.app.state.turn_provider = provider
+
+        status, response = await self.post_turn(body)
+
+        self.assertEqual(status, 202)
+        self.assertEqual(response["data"]["turn"]["attempt_no"], 2)
+        self.assertEqual(response["data"]["turn"]["status"], "pending")
+        self.assertTrue(response["data"]["recovery_required"])
+        self.assertEqual(response["data"]["silas_messages"], [])
+        self.assertNotIn("invalid late private output", str(response))
+        self._assert_second_attempt_remains_pending(body["client_turn_id"])
 
     async def test_get_recovers_expired_pending_and_retry_advances_attempt(self) -> None:
         self.app.state.turn_provider = RecordingProvider(error=RuntimeError("down"))

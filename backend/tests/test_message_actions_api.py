@@ -140,6 +140,115 @@ class MessageActionApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored["content"], "消息已撤回")
         self.assertEqual(stored["original_content"], private)
 
+    async def test_recalled_link_hides_content_and_metadata_from_every_public_resource(self) -> None:
+        private_url = "https://private.example/secret-marker"
+        private_metadata = {
+            "title": "private title marker",
+            "preview": "private preview marker",
+            "url": "https://metadata.private/secret-marker",
+            "body": "private metadata body marker",
+        }
+        body = {
+            "client_turn_id": str(uuid.uuid4()),
+            "kind": "submit",
+            "mori_messages": [
+                {
+                    "client_id": "private-link-in-turn",
+                    "type": "link",
+                    "content": private_url,
+                    "metadata": private_metadata,
+                }
+            ],
+            "regenerate_from_message_id": None,
+            "expected_message_version": None,
+        }
+        turn_status, created_turn = await request(
+            self.app,
+            "POST",
+            f"/api/sessions/{self.session_id}/turns",
+            body,
+        )
+        self.assertEqual(turn_status, 201)
+        target = created_turn["data"]["mori_messages"][0]
+        _, reply_response = await self.create_message(
+            "reply-to-private-link",
+            "普通回复",
+            reply_to_id=target["id"],
+        )
+
+        recall_status, recalled = await request(
+            self.app,
+            "POST",
+            f"/api/sessions/{self.session_id}/messages/{target['id']}/recall",
+            {"expected_version": target["version"]},
+        )
+        list_status, listed = await request(
+            self.app,
+            "GET",
+            f"/api/sessions/{self.session_id}/messages",
+        )
+        search_status, searched = await request(
+            self.app,
+            "GET",
+            f"/api/sessions/{self.session_id}/messages/search?query=secret-marker",
+        )
+        get_status, fetched_turn = await request(
+            self.app,
+            "GET",
+            f"/api/sessions/{self.session_id}/turns/{body['client_turn_id']}",
+        )
+        replay_status, replayed_turn = await request(
+            self.app,
+            "POST",
+            f"/api/sessions/{self.session_id}/turns",
+            body,
+        )
+
+        self.assertEqual(recall_status, 200)
+        self.assertEqual(list_status, 200)
+        self.assertEqual(search_status, 200)
+        self.assertEqual(get_status, 200)
+        self.assertEqual(replay_status, 200)
+        self.assertEqual(searched["data"]["items"], [])
+
+        listed_target = next(
+            item for item in listed["data"]["items"] if item["id"] == target["id"]
+        )
+        listed_reply = next(
+            item
+            for item in listed["data"]["items"]
+            if item["id"] == reply_response["data"]["message"]["id"]
+        )
+        self.assertFalse(listed_reply["reply_preview"]["available"])
+        self.assertEqual(listed_reply["reply_preview"]["content"], "原消息已不可用")
+
+        public_messages = (
+            recalled["data"]["message"],
+            listed_target,
+            fetched_turn["data"]["mori_messages"][0],
+            replayed_turn["data"]["mori_messages"][0],
+        )
+        for message in public_messages:
+            self.assertEqual(message["content"], "消息已撤回")
+            self.assertIsNone(message["original_content"])
+            self.assertEqual(message["metadata"], {})
+
+        private_values = (private_url, *private_metadata.values())
+        for response in (recalled, listed, searched, fetched_turn, replayed_turn):
+            serialized = str(response)
+            for private_value in private_values:
+                self.assertNotIn(private_value, serialized)
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        stored = connection.execute(
+            "SELECT original_content, metadata_json FROM messages WHERE id = ?",
+            (target["id"],),
+        ).fetchone()
+        self.assertEqual(stored["original_content"], private_url)
+        for private_value in private_metadata.values():
+            self.assertIn(private_value, stored["metadata_json"])
+
     async def test_delete_is_idempotent_and_reference_becomes_private_placeholder(self) -> None:
         _, target_response = await self.create_message("target-1", "引用目标私密正文")
         target = target_response["data"]["message"]
