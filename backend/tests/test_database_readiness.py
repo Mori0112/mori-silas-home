@@ -7,7 +7,9 @@ from pathlib import Path
 
 from app.api.database import DatastoreNotReadyError
 from app.db.connection import connect_database
+from app.db.message_authority import TURN_ATTEMPT_INTERRUPTED, TurnRepository
 from app.db.migrator import MIGRATIONS_DIR, initialize_database, upgrade_database
+from app.db.repositories import DEFAULT_SESSION_ID
 from app.main import create_app
 
 
@@ -68,6 +70,32 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         )
 
+    async def test_startup_rejects_database_still_at_0002_without_upgrading(
+        self,
+    ) -> None:
+        through_settings = Path(self.temporary_directory.name) / "through-settings"
+        through_settings.mkdir()
+        for name in ("0001_initial.sql", "0002_session_settings.sql"):
+            shutil.copy2(MIGRATIONS_DIR / name, through_settings / name)
+        initialize_database(self.database_path, migrations_dir=through_settings)
+        app = create_app(self.database_path)
+
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0],
+            2,
+        )
+        self.assertIsNone(
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'turns'"
+            ).fetchone()
+        )
+
     async def test_startup_rejects_a_database_without_the_default_session(self) -> None:
         upgrade_database(self.database_path)
         app = create_app(self.database_path)
@@ -85,6 +113,38 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
 
         async with app.router.lifespan_context(app):
             self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+    async def test_startup_recovers_expired_pending_turns(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            started = TurnRepository(connection).begin(
+                session_id=DEFAULT_SESSION_ID,
+                client_turn_id="startup-expired",
+                kind="submit",
+                request_hash="c" * 64,
+                mori_messages=(),
+                regenerate_from_message_id=None,
+                expected_message_version=None,
+                now_ms=1,
+                attempt_ttl_ms=1,
+            )
+        finally:
+            connection.close()
+
+        app = create_app(self.database_path)
+        async with app.router.lifespan_context(app):
+            connection = connect_database(self.database_path)
+            try:
+                row = connection.execute(
+                    "SELECT status, error_code FROM turns WHERE id = ?",
+                    (started.snapshot.turn.id,),
+                ).fetchone()
+            finally:
+                connection.close()
+
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["error_code"], TURN_ATTEMPT_INTERRUPTED)
 
     async def test_startup_rejects_a_migration_checksum_mismatch(self) -> None:
         initialize_database(self.database_path)
@@ -109,7 +169,7 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO schema_migrations (
                     version, name, checksum, applied_at_ms
-                ) VALUES (3, 'unknown', 'unknown', 3)
+                ) VALUES (4, 'unknown', 'unknown', 4)
                 """
             )
         finally:

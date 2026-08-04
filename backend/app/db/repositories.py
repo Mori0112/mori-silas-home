@@ -48,6 +48,14 @@ class SettingVersionConflictError(ValueError):
     """Raised when a changed setting is written against a stale version."""
 
 
+class MessageVersionConflictError(ValueError):
+    """Raised when a message action uses a stale version."""
+
+
+class MessageStateNotActionableError(ValueError):
+    """Raised when a message cannot perform the requested action."""
+
+
 @dataclass(frozen=True)
 class SessionRecord:
     id: str
@@ -78,6 +86,8 @@ class MessageRecord:
     recalled_at_ms: int | None
     deleted_at_ms: int | None
     delete_reason: str | None
+    turn_id: str | None
+    version: int
 
 
 @dataclass(frozen=True)
@@ -140,6 +150,8 @@ def _message_from_row(row: sqlite3.Row) -> MessageRecord:
         recalled_at_ms=row["recalled_at_ms"],
         deleted_at_ms=row["deleted_at_ms"],
         delete_reason=row["delete_reason"],
+        turn_id=row["turn_id"],
+        version=row["version"],
     )
 
 
@@ -411,6 +423,7 @@ class MessageRepository:
         metadata: Mapping[str, Any] | None = None,
         created_at_ms: int | None = None,
         message_id: str | None = None,
+        turn_id: str | None = None,
     ) -> MessageRecord:
         return self.create_idempotent(
             session_id=session_id,
@@ -426,6 +439,7 @@ class MessageRepository:
             metadata=metadata,
             created_at_ms=created_at_ms,
             message_id=message_id,
+            turn_id=turn_id,
         ).message
 
     def create_idempotent(
@@ -444,6 +458,7 @@ class MessageRepository:
         metadata: Mapping[str, Any] | None = None,
         created_at_ms: int | None = None,
         message_id: str | None = None,
+        turn_id: str | None = None,
     ) -> MessageCreateResult:
         timestamp = _now_ms() if created_at_ms is None else created_at_ms
         created_id = message_id or str(uuid.uuid4())
@@ -464,6 +479,7 @@ class MessageRepository:
             "is_favorite": int(is_favorite),
             "original_content": original_content,
             "metadata_json": metadata_json,
+            "turn_id": turn_id,
         }
 
         with immediate_transaction(self.connection):
@@ -516,8 +532,10 @@ class MessageRepository:
                         original_content,
                         metadata_json,
                         created_at_ms,
-                        updated_at_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        updated_at_ms,
+                        turn_id,
+                        version
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                     ON CONFLICT(session_id, client_id) WHERE client_id IS NOT NULL
                     DO NOTHING
                     """,
@@ -536,6 +554,7 @@ class MessageRepository:
                         metadata_json,
                         timestamp,
                         timestamp,
+                        turn_id,
                     ),
                 )
                 if cursor.rowcount == 1:
@@ -656,6 +675,10 @@ class MessageRepository:
                     updated_at_ms = CASE
                         WHEN deleted_at_ms IS NULL THEN ?
                         ELSE updated_at_ms
+                    END,
+                    version = CASE
+                        WHEN deleted_at_ms IS NULL THEN version + 1
+                        ELSE version
                     END
                 WHERE id = ?
                 """,
@@ -685,6 +708,10 @@ class MessageRepository:
                     updated_at_ms = CASE
                         WHEN deleted_at_ms IS NULL THEN ?
                         ELSE updated_at_ms
+                    END,
+                    version = CASE
+                        WHEN deleted_at_ms IS NULL THEN version + 1
+                        ELSE version
                     END
                 WHERE session_id = ? AND id = ?
                 """,
@@ -699,3 +726,129 @@ class MessageRepository:
                 (session_id, message_id),
             ).fetchone()
         return None if row is None else _message_from_row(row)
+
+    def set_favorite_for_session(
+        self,
+        session_id: str,
+        message_id: str,
+        *,
+        is_favorite: bool,
+        expected_version: int,
+        updated_at_ms: int | None = None,
+    ) -> tuple[MessageRecord, bool]:
+        timestamp = _now_ms() if updated_at_ms is None else updated_at_ms
+        with immediate_transaction(self.connection):
+            row = self.connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND id = ?",
+                (session_id, message_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Message does not exist.")
+            current = _message_from_row(row)
+            if current.deleted_at_ms is not None:
+                raise MessageStateNotActionableError("Deleted message is not actionable.")
+            if current.is_favorite == is_favorite:
+                return current, False
+            if current.version != expected_version:
+                raise MessageVersionConflictError("Message version does not match.")
+            timestamp = max(timestamp, current.updated_at_ms + 1)
+            self.connection.execute(
+                """
+                UPDATE messages
+                SET is_favorite = ?, version = version + 1, updated_at_ms = ?
+                WHERE session_id = ? AND id = ? AND version = ?
+                """,
+                (int(is_favorite), timestamp, session_id, message_id, expected_version),
+            )
+            written = self.connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND id = ?",
+                (session_id, message_id),
+            ).fetchone()
+        if written is None:
+            raise RuntimeError("Favorite update did not produce a row.")
+        return _message_from_row(written), True
+
+    def recall_for_session(
+        self,
+        session_id: str,
+        message_id: str,
+        *,
+        expected_version: int,
+        recalled_at_ms: int | None = None,
+    ) -> tuple[MessageRecord, bool]:
+        timestamp = _now_ms() if recalled_at_ms is None else recalled_at_ms
+        with immediate_transaction(self.connection):
+            row = self.connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND id = ?",
+                (session_id, message_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Message does not exist.")
+            current = _message_from_row(row)
+            if current.recalled_at_ms is not None or current.status == "recalled":
+                return current, False
+            if (
+                current.deleted_at_ms is not None
+                or current.role == "system"
+                or current.status == "failed"
+            ):
+                raise MessageStateNotActionableError("Message is not recallable.")
+            if current.version != expected_version:
+                raise MessageVersionConflictError("Message version does not match.")
+            timestamp = max(timestamp, current.updated_at_ms + 1)
+            self.connection.execute(
+                """
+                UPDATE messages
+                SET original_content = COALESCE(original_content, content),
+                    content = '消息已撤回',
+                    status = 'recalled',
+                    recalled_at_ms = ?,
+                    version = version + 1,
+                    updated_at_ms = ?
+                WHERE session_id = ? AND id = ? AND version = ?
+                """,
+                (timestamp, timestamp, session_id, message_id, expected_version),
+            )
+            written = self.connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND id = ?",
+                (session_id, message_id),
+            ).fetchone()
+        if written is None:
+            raise RuntimeError("Recall did not produce a row.")
+        return _message_from_row(written), True
+
+    def search_for_session(
+        self,
+        session_id: str,
+        query: str,
+        *,
+        limit: int = 50,
+        before: tuple[int, str] | None = None,
+    ) -> tuple[MessageRecord, ...]:
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200.")
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where = [
+            "session_id = ?",
+            "deleted_at_ms IS NULL",
+            "recalled_at_ms IS NULL",
+            "status != 'recalled'",
+            "type IN ('text', 'link', 'nudge')",
+            "content LIKE ? ESCAPE '\\'",
+        ]
+        parameters: list[Any] = [session_id, f"%{escaped}%"]
+        if before is not None:
+            before_created_at_ms, before_id = before
+            where.append("(created_at_ms < ? OR (created_at_ms = ? AND id < ?))")
+            parameters.extend([before_created_at_ms, before_created_at_ms, before_id])
+        parameters.append(limit)
+        rows = self.connection.execute(
+            f"""
+            SELECT * FROM messages
+            WHERE {" AND ".join(where)}
+            ORDER BY created_at_ms DESC, id DESC
+            LIMIT ?
+            """,
+            parameters,
+        ).fetchall()
+        return tuple(_message_from_row(row) for row in rows)
