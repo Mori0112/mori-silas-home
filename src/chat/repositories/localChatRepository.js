@@ -1,25 +1,23 @@
 import {
-  clearGeneration,
+  clearTurnRecovery,
   loadBackgroundOverlay,
   loadDraft,
-  loadGeneration,
-  loadMessages,
+  loadLegacyRecords,
+  loadTurnRecovery,
   saveBackgroundOverlay,
   saveDraft,
-  saveGeneration,
-  saveMessages,
+  saveTurnRecovery,
 } from '../chatStorage.js';
 
 const localChatRepository = {
-  loadMessages,
-  saveMessages,
   loadBackgroundOverlay,
   saveBackgroundOverlay,
   loadDraft,
   saveDraft,
-  loadGeneration,
-  saveGeneration,
-  clearGeneration,
+  loadLegacyRecords,
+  loadTurnRecovery,
+  saveTurnRecovery,
+  clearTurnRecovery,
 };
 
 export default localChatRepository;

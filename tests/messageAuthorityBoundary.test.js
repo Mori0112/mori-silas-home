@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+async function source(path) {
+  return readFile(new URL(path, import.meta.url), 'utf8');
+}
+
+test('the formal controller has no legacy provider, /api/chat, or main-timeline storage chain', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  assert.doesNotMatch(controller, /apiChatProvider|\/api\/chat|loadMessages\(|saveMessages\(|saveGeneration\(|loadGeneration\(/);
+  assert.match(controller, /repository\.createTurn\(/);
+  assert.match(controller, /repository\.getTurn\(/);
+  assert.match(controller, /repository\.cancelTurn\(/);
+});
+
+test('refresh recovery restores the single active gate and 404 replays the canonical request', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  assert.match(controller, /useState\(initialLocalStateRef\.current\.turnRecovery\)/);
+  assert.match(controller, /activeTurn\?\.status === 'pending'.*activeTurn\?\.status === 'canceling'/s);
+  assert.match(controller, /result\.kind === 'turn_not_found'.*repository\.createTurn\(recovery\.request\)/s);
+});
+
+test('pending send keeps the draft and failed retry uses only the server attempt action', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  const sendBlock = controller.match(/const handleSendText = \(content\) => \{([\s\S]*?)const provisional/);
+  assert.ok(sendBlock);
+  assert.match(sendBlock[1], /if \(hasBlockingTurn\(\)\)/);
+  assert.doesNotMatch(sendBlock[1], /setDraft\(''\)/);
+  assert.match(controller, /repository\.retryTurn\(turn\.clientTurnId, turn\.attemptNo\)/);
+});
+
+test('transient polling and failed cancellation keep querying the same pending turn', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  assert.match(controller, /setTurnError\(privateMessageError\(result\.kind\)\);\s*if \(result\.retryable\) scheduleTurnPoll\(recovery\)/);
+  assert.match(controller, /repository\.cancelTurn\(turn\.clientTurnId, turn\.attemptNo\)[\s\S]*setActiveTurnState\(turn\);[\s\S]*scheduleTurnPoll\(turn\)/);
+});
+
+test('oversized local batches are split at the server limit and invalid recovery fails closed', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  assert.match(controller, /provisional\.slice\(0, MAX_TURN_MESSAGES\)/);
+  assert.match(controller, /pendingBatchSize >= MAX_TURN_MESSAGES/);
+  assert.match(controller, /if \(!recovery\)[\s\S]*kind: 'contract_error'/);
+  assert.match(controller, /content\.length > MAX_MESSAGE_LENGTH/);
+});
+
+test('regeneration requires the selected Silas message to be the latest visible item', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  assert.match(controller, /const latestVisible = \[\.\.\.messagesRef\.current\]\.reverse\(\)\.find/);
+  assert.match(controller, /latestVisible\.id !== message\.id/);
+  assert.match(controller, /latestVisible\.originalRole !== CHAT_ROLES\.SILAS/);
+});
+
+test('search ignores a response superseded by a newer query or page exit', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  assert.match(controller, /const searchRequestRef = useRef\(0\)/);
+  assert.match(controller, /if \(requestId !== searchRequestRef\.current\) return/);
+  assert.match(controller, /closeSearch:[\s\S]*searchRequestRef\.current \+= 1/);
+});
+
+test('cancel is a server action and completed regeneration removes the old batch only on adoption', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  const authority = await source('../src/chat/messageAuthority.js');
+  assert.match(controller, /repository\.cancelTurn\(turn\.clientTurnId, turn\.attemptNo\)/);
+  assert.match(authority, /resource\.turn\.kind === 'regenerate'[\s\S]*resource\.turn\.status === 'completed'/);
+});
+
+test('the unified Repository does not expose old messages or old generation as main capabilities', async () => {
+  const repository = await source('../src/chat/repositories/chatRepository.js');
+  assert.doesNotMatch(repository, /loadMessages:|saveMessages:|loadGeneration:|saveGeneration:/);
+  assert.match(repository, /loadLegacyRecords:/);
+  assert.match(repository, /loadTurnRecovery:/);
+});
+
+test('the main composer cannot create file messages or open a file input', async () => {
+  const composer = await source('../src/chat/components/ChatComposer.jsx');
+  assert.doesNotMatch(composer, /fileToMessage|type="file"|onSendFile/);
+  assert.match(composer, /onAttachmentUnavailable/);
+  assert.match(composer, /附件/);
+});
+
+test('server search and legacy local search remain separate pages', async () => {
+  const serverSearch = await source('../src/chat/components/SearchChatPage.jsx');
+  const legacySearch = await source('../src/chat/components/LegacyRecordsPage.jsx');
+  assert.match(serverSearch, /onSearch\(keyword\)/);
+  assert.doesNotMatch(serverSearch, /messages\.filter/);
+  assert.match(legacySearch, /records\.messages\.filter/);
+  assert.match(legacySearch, /仅保存在本机，尚未备份/);
+});
+
+test('the old local keys remain named only for read-only compatibility', async () => {
+  const storage = await source('../src/chat/chatStorage.js');
+  assert.match(storage, /mori-silas-chat-messages-v1/);
+  assert.match(storage, /mori-silas-chat-generation-v1/);
+  assert.doesNotMatch(storage, /writeJson\(KEYS\.(messages|generation)/);
+});

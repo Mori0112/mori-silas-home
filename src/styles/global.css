@@ -569,6 +569,47 @@ input {
   padding: 16px 14px 18px;
 }
 
+.timeline-availability,
+.legacy-records-notice,
+.chat-operation-feedback {
+  display: grid;
+  gap: 7px;
+  border: 1px solid rgba(128, 101, 75, 0.15);
+  border-radius: 16px;
+  padding: 12px 14px;
+  color: #5c4635;
+  background: rgba(255, 252, 246, 0.82);
+}
+
+.timeline-availability {
+  width: min(100%, 520px);
+  margin: 8px auto 14px;
+  text-align: center;
+}
+
+.timeline-availability button,
+.load-older-messages,
+.chat-operation-feedback button,
+.load-more-search,
+.server-search-form button {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 12px;
+  color: #fffaf3;
+  background: #80654b;
+  cursor: pointer;
+}
+
+.load-older-messages {
+  display: block;
+  margin: 0 auto 14px;
+}
+
+.load-older-messages:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 .empty-chat {
   display: grid;
   place-items: center;
@@ -742,6 +783,15 @@ input {
   background: rgba(255, 252, 246, 0.88);
   box-shadow: 0 8px 20px rgba(72, 52, 32, 0.12);
   cursor: pointer;
+}
+
+.chat-operation-feedback {
+  z-index: 14;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  width: min(calc(100% - 24px), 720px);
+  margin: 0 auto 4px;
+  font-size: 13px;
 }
 
 .chat-composer {
@@ -943,6 +993,30 @@ input {
   padding: 0 11px;
   color: #3f352d;
   background: rgba(255, 252, 246, 0.88);
+}
+
+.server-search-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 6px;
+}
+
+.server-search-form .search-input {
+  width: 100%;
+  margin: 0;
+}
+
+.server-search-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.search-scope-note {
+  margin: 0 14px 12px;
+  color: rgba(69, 58, 50, 0.58);
+  font-size: 12px;
 }
 
 .sidebar-inline-form {
@@ -1159,6 +1233,27 @@ input {
   background: rgba(255, 252, 246, 0.75);
   text-align: left;
   cursor: pointer;
+}
+
+.search-result-static {
+  cursor: default;
+}
+
+.legacy-records-notice {
+  width: min(calc(100% - 28px), 520px);
+  margin: 14px auto;
+}
+
+.legacy-records-notice span {
+  color: rgba(69, 58, 50, 0.62);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.legacy-record video {
+  width: min(100%, 320px);
+  max-height: 240px;
+  border-radius: 12px;
 }
 
 .search-result img {
