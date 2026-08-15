@@ -23,11 +23,12 @@ test('refresh recovery restores the single active gate and 404 replays the canon
 
 test('pending send keeps the draft and failed retry uses only the server attempt action', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
+  const turnSubmission = await source('../src/chat/turnSubmission.js');
   const sendBlock = controller.match(/const handleSendText = \(content\) => \{([\s\S]*?)const provisional/);
   assert.ok(sendBlock);
   assert.match(sendBlock[1], /if \(hasBlockingTurn\(\)\)/);
   assert.doesNotMatch(sendBlock[1], /setDraft\(''\)/);
-  assert.match(controller, /repository\.retryTurn\(turn\.clientTurnId, turn\.attemptNo\)/);
+  assert.match(turnSubmission, /repository\.retryTurn\(turn\.clientTurnId, turn\.attemptNo\)/);
 });
 
 test('transient polling and failed cancellation keep querying the same pending turn', async () => {
@@ -38,9 +39,10 @@ test('transient polling and failed cancellation keep querying the same pending t
 
 test('oversized local batches are split at the server limit and invalid recovery fails closed', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
+  const turnSubmission = await source('../src/chat/turnSubmission.js');
   assert.match(controller, /provisional\.slice\(0, MAX_TURN_MESSAGES\)/);
   assert.match(controller, /pendingBatchSize >= MAX_TURN_MESSAGES/);
-  assert.match(controller, /if \(!recovery\)[\s\S]*kind: 'contract_error'/);
+  assert.match(turnSubmission, /if \(!recovery\) return \{ ok: false, kind: 'contract_error'/);
   assert.match(controller, /content\.length > MAX_MESSAGE_LENGTH/);
 });
 

@@ -12,6 +12,7 @@ import {
   mergeServerMessages,
   privateMessageError,
 } from '../messageAuthority.js';
+import { beginTurnSubmission, isBlockingTurn, retryTurnRequest } from '../turnSubmission.js';
 import {
   clearUserStatus,
   createPerKeySaveLock,
@@ -108,7 +109,7 @@ export default function useChatController({ repository = chatRepository } = {}) 
   const replySender = senderNameFor(replyTo, aiName);
   const isGenerating = activeTurn?.status === 'pending' || activeTurn?.status === 'canceling';
 
-  const hasBlockingTurn = () => ['pending', 'canceling'].includes(activeTurnRef.current?.status);
+  const hasBlockingTurn = () => isBlockingTurn(activeTurnRef.current);
 
   const updateMessages = (updater) => {
     const next = typeof updater === 'function' ? updater(messagesRef.current) : updater;
@@ -389,16 +390,20 @@ export default function useChatController({ repository = chatRepository } = {}) 
   };
 
   const submitRequest = async (request) => {
-    const recovery = createTurnRecovery(request);
-    if (!recovery) {
-      const result = { ok: false, kind: 'contract_error', retryable: false };
-      setTurnError(privateMessageError(result.kind));
-      return result;
+    const submission = beginTurnSubmission({
+      request,
+      getActiveTurn: () => activeTurnRef.current,
+      repository,
+      setActiveTurn: setActiveTurnState,
+    });
+    if (!submission.ok) {
+      if (submission.kind === 'turn_in_progress') setNotice('上一轮回复仍在生成');
+      else setTurnError(privateMessageError(submission.kind));
+      return submission;
     }
-    repository.saveTurnRecovery(recovery);
-    setActiveTurnState(recovery);
+    const { recovery, resultPromise } = submission;
     setTurnError('');
-    const result = await repository.createTurn(request);
+    const result = await resultPromise;
     if (activeTurnRef.current?.clientTurnId !== recovery.clientTurnId) return result;
     if (result.ok) {
       adoptTurnResource(result.resource, request, recovery.clientTurnId);
@@ -436,7 +441,7 @@ export default function useChatController({ repository = chatRepository } = {}) 
     setTurnError('');
     if (turn.status === 'request_failed') {
       setActiveTurnState({ ...turn, status: 'pending' });
-      const result = await repository.createTurn(turn.request);
+      const result = await retryTurnRequest(turn, repository);
       if (result.ok) adoptTurnResource(result.resource, turn.request, turn.clientTurnId);
       else {
         if (shouldRetainRequestRecovery(result)) {
@@ -450,7 +455,7 @@ export default function useChatController({ repository = chatRepository } = {}) 
       return;
     }
     setActiveTurnState({ ...turn, status: 'pending' });
-    const result = await repository.retryTurn(turn.clientTurnId, turn.attemptNo);
+    const result = await retryTurnRequest(turn, repository);
     if (result.ok) adoptTurnResource(result.resource, turn.request, turn.clientTurnId);
     else {
       setActiveTurnState(turn);
