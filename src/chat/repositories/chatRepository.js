@@ -262,6 +262,10 @@ export function createChatRepository({
         resource.turn.sessionId !== sessionId
         || resource.turn.clientTurnId !== canonicalPayload.client_turn_id
         || resource.turn.kind !== canonicalPayload.kind
+        || resource.moriMessages.length !== canonicalPayload.mori_messages.length
+        || resource.moriMessages.some((message, index) => (
+          message.clientId !== canonicalPayload.mori_messages[index].client_id
+        ))
       ) return { ...CONTRACT_ERROR, status: result.status, code: 'INVALID_RESPONSE' };
       if ((result.status === 202) !== (resource.turn.status === 'pending')) {
         return { ...CONTRACT_ERROR, status: result.status, code: 'INVALID_RESPONSE' };

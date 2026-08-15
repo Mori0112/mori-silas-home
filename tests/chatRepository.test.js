@@ -445,6 +445,49 @@ test('turn creation accepts pending 202 but rejects pending resources under 201'
   assert.equal((await repository.createTurn(turnRequest())).kind, 'contract_error');
 });
 
+test('turn creation rejects a Mori message count that differs from the request', async () => {
+  const transport = async (path) => path === '/api/sessions'
+    ? success(sessionList())
+    : jsonResponse(202, { ok: true, data: turnData({ status: 'pending' }), error: null });
+  const repository = createChatRepository({ transport, browserRepository: browserRepositoryStub() });
+  await repository.initializeSession();
+  const first = turnRequest().mori_messages[0];
+  const result = await repository.createTurn(turnRequest({
+    mori_messages: [first, { ...first, client_id: 'client-message-2', content: '另一条' }],
+  }));
+  assert.deepEqual(result, { ok: false, kind: 'contract_error', retryable: false, status: 202, code: 'INVALID_RESPONSE' });
+});
+
+test('turn creation rejects reordered Mori client ids', async () => {
+  const data = turnData({ status: 'pending' });
+  data.mori_messages = [
+    messageData({ id: MESSAGE_ID_2, client_id: 'client-message-2' }),
+    messageData(),
+  ];
+  const transport = async (path) => path === '/api/sessions'
+    ? success(sessionList())
+    : jsonResponse(202, { ok: true, data, error: null });
+  const repository = createChatRepository({ transport, browserRepository: browserRepositoryStub() });
+  await repository.initializeSession();
+  const first = turnRequest().mori_messages[0];
+  const result = await repository.createTurn(turnRequest({
+    mori_messages: [first, { ...first, client_id: 'client-message-2', content: '另一条' }],
+  }));
+  assert.deepEqual(result, { ok: false, kind: 'contract_error', retryable: false, status: 202, code: 'INVALID_RESPONSE' });
+});
+
+test('turn creation rejects a Mori client id that differs from the request', async () => {
+  const data = turnData({ status: 'pending' });
+  data.mori_messages[0].client_id = 'wrong-client-message';
+  const transport = async (path) => path === '/api/sessions'
+    ? success(sessionList())
+    : jsonResponse(202, { ok: true, data, error: null });
+  const repository = createChatRepository({ transport, browserRepository: browserRepositoryStub() });
+  await repository.initializeSession();
+  const result = await repository.createTurn(turnRequest());
+  assert.deepEqual(result, { ok: false, kind: 'contract_error', retryable: false, status: 202, code: 'INVALID_RESPONSE' });
+});
+
 test('duplicate Mori client ids are rejected before transport', async () => {
   let turnCalls = 0;
   const transport = async (path) => {
