@@ -48,6 +48,18 @@ function serverMessage(overrides = {}) {
   };
 }
 
+function deletedMessage(overrides = {}) {
+  return {
+    ...mapServerMessage(serverMessage()),
+    content: 'deleted',
+    updatedAt: 120,
+    deletedAt: 120,
+    deleteReason: 'user',
+    version: 2,
+    ...overrides,
+  };
+}
+
 function turnResource(overrides = {}) {
   const turn = {
     id: TURN_ID,
@@ -173,6 +185,107 @@ test('an older search copy cannot roll back an existing timeline message', () =>
   const result = reconcileSearchResults([newer], [older]);
   assert.equal(result.timeline[0].content, '时间线新版');
   assert.strictEqual(result.items[0], result.timeline[0]);
+});
+
+test('a stale search tombstone records its fence without removing a newer timeline copy', () => {
+  const current = mapServerMessage(serverMessage({ version: 3, content: 'current-v3', updated_at_ms: 130 }));
+  const tombstones = new Map();
+  const result = reconcileSearchResults([current], [deletedMessage({ version: 2 })], tombstones);
+  assert.deepEqual(result.timeline, [current]);
+  assert.strictEqual(result.items[0], current);
+  assert.equal(tombstones.get(MESSAGE_ID), 2);
+});
+
+test('an equal or newer search tombstone suppresses an existing timeline message', () => {
+  for (const version of [3, 4]) {
+    const current = mapServerMessage(serverMessage({ version: 3, updated_at_ms: 130 }));
+    const tombstones = new Map();
+    const result = reconcileSearchResults([current], [deletedMessage({ version })], tombstones);
+    assert.deepEqual(result.timeline, []);
+    assert.deepEqual(result.items, []);
+    assert.equal(tombstones.get(MESSAGE_ID), version);
+  }
+});
+
+test('a higher-version live search occurrence wins over a lower tombstone in either order', () => {
+  const live = mapServerMessage(serverMessage({ version: 5, content: 'live-v5', updated_at_ms: 150 }));
+  const deleted = deletedMessage({ version: 4, updatedAt: 140 });
+  for (const incoming of [[live, deleted], [deleted, live]]) {
+    const tombstones = new Map();
+    const result = reconcileSearchResults([], incoming, tombstones);
+    assert.deepEqual(result.timeline, []);
+    assert.deepEqual(result.items.map((message) => message.content), ['live-v5', 'live-v5']);
+    assert.equal(tombstones.get(MESSAGE_ID), 4);
+  }
+});
+
+test('a higher-version tombstone wins over a lower live search occurrence in either order', () => {
+  const live = mapServerMessage(serverMessage({ version: 4, content: 'live-v4', updated_at_ms: 140 }));
+  const deleted = deletedMessage({ version: 5, updatedAt: 150 });
+  for (const incoming of [[live, deleted], [deleted, live]]) {
+    const tombstones = new Map();
+    const result = reconcileSearchResults([], incoming, tombstones);
+    assert.deepEqual(result.timeline, []);
+    assert.deepEqual(result.items, []);
+    assert.equal(tombstones.get(MESSAGE_ID), 5);
+  }
+});
+
+test('a same-version tombstone wins its authority tie with a live search occurrence', () => {
+  const live = mapServerMessage(serverMessage({ version: 5, content: 'live-v5', updated_at_ms: 150 }));
+  const deleted = deletedMessage({ version: 5, updatedAt: 150 });
+  const result = reconcileSearchResults([], [live, deleted]);
+  assert.deepEqual(result.timeline, []);
+  assert.deepEqual(result.items, []);
+});
+
+test('same-state search authority uses the higher updatedAt independent of occurrence order', () => {
+  const older = mapServerMessage(serverMessage({ version: 5, content: 'older', updated_at_ms: 140 }));
+  const newer = mapServerMessage(serverMessage({ version: 5, content: 'newer', updated_at_ms: 150 }));
+  for (const incoming of [[older, newer], [newer, older]]) {
+    const result = reconcileSearchResults([], incoming);
+    assert.deepEqual(result.items.map((message) => message.content), ['newer', 'newer']);
+  }
+});
+
+test('a search tombstone fence suppresses a later stale pagination copy', () => {
+  const tombstones = new Map();
+  reconcileSearchResults([], [deletedMessage({ version: 4 })], tombstones);
+  const stalePage = mapServerMessage(serverMessage({ version: 4, updated_at_ms: 140 }));
+  assert.equal(tombstones.get(MESSAGE_ID), 4);
+  assert.deepEqual(mergeServerMessages([], [stalePage], tombstones), []);
+});
+
+test('an unknown incoming search tombstone is recorded but not displayed', () => {
+  const tombstones = new Map();
+  const result = reconcileSearchResults([], [deletedMessage({
+    id: MESSAGE_ID_2,
+    clientId: null,
+    version: 2,
+  })], tombstones);
+  assert.deepEqual(result.timeline, []);
+  assert.deepEqual(result.items, []);
+  assert.equal(tombstones.get(MESSAGE_ID_2), 2);
+});
+
+test('a confirmed search clientId replaces its provisional without admitting unrelated hits', () => {
+  const provisional = createProvisionalMessage('pending Mori');
+  const confirmed = mapServerMessage(serverMessage({
+    id: MESSAGE_ID_2,
+    client_id: provisional.clientId,
+    content: 'confirmed Mori',
+    updated_at_ms: 110,
+  }));
+  const unrelated = mapServerMessage(serverMessage({
+    client_id: null,
+    content: 'search only',
+    created_at_ms: 200,
+    updated_at_ms: 200,
+  }));
+  const result = reconcileSearchResults([provisional], [confirmed, unrelated]);
+  assert.deepEqual(result.timeline.map((message) => message.id), [MESSAGE_ID_2]);
+  assert.strictEqual(result.items[0], result.timeline[0]);
+  assert.equal(result.items[1].id, MESSAGE_ID);
 });
 
 test('normal pagination merge still adds previously unknown messages to the timeline', () => {

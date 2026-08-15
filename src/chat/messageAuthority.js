@@ -404,19 +404,70 @@ export function mergeServerMessages(current, incoming, tombstones = new Map()) {
 }
 
 export function reconcileSearchResults(current, incoming, tombstones = new Map()) {
-  const timelineIds = new Set(current.map((message) => message.id));
-  const searchById = new Map(
-    mergeServerMessages([], incoming, tombstones).map((message) => [message.id, message]),
-  );
-  const timeline = mergeServerMessages(
-    current,
-    incoming.filter((message) => timelineIds.has(message.id)),
-    tombstones,
-  );
+  const confirmedVersions = new Map();
+  const provisionalClientIds = new Set();
+  for (const message of current) {
+    if (message.isProvisional) {
+      if (message.clientId) provisionalClientIds.add(message.clientId);
+    } else if (message.isServerConfirmed) {
+      confirmedVersions.set(
+        message.id,
+        Math.max(confirmedVersions.get(message.id) ?? 0, message.version),
+      );
+    }
+  }
+
+  const serverIncoming = incoming.filter((message) => message?.isServerConfirmed);
+  for (const message of serverIncoming) {
+    if (message.deletedAt !== null && message.deletedAt !== undefined) {
+      tombstones.set(message.id, Math.max(tombstones.get(message.id) ?? 0, message.version));
+    }
+  }
+
+  const authoritativeById = new Map();
+  for (const message of serverIncoming) {
+    const existing = authoritativeById.get(message.id);
+    const messageDeleted = message.deletedAt !== null && message.deletedAt !== undefined;
+    const existingDeleted = existing?.deletedAt !== null && existing?.deletedAt !== undefined;
+    const preferred = !existing
+      || message.version > existing.version
+      || (message.version === existing.version && messageDeleted && !existingDeleted)
+      || (message.version === existing.version
+        && messageDeleted === existingDeleted
+        && message.updatedAt > existing.updatedAt)
+      || (message.version === existing.version
+        && messageDeleted === existingDeleted
+        && message.updatedAt === existing.updatedAt
+        && JSON.stringify(message).localeCompare(JSON.stringify(existing)) > 0);
+    if (preferred) authoritativeById.set(message.id, message);
+  }
+
+  const timelineAuthorityIds = new Set();
+  const timelineCandidates = [];
+  for (const message of authoritativeById.values()) {
+    const matchesConfirmed = confirmedVersions.has(message.id);
+    const matchesProvisional = Boolean(message.clientId)
+      && provisionalClientIds.has(message.clientId);
+    if (!matchesConfirmed && !matchesProvisional) continue;
+    timelineAuthorityIds.add(message.id);
+    const deleted = message.deletedAt !== null && message.deletedAt !== undefined;
+    if (deleted && matchesConfirmed && message.version < confirmedVersions.get(message.id)) continue;
+    timelineCandidates.push(message);
+  }
+
+  const timeline = mergeServerMessages(current, timelineCandidates, tombstones);
   const timelineById = new Map(timeline.map((message) => [message.id, message]));
-  const items = incoming
+  const searchById = new Map();
+  for (const message of authoritativeById.values()) {
+    if (message.deletedAt !== null && message.deletedAt !== undefined) continue;
+    if ((tombstones.get(message.id) ?? 0) >= message.version) continue;
+    searchById.set(message.id, message);
+  }
+  const items = serverIncoming
     .map((message) => (
-      timelineIds.has(message.id) ? timelineById.get(message.id) : searchById.get(message.id)
+      timelineAuthorityIds.has(message.id)
+        ? timelineById.get(message.id)
+        : searchById.get(message.id)
     ))
     .filter(Boolean);
   return { timeline, items };
