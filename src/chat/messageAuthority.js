@@ -403,6 +403,25 @@ export function mergeServerMessages(current, incoming, tombstones = new Map()) {
   });
 }
 
+export function reconcileSearchResults(current, incoming, tombstones = new Map()) {
+  const timelineIds = new Set(current.map((message) => message.id));
+  const searchById = new Map(
+    mergeServerMessages([], incoming, tombstones).map((message) => [message.id, message]),
+  );
+  const timeline = mergeServerMessages(
+    current,
+    incoming.filter((message) => timelineIds.has(message.id)),
+    tombstones,
+  );
+  const timelineById = new Map(timeline.map((message) => [message.id, message]));
+  const items = incoming
+    .map((message) => (
+      timelineIds.has(message.id) ? timelineById.get(message.id) : searchById.get(message.id)
+    ))
+    .filter(Boolean);
+  return { timeline, items };
+}
+
 export function applyTurnResource(current, resource, tombstones = new Map()) {
   const retained = resource.turn.kind === 'regenerate'
     && resource.turn.status === 'completed'

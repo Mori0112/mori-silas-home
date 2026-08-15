@@ -9,6 +9,7 @@ import {
   mapServerMessage,
   mergeServerMessages,
   privateMessageError,
+  reconcileSearchResults,
   validateMessagePage,
   validateServerMessage,
   validateTurnRecovery,
@@ -142,6 +143,68 @@ test('a newer server version replaces the confirmed message', () => {
   const old = mapServerMessage(serverMessage());
   const newer = mapServerMessage(serverMessage({ version: 2, content: '新版', updated_at_ms: 130 }));
   assert.equal(mergeServerMessages([old], [newer])[0].content, '新版');
+});
+
+test('search reconciliation keeps unknown hits out of the main timeline and preserves duplicates', () => {
+  const existing = mapServerMessage(serverMessage());
+  const unknown = mapServerMessage(serverMessage({
+    id: MESSAGE_ID_2,
+    client_id: null,
+    content: '仅搜索可见',
+    created_at_ms: 200,
+    updated_at_ms: 200,
+  }));
+  const result = reconcileSearchResults([existing], [unknown, unknown]);
+  assert.deepEqual(result.timeline.map((message) => message.id), [MESSAGE_ID]);
+  assert.deepEqual(result.items.map((message) => message.id), [MESSAGE_ID_2, MESSAGE_ID_2]);
+});
+
+test('a newer search copy refreshes an existing timeline message and supplies the display copy', () => {
+  const old = mapServerMessage(serverMessage());
+  const newer = mapServerMessage(serverMessage({ version: 2, content: '搜索新版', updated_at_ms: 130 }));
+  const result = reconcileSearchResults([old], [newer]);
+  assert.equal(result.timeline[0].content, '搜索新版');
+  assert.strictEqual(result.items[0], result.timeline[0]);
+});
+
+test('an older search copy cannot roll back an existing timeline message', () => {
+  const newer = mapServerMessage(serverMessage({ version: 3, content: '时间线新版', updated_at_ms: 140 }));
+  const older = mapServerMessage(serverMessage({ version: 2, content: '搜索旧版', updated_at_ms: 130 }));
+  const result = reconcileSearchResults([newer], [older]);
+  assert.equal(result.timeline[0].content, '时间线新版');
+  assert.strictEqual(result.items[0], result.timeline[0]);
+});
+
+test('normal pagination merge still adds previously unknown messages to the timeline', () => {
+  const existing = mapServerMessage(serverMessage());
+  const incoming = mapServerMessage(serverMessage({
+    id: MESSAGE_ID_2,
+    client_id: null,
+    created_at_ms: 200,
+    updated_at_ms: 200,
+  }));
+  assert.deepEqual(
+    mergeServerMessages([existing], [incoming]).map((message) => message.id),
+    [MESSAGE_ID, MESSAGE_ID_2],
+  );
+});
+
+test('a tombstoned search hit is suppressed and never resurrected in the timeline', () => {
+  const existing = mapServerMessage(serverMessage());
+  const tombstonedHit = mapServerMessage(serverMessage({
+    id: MESSAGE_ID_2,
+    client_id: null,
+    version: 2,
+    created_at_ms: 200,
+    updated_at_ms: 200,
+  }));
+  const result = reconcileSearchResults(
+    [existing],
+    [tombstonedHit],
+    new Map([[MESSAGE_ID_2, 2]]),
+  );
+  assert.deepEqual(result.timeline.map((message) => message.id), [MESSAGE_ID]);
+  assert.deepEqual(result.items, []);
 });
 
 test('server client_id replaces exactly the matching provisional Mori message', () => {

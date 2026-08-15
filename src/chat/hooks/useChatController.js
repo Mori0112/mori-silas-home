@@ -11,6 +11,7 @@ import {
   createTurnRecovery,
   mergeServerMessages,
   privateMessageError,
+  reconcileSearchResults,
 } from '../messageAuthority.js';
 import { beginTurnSubmission, isBlockingTurn, retryTurnRequest } from '../turnSubmission.js';
 import {
@@ -624,10 +625,12 @@ export default function useChatController({ repository = chatRepository } = {}) 
       setSearchState((current) => ({ ...current, status: 'error', error: privateMessageError(result.kind) }));
       return;
     }
-    const mergedMain = mergeServerMessages(messagesRef.current, result.items, tombstonesRef.current);
-    updateMessages(mergedMain);
-    const byId = new Map(mergedMain.map((message) => [message.id, message]));
-    const incoming = result.items.map((message) => byId.get(message.id)).filter(Boolean);
+    const { timeline, items: incoming } = reconcileSearchResults(
+      messagesRef.current,
+      result.items,
+      tombstonesRef.current,
+    );
+    updateMessages(timeline);
     setSearchState((current) => ({
       query,
       status: 'ready',
