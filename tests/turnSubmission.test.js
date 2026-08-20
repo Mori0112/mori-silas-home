@@ -59,7 +59,11 @@ function submitRequest(clientTurnId = TURN_ID) {
 }
 
 test('request_failed blocks a normal submit before recovery is replaced or createTurn is called', () => {
-  const harness = createHarness({ status: 'request_failed', clientTurnId: TURN_ID });
+  const harness = createHarness({
+    status: 'request_failed',
+    clientTurnId: TURN_ID,
+    recoveryQueryFailed: true,
+  });
 
   const result = harness.submit(submitRequest(OTHER_TURN_ID));
 

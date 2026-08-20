@@ -72,3 +72,17 @@ test('corrupt old records report unreadable without touching server-turn recover
   assert.deepEqual(loadTurnRecovery(), recovery);
   assert.deepEqual(storage.writes, []);
 });
+
+test('turn recovery preserves a failed recovery query while remaining pending', () => {
+  installStorage();
+  const recovery = {
+    ...createTurnRecovery(createRegenerateRequest({ id: MESSAGE_ID, version: 1 }, CLIENT_TURN_ID)),
+    recoveryQueryFailed: true,
+  };
+
+  saveTurnRecovery(recovery);
+  const loaded = loadTurnRecovery();
+
+  assert.equal(loaded.status, 'pending');
+  assert.equal(loaded.recoveryQueryFailed, true);
+});

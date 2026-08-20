@@ -33,8 +33,39 @@ test('pending send keeps the draft and failed retry uses only the server attempt
 
 test('transient polling and failed cancellation keep querying the same pending turn', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
-  assert.match(controller, /setTurnError\(privateMessageError\(result\.kind\)\);\s*if \(result\.retryable\) scheduleTurnPoll\(recovery\)/);
+  assert.match(controller, /setTurnError\(privateMessageError\(result\.kind\)\);\s*if \(result\.retryable && !recovery\.recoveryQueryFailed\) \{\s*scheduleTurnPoll\(recovery\);\s*return;/);
   assert.match(controller, /repository\.cancelTurn\(turn\.clientTurnId, turn\.attemptNo\)[\s\S]*setActiveTurnState\(turn\);[\s\S]*scheduleTurnPoll\(turn\)/);
+});
+
+test('non-retryable refresh lookup stops polling and retains a blocked recoverable identity', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  const turnSubmission = await source('../src/chat/turnSubmission.js');
+  const chatPage = await source('../src/chat/ChatPage.jsx');
+  const failureBlock = controller.match(/setTurnError\(privateMessageError\(result\.kind\)\);([\s\S]*?)\r?\n  \};\r?\n\r?\n  function scheduleTurnPoll/);
+
+  assert.ok(failureBlock);
+  assert.match(failureBlock[1], /if \(result\.retryable && !recovery\.recoveryQueryFailed\) \{\s*scheduleTurnPoll\(recovery\);\s*return;/);
+  assert.match(failureBlock[1], /const failedRecovery = \{[\s\S]*status: 'pending'[\s\S]*recoveryQueryFailed: true[\s\S]*\}/);
+  assert.match(failureBlock[1], /repository\.saveTurnRecovery\(failedRecovery\);\s*setActiveTurnState\(\{ \.\.\.failedRecovery, status: 'request_failed' \}\)/);
+  assert.doesNotMatch(failureBlock[1], /clearTurnRecovery|createTurn|retryTurn/);
+  assert.match(turnSubmission, /BLOCKING_TURN_STATUSES = new Set\(\['pending', 'canceling', 'request_failed'\]\)/);
+  assert.match(controller, /const isGenerating = activeTurn\?\.status === 'pending' \|\| activeTurn\?\.status === 'canceling'/);
+  assert.match(chatPage, /chat\.activeTurn && !chat\.isGenerating[\s\S]*onClick=\{chat\.handleRetry\}/);
+  assert.match(controller, /setActiveTurnState\(recovery\.recoveryQueryFailed\s*\?\s*\{ \.\.\.recovery, status: 'request_failed' \}\s*:\s*recovery\);\s*void recoverTurn\(recovery\)/);
+});
+
+test('retry after a recovery lookup failure only re-queries and adopts the same turn', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  const recoveryBlock = controller.match(/const recoverTurn = async \(recovery,[\s\S]*?\r?\n  \};\r?\n\r?\n  function scheduleTurnPoll/);
+  const retryBlock = controller.match(/if \(turn\.recoveryQueryFailed\) \{([\s\S]*?)\r?\n    \}\r?\n    if \(turn\.status === 'request_failed'\)/);
+
+  assert.ok(recoveryBlock);
+  assert.ok(retryBlock);
+  assert.match(recoveryBlock[0], /repository\.getTurn\(recovery\.clientTurnId\)/);
+  assert.match(recoveryBlock[0], /if \(result\.ok\) \{\s*adoptTurnResource\(result\.resource, recovery\.request, recovery\.clientTurnId\)/);
+  assert.match(recoveryBlock[0], /result\.kind === 'turn_not_found' && replayMissing && !recovery\.recoveryQueryFailed/);
+  assert.match(retryBlock[1], /recoverTurn\(turn, \{ replayMissing: false \}\)/);
+  assert.doesNotMatch(retryBlock[1], /createTurn|retryTurn|clearTurnRecovery/);
 });
 
 test('oversized local batches are split at the server limit and invalid recovery fails closed', async () => {

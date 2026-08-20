@@ -168,7 +168,7 @@ export default function useChatController({ repository = chatRepository } = {}) 
     setActiveTurnState(null);
   };
 
-  const recoverTurn = async (recovery) => {
+  const recoverTurn = async (recovery, { replayMissing = true } = {}) => {
     if (!recovery || pollInFlightRef.current || !mountedRef.current) return;
     pollInFlightRef.current = true;
     const result = await repository.getTurn(recovery.clientTurnId);
@@ -178,7 +178,7 @@ export default function useChatController({ repository = chatRepository } = {}) 
       adoptTurnResource(result.resource, recovery.request, recovery.clientTurnId);
       return;
     }
-    if (result.kind === 'turn_not_found') {
+    if (result.kind === 'turn_not_found' && replayMissing && !recovery.recoveryQueryFailed) {
       const replay = await repository.createTurn(recovery.request);
       if (!mountedRef.current || activeTurnRef.current?.clientTurnId !== recovery.clientTurnId) return;
       if (replay.ok) {
@@ -195,7 +195,19 @@ export default function useChatController({ repository = chatRepository } = {}) 
       return;
     }
     setTurnError(privateMessageError(result.kind));
-    if (result.retryable) scheduleTurnPoll(recovery);
+    if (result.retryable && !recovery.recoveryQueryFailed) {
+      scheduleTurnPoll(recovery);
+      return;
+    }
+    stopPolling();
+    const failedRecovery = {
+      ...recovery,
+      status: 'pending',
+      errorKind: result.kind,
+      recoveryQueryFailed: true,
+    };
+    repository.saveTurnRecovery(failedRecovery);
+    setActiveTurnState({ ...failedRecovery, status: 'request_failed' });
   };
 
   function scheduleTurnPoll(recovery) {
@@ -248,7 +260,9 @@ export default function useChatController({ repository = chatRepository } = {}) 
     }
     const recovery = initialLocalStateRef.current.turnRecovery;
     if (recovery) {
-      setActiveTurnState(recovery);
+      setActiveTurnState(recovery.recoveryQueryFailed
+        ? { ...recovery, status: 'request_failed' }
+        : recovery);
       void recoverTurn(recovery);
     }
     return timelineResult;
@@ -440,6 +454,10 @@ export default function useChatController({ repository = chatRepository } = {}) 
     const turn = activeTurnRef.current;
     if (!turn || turn.status === 'pending' || turn.status === 'canceling') return;
     setTurnError('');
+    if (turn.recoveryQueryFailed) {
+      await recoverTurn(turn, { replayMissing: false });
+      return;
+    }
     if (turn.status === 'request_failed') {
       setActiveTurnState({ ...turn, status: 'pending' });
       const result = await retryTurnRequest(turn, repository);
