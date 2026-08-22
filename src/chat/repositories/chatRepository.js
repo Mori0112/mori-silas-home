@@ -374,6 +374,12 @@ export function createChatRepository({
     if (action === 'retry' && (result.status === 202) !== (resource.turn.status === 'pending')) {
       return { ...CONTRACT_ERROR, status: result.status, code: 'INVALID_RESPONSE' };
     }
+    if (
+      action === 'cancel'
+      && (resource.turn.status !== 'canceled' || resource.turn.attemptNo !== expectedAttemptNo)
+    ) {
+      return { ...CONTRACT_ERROR, status: result.status, code: 'INVALID_RESPONSE' };
+    }
     return { ok: true, status: result.status, resource };
   }
 

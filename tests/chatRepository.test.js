@@ -541,6 +541,32 @@ test('cancel waits for and returns the server terminal resource', async () => {
   assert.equal(result.resource.turn.attemptNo, 4);
 });
 
+test('cancel rejects a successful resource that is not the requested canceled attempt', async () => {
+  for (const data of [
+    turnData({ status: 'completed', attemptNo: 4 }),
+    turnData({ status: 'canceled', attemptNo: 5 }),
+  ]) {
+    const transport = async (path) => path === '/api/sessions'
+      ? success(sessionList())
+      : jsonResponse(200, { ok: true, data, error: null });
+    const repository = createChatRepository({
+      transport,
+      browserRepository: browserRepositoryStub(),
+    });
+    await repository.initializeSession();
+
+    const result = await repository.cancelTurn(CLIENT_TURN_ID, 4);
+
+    assert.deepEqual(result, {
+      ok: false,
+      kind: 'contract_error',
+      retryable: false,
+      status: 200,
+      code: 'INVALID_RESPONSE',
+    });
+  }
+});
+
 test('nudge uses the independent message endpoint and adopts only the server message', async () => {
   let call;
   const transport = async (path, options) => {

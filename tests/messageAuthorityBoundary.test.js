@@ -16,9 +16,10 @@ test('the formal controller has no legacy provider, /api/chat, or main-timeline 
 
 test('refresh recovery restores the single active gate and 404 replays the canonical request', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
+  const concurrency = await source('../src/chat/controllerConcurrency.js');
   assert.match(controller, /useState\(initialLocalStateRef\.current\.turnRecovery\)/);
   assert.match(controller, /activeTurn\?\.status === 'pending'.*activeTurn\?\.status === 'canceling'/s);
-  assert.match(controller, /result\.kind === 'turn_not_found'.*repository\.createTurn\(recovery\.request\)/s);
+  assert.match(concurrency, /lookup\.kind !== 'turn_not_found'[\s\S]*createTurn\(markedRecovery\.request\)/);
 });
 
 test('pending send keeps the draft and failed retry uses only the server attempt action', async () => {
@@ -31,10 +32,12 @@ test('pending send keeps the draft and failed retry uses only the server attempt
   assert.match(turnSubmission, /repository\.retryTurn\(turn\.clientTurnId, turn\.attemptNo\)/);
 });
 
-test('transient polling and failed cancellation keep querying the same pending turn', async () => {
+test('transient polling and uncertain cancellation keep querying the same identity', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
-  assert.match(controller, /setTurnError\(privateMessageError\(result\.kind\)\);\s*if \(result\.retryable && !recovery\.recoveryQueryFailed\) \{\s*scheduleTurnPoll\(recovery\);\s*return;/);
-  assert.match(controller, /repository\.cancelTurn\(turn\.clientTurnId, turn\.attemptNo\)[\s\S]*setActiveTurnState\(turn\);[\s\S]*scheduleTurnPoll\(turn\)/);
+  assert.match(controller, /repository\.cancelTurn\(clientTurnId, attemptNo\)/);
+  assert.match(controller, /await recoverTurn\(reconciliation, \{\s*replayMissing: false,\s*keepCancelGate: true/);
+  assert.match(controller, /recovery\.status !== 'pending' && recovery\.status !== 'canceling'/);
+  assert.match(controller, /if \(result\.retryable && !recovery\.recoveryQueryFailed\) \{\s*scheduleTurnPoll\(recovery\);\s*return;\s*\}/);
 });
 
 test('non-retryable refresh lookup stops polling and retains a blocked recoverable identity', async () => {
@@ -44,28 +47,25 @@ test('non-retryable refresh lookup stops polling and retains a blocked recoverab
   const failureBlock = controller.match(/setTurnError\(privateMessageError\(result\.kind\)\);([\s\S]*?)\r?\n  \};\r?\n\r?\n  function scheduleTurnPoll/);
 
   assert.ok(failureBlock);
-  assert.match(failureBlock[1], /if \(result\.retryable && !recovery\.recoveryQueryFailed\) \{\s*scheduleTurnPoll\(recovery\);\s*return;/);
   assert.match(failureBlock[1], /const failedRecovery = \{[\s\S]*status: 'pending'[\s\S]*recoveryQueryFailed: true[\s\S]*\}/);
   assert.match(failureBlock[1], /repository\.saveTurnRecovery\(failedRecovery\);\s*setActiveTurnState\(\{ \.\.\.failedRecovery, status: 'request_failed' \}\)/);
-  assert.doesNotMatch(failureBlock[1], /clearTurnRecovery|createTurn|retryTurn/);
+  assert.doesNotMatch(failureBlock[1], /clearTurnRecovery|retryTurn/);
   assert.match(turnSubmission, /BLOCKING_TURN_STATUSES = new Set\(\['pending', 'canceling', 'request_failed'\]\)/);
   assert.match(controller, /const isGenerating = activeTurn\?\.status === 'pending' \|\| activeTurn\?\.status === 'canceling'/);
   assert.match(chatPage, /chat\.activeTurn && !chat\.isGenerating[\s\S]*onClick=\{chat\.handleRetry\}/);
   assert.match(controller, /setActiveTurnState\(recovery\.recoveryQueryFailed\s*\?\s*\{ \.\.\.recovery, status: 'request_failed' \}\s*:\s*recovery\);\s*void recoverTurn\(recovery\)/);
 });
 
-test('retry after a recovery lookup failure only re-queries and adopts the same turn', async () => {
+test('retry after a recovery lookup failure enables one canonical replay', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
-  const recoveryBlock = controller.match(/const recoverTurn = async \(recovery,[\s\S]*?\r?\n  \};\r?\n\r?\n  function scheduleTurnPoll/);
+  const concurrency = await source('../src/chat/controllerConcurrency.js');
   const retryBlock = controller.match(/if \(turn\.recoveryQueryFailed\) \{([\s\S]*?)\r?\n    \}\r?\n    if \(turn\.status === 'request_failed'\)/);
 
-  assert.ok(recoveryBlock);
   assert.ok(retryBlock);
-  assert.match(recoveryBlock[0], /repository\.getTurn\(recovery\.clientTurnId\)/);
-  assert.match(recoveryBlock[0], /if \(result\.ok\) \{\s*adoptTurnResource\(result\.resource, recovery\.request, recovery\.clientTurnId\)/);
-  assert.match(recoveryBlock[0], /result\.kind === 'turn_not_found' && replayMissing && !recovery\.recoveryQueryFailed/);
-  assert.match(retryBlock[1], /recoverTurn\(turn, \{ replayMissing: false \}\)/);
-  assert.doesNotMatch(retryBlock[1], /createTurn|retryTurn|clearTurnRecovery/);
+  assert.match(concurrency, /replayedRecoveries\.has\(key\)/);
+  assert.match(concurrency, /onReplayClaimed\(markedRecovery\)[\s\S]*createTurn\(markedRecovery\.request\)/);
+  assert.match(retryBlock[1], /recoverTurn\(turn, \{ replayMissing: true \}\)/);
+  assert.doesNotMatch(retryBlock[1], /retryTurn|clearTurnRecovery/);
 });
 
 test('oversized local batches are split at the server limit and invalid recovery fails closed', async () => {
@@ -94,8 +94,20 @@ test('search ignores a response superseded by a newer query or page exit', async
 test('cancel is a server action and completed regeneration removes the old batch only on adoption', async () => {
   const controller = await source('../src/chat/hooks/useChatController.js');
   const authority = await source('../src/chat/messageAuthority.js');
-  assert.match(controller, /repository\.cancelTurn\(turn\.clientTurnId, turn\.attemptNo\)/);
+  assert.match(controller, /cancelTurn: \(clientTurnId, attemptNo\) => repository\.cancelTurn\(clientTurnId, attemptNo\)/);
   assert.match(authority, /resource\.turn\.kind === 'regenerate'[\s\S]*resource\.turn\.status === 'completed'/);
+});
+
+test('main timeline pagination uses the concurrency coordinator independently of search', async () => {
+  const controller = await source('../src/chat/hooks/useChatController.js');
+  const concurrency = await source('../src/chat/controllerConcurrency.js');
+
+  assert.match(controller, /timelineCoordinatorRef\.current\.loadLatest\(/);
+  assert.match(controller, /timelineCoordinatorRef\.current\.loadOlder\(/);
+  assert.match(concurrency, /requestGeneration !== generation/);
+  assert.match(concurrency, /inFlightCursor === requestCursor/);
+  assert.match(concurrency, /requestCursor !== cursor/);
+  assert.doesNotMatch(concurrency, /search/);
 });
 
 test('the unified Repository does not expose old messages or old generation as main capabilities', async () => {

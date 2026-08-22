@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createNudgeMessage } from '../chatEvents.js';
 import { CHAT_ROLES, DEFAULT_AI_NAME, MESSAGE_STATUS, MESSAGE_TYPES } from '../chatTypes.js';
+import {
+  classifyTurnResource,
+  createTimelineCoordinator,
+  createTurnConcurrencyCoordinator,
+} from '../controllerConcurrency.js';
 import chatRepository from '../repositories/chatRepository.js';
 import {
   applyTurnResource,
@@ -94,14 +99,17 @@ export default function useChatController({ repository = chatRepository } = {}) 
   const savingKeysRef = useRef(null);
   const initializationStartedRef = useRef(false);
   const pollTimerRef = useRef(null);
-  const pollInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const sessionReadyRef = useRef(false);
   const tombstonesRef = useRef(new Map());
   const lastNudgeAtRef = useRef(0);
   const searchRequestRef = useRef(0);
   const scrollTopRef = useRef(null);
+  const timelineCoordinatorRef = useRef(null);
+  const turnCoordinatorRef = useRef(null);
   if (savingKeysRef.current === null) savingKeysRef.current = createPerKeySaveLock();
+  if (timelineCoordinatorRef.current === null) timelineCoordinatorRef.current = createTimelineCoordinator();
+  if (turnCoordinatorRef.current === null) turnCoordinatorRef.current = createTurnConcurrencyCoordinator();
 
   const settings = useMemo(() => settingValues(confirmedSettings), [confirmedSettings]);
   const settingsReady = settingsLoadState === 'ready';
@@ -142,19 +150,43 @@ export default function useChatController({ repository = chatRepository } = {}) 
       attemptNo: resource.turn.attemptNo,
       startedAt: activeTurnRef.current?.startedAt ?? resource.turn.createdAt,
     });
+    if (activeTurnRef.current?.missingReplayAttempted) {
+      recovery.missingReplayAttempted = true;
+    }
     repository.saveTurnRecovery(recovery);
     setActiveTurnState(recovery);
     return recovery;
   };
 
-  const adoptTurnResource = (resource, request, expectedClientTurnId) => {
+  const adoptTurnResource = (
+    resource,
+    request,
+    expectedClientTurnId,
+    { keepCancelGate = false } = {},
+  ) => {
     if (!mountedRef.current || expectedClientTurnId !== resource.turn.clientTurnId) return;
     const current = activeTurnRef.current;
-    if (current && current.clientTurnId !== expectedClientTurnId) return;
+    const disposition = classifyTurnResource(
+      current,
+      resource,
+      expectedClientTurnId,
+      { keepCancelGate },
+    );
+    if (disposition === 'stale' || disposition === 'ignore_pending') return;
     updateMessages((items) => applyTurnResource(items, resource, tombstonesRef.current));
     setTurnError('');
     if (resource.turn.status === 'pending') {
       const recovery = saveRecoveryFromResource(resource, request);
+      if (disposition === 'cancel_pending') {
+        const gatedRecovery = {
+          ...recovery,
+          status: 'canceling',
+          cancelReconciliation: true,
+        };
+        setActiveTurnState(gatedRecovery);
+        scheduleTurnPoll(gatedRecovery);
+        return;
+      }
       scheduleTurnPoll(recovery);
       return;
     }
@@ -168,33 +200,71 @@ export default function useChatController({ repository = chatRepository } = {}) 
     setActiveTurnState(null);
   };
 
-  const recoverTurn = async (recovery, { replayMissing = true } = {}) => {
-    if (!recovery || pollInFlightRef.current || !mountedRef.current) return;
-    pollInFlightRef.current = true;
-    const result = await repository.getTurn(recovery.clientTurnId);
-    pollInFlightRef.current = false;
+  const recoverTurn = async (
+    recovery,
+    {
+      replayMissing = !recovery?.recoveryQueryFailed,
+      keepCancelGate = false,
+    } = {},
+  ) => {
+    if (!recovery || !mountedRef.current) return;
+    const outcome = await turnCoordinatorRef.current.recover({
+      recovery,
+      replayMissing,
+      getTurn: (clientTurnId) => repository.getTurn(clientTurnId),
+      createTurn: (request) => repository.createTurn(request),
+      isCurrent: () => (
+        mountedRef.current
+        && activeTurnRef.current?.clientTurnId === recovery.clientTurnId
+      ),
+      onReplayClaimed: (markedRecovery) => {
+        const persisted = { ...markedRecovery, status: 'pending' };
+        repository.saveTurnRecovery(persisted);
+        setActiveTurnState(persisted);
+      },
+    });
     if (!mountedRef.current || activeTurnRef.current?.clientTurnId !== recovery.clientTurnId) return;
-    if (result.ok) {
-      adoptTurnResource(result.resource, recovery.request, recovery.clientTurnId);
+    if (outcome.type === 'resource') {
+      adoptTurnResource(
+        outcome.result.resource,
+        recovery.request,
+        recovery.clientTurnId,
+        { keepCancelGate },
+      );
       return;
     }
-    if (result.kind === 'turn_not_found' && replayMissing && !recovery.recoveryQueryFailed) {
-      const replay = await repository.createTurn(recovery.request);
-      if (!mountedRef.current || activeTurnRef.current?.clientTurnId !== recovery.clientTurnId) return;
-      if (replay.ok) {
-        adoptTurnResource(replay.resource, recovery.request, recovery.clientTurnId);
-        return;
-      }
-      setTurnError(privateMessageError(replay.kind));
-      if (shouldRetainRequestRecovery(replay)) {
-        setActiveTurnState({ ...recovery, status: 'request_failed', errorKind: replay.kind });
-      } else {
-        repository.clearTurnRecovery();
-        setActiveTurnState(null);
-      }
+    if (outcome.type === 'stale') return;
+    const result = outcome.result;
+    if (outcome.type === 'replay_failed') {
+      const failedReplay = {
+        ...outcome.recovery,
+        status: 'pending',
+        errorKind: result.kind,
+        recoveryQueryFailed: true,
+      };
+      repository.saveTurnRecovery(failedReplay);
+      setActiveTurnState({ ...failedReplay, status: 'request_failed' });
+      setTurnError(privateMessageError(result.kind));
       return;
     }
     setTurnError(privateMessageError(result.kind));
+    if (keepCancelGate && activeTurnRef.current?.status === 'canceling') {
+      const persisted = {
+        ...activeTurnRef.current,
+        status: 'pending',
+        errorKind: result.kind,
+        recoveryQueryFailed: true,
+      };
+      repository.saveTurnRecovery(persisted);
+      const gatedRecovery = {
+        ...persisted,
+        status: 'canceling',
+        cancelReconciliation: true,
+      };
+      setActiveTurnState(gatedRecovery);
+      scheduleTurnPoll(gatedRecovery);
+      return;
+    }
     if (result.retryable && !recovery.recoveryQueryFailed) {
       scheduleTurnPoll(recovery);
       return;
@@ -212,28 +282,42 @@ export default function useChatController({ repository = chatRepository } = {}) 
 
   function scheduleTurnPoll(recovery) {
     stopPolling();
-    if (!mountedRef.current || recovery.status !== 'pending') return;
+    if (
+      !mountedRef.current
+      || (recovery.status !== 'pending' && recovery.status !== 'canceling')
+    ) return;
     pollTimerRef.current = window.setTimeout(() => {
       pollTimerRef.current = null;
-      void recoverTurn(recovery);
+      const keepCancelGate = recovery.status === 'canceling';
+      void recoverTurn(recovery, {
+        replayMissing: !keepCancelGate,
+        keepCancelGate,
+      });
     }, POLL_DELAY_MS);
   }
 
   const loadTimeline = async ({ preserve = false } = {}) => {
-    if (!preserve) setTimelineState('loading');
-    setTimelineError('');
-    const result = await repository.loadMessagePage();
-    if (!result.ok) {
-      setTimelineState('error');
-      setTimelineError(privateMessageError(result.kind));
-      return result;
-    }
-    const provisionals = preserve ? messagesRef.current.filter((message) => message.isProvisional) : [];
-    updateMessages(mergeServerMessages(provisionals, result.items, tombstonesRef.current));
-    setNextCursor(result.nextCursor);
-    setHasMore(result.hasMore);
-    setTimelineState('ready');
-    return result;
+    return timelineCoordinatorRef.current.loadLatest({
+      load: () => repository.loadMessagePage(),
+      onStart: () => {
+        setIsLoadingOlder(false);
+        if (!preserve) setTimelineState('loading');
+        setTimelineError('');
+      },
+      onSuccess: (result) => {
+        const provisionals = preserve
+          ? messagesRef.current.filter((message) => message.isProvisional)
+          : [];
+        updateMessages(mergeServerMessages(provisionals, result.items, tombstonesRef.current));
+        setNextCursor(result.nextCursor);
+        setHasMore(result.hasMore);
+        setTimelineState('ready');
+      },
+      onFailure: (result) => {
+        setTimelineState('error');
+        setTimelineError(privateMessageError(result.kind));
+      },
+    });
   };
 
   const initializeApplication = async () => {
@@ -362,18 +446,27 @@ export default function useChatController({ repository = chatRepository } = {}) 
   };
 
   const loadOlderMessages = async () => {
-    if (!hasMore || !nextCursor || isLoadingOlder) return;
-    setIsLoadingOlder(true);
-    const result = await repository.loadMessagePage({ cursor: nextCursor });
-    setIsLoadingOlder(false);
-    if (!result.ok) {
-      setTimelineError(privateMessageError(result.kind));
-      return;
-    }
-    updateMessages((current) => mergeServerMessages(current, result.items, tombstonesRef.current));
-    setNextCursor(result.nextCursor);
-    setHasMore(result.hasMore);
-    setTimelineError('');
+    if (!hasMore || !nextCursor) return;
+    return timelineCoordinatorRef.current.loadOlder({
+      cursor: nextCursor,
+      load: (cursor) => repository.loadMessagePage({ cursor }),
+      onStart: () => {
+        setIsLoadingOlder(true);
+      },
+      onSuccess: (result) => {
+        setIsLoadingOlder(false);
+        updateMessages((current) => (
+          mergeServerMessages(current, result.items, tombstonesRef.current)
+        ));
+        setNextCursor(result.nextCursor);
+        setHasMore(result.hasMore);
+        setTimelineError('');
+      },
+      onFailure: (result) => {
+        setIsLoadingOlder(false);
+        setTimelineError(privateMessageError(result.kind));
+      },
+    });
   };
 
   const handleSendText = (content) => {
@@ -455,7 +548,7 @@ export default function useChatController({ repository = chatRepository } = {}) 
     if (!turn || turn.status === 'pending' || turn.status === 'canceling') return;
     setTurnError('');
     if (turn.recoveryQueryFailed) {
-      await recoverTurn(turn, { replayMissing: false });
+      await recoverTurn(turn, { replayMissing: true });
       return;
     }
     if (turn.status === 'request_failed') {
@@ -486,14 +579,31 @@ export default function useChatController({ repository = chatRepository } = {}) 
     const turn = activeTurnRef.current;
     if (!turn || turn.status !== 'pending') return;
     stopPolling();
-    setActiveTurnState({ ...turn, status: 'canceling' });
-    const result = await repository.cancelTurn(turn.clientTurnId, turn.attemptNo);
-    if (result.ok) adoptTurnResource(result.resource, turn.request, turn.clientTurnId);
-    else {
-      setActiveTurnState(turn);
-      setTurnError(privateMessageError(result.kind));
-      if (result.retryable) scheduleTurnPoll(turn);
+    const cancelingTurn = { ...turn, status: 'canceling' };
+    setActiveTurnState(cancelingTurn);
+    const cancellation = await turnCoordinatorRef.current.cancel({
+      turn,
+      cancelTurn: (clientTurnId, attemptNo) => repository.cancelTurn(clientTurnId, attemptNo),
+      getActiveTurn: () => activeTurnRef.current,
+    });
+    if (!cancellation.current) return cancellation.result;
+    const { result } = cancellation;
+    if (result.ok) {
+      adoptTurnResource(result.resource, turn.request, turn.clientTurnId);
+      return result;
     }
+    setTurnError(privateMessageError(result.kind));
+    const reconciliation = {
+      ...activeTurnRef.current,
+      status: 'canceling',
+      cancelReconciliation: true,
+    };
+    setActiveTurnState(reconciliation);
+    await recoverTurn(reconciliation, {
+      replayMissing: false,
+      keepCancelGate: true,
+    });
+    return result;
   };
 
   const triggerNudge = async ({ from = 'mori', to = 'silas', suffix = settings.nudgeSuffix } = {}) => {
