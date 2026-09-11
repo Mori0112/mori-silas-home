@@ -21,11 +21,13 @@ export default function ChatMessageItem({ message, quotedMessage, aiName, onOpen
 
   const openMenu = (event, bubbleElement = event.currentTarget) => {
     event.preventDefault();
+    if (!message.isServerConfirmed) return;
     onOpenMenu(message, bubbleElement.getBoundingClientRect(), isMine ? 'mine' : 'ai');
   };
 
   const handleTouchStart = (event) => {
     const bubbleElement = event.currentTarget;
+    if (!message.isServerConfirmed) return;
     holdTimer = window.setTimeout(() => {
       onOpenMenu(message, bubbleElement.getBoundingClientRect(), isMine ? 'mine' : 'ai');
     }, 520);
@@ -44,10 +46,15 @@ export default function ChatMessageItem({ message, quotedMessage, aiName, onOpen
         onTouchEnd={clearTouch}
         onTouchCancel={clearTouch}
       >
-        {quotedMessage && (
+        {(quotedMessage || message.replyPreview) && (
           <div className="quoted-block">
-            <strong>{senderLabel(quotedMessage.role, aiName)}</strong>
-            <span>{quotedMessage.content || quotedMessage.fileName || '[非文本消息]'}</span>
+            <strong>{quotedMessage ? senderLabel(quotedMessage.role, aiName) : senderLabel(message.replyPreview?.role, aiName)}</strong>
+            <span>
+              {quotedMessage?.content
+                || quotedMessage?.fileName
+                || message.replyPreview?.content
+                || '原消息不可用'}
+            </span>
           </div>
         )}
         {message.type === MESSAGE_TYPES.IMAGE && message.mediaUrl && <img className="chat-media" src={message.mediaUrl} alt={message.fileName || '图片'} />}

@@ -1,4 +1,6 @@
 import { readJson, readJsonResult, writeJson } from '../utils/storage.js';
+import { recoverInterruptedGeneration } from './generationRecovery.js';
+import { validateTurnRecovery } from './messageAuthority.js';
 
 const KEYS = {
   messages: 'mori-silas-chat-messages-v1',
@@ -6,16 +8,8 @@ const KEYS = {
   backgroundOverlay: 'mori-silas-chat-background-overlay-v1',
   draft: 'mori-silas-chat-draft-v1',
   generation: 'mori-silas-chat-generation-v1',
+  turnRecovery: 'mori-silas-chat-turn-recovery-v1',
 };
-
-export function loadMessages() {
-  const messages = readJson(KEYS.messages);
-  return Array.isArray(messages) ? messages : [];
-}
-
-export function saveMessages(messages) {
-  writeJson(KEYS.messages, messages);
-}
 
 export function loadBackgroundOverlay() {
   const stored = readJsonResult(KEYS.backgroundOverlay);
@@ -67,14 +61,29 @@ export function saveDraft(value) {
   writeJson(KEYS.draft, { value, savedAt: Date.now() });
 }
 
-export function loadGeneration() {
+function loadGeneration() {
   return readJson(KEYS.generation);
 }
 
-export function saveGeneration(generation) {
-  writeJson(KEYS.generation, generation);
+export function loadLegacyRecords() {
+  const stored = readJsonResult(KEYS.messages);
+  if (stored.status === 'missing') return { status: 'empty', messages: [] };
+  if (stored.status !== 'valid' || !Array.isArray(stored.value)) {
+    return { status: 'unreadable', messages: [] };
+  }
+  const messages = recoverInterruptedGeneration(stored.value, loadGeneration());
+  return { status: 'ready', messages };
 }
 
-export function clearGeneration() {
-  writeJson(KEYS.generation, null);
+export function loadTurnRecovery() {
+  return validateTurnRecovery(readJson(KEYS.turnRecovery));
+}
+
+export function saveTurnRecovery(recovery) {
+  const validated = validateTurnRecovery(recovery);
+  if (validated) writeJson(KEYS.turnRecovery, validated);
+}
+
+export function clearTurnRecovery() {
+  writeJson(KEYS.turnRecovery, null);
 }

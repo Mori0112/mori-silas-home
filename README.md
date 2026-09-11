@@ -2,10 +2,12 @@
 
 Mori & Silas is a private React and FastAPI prototype. The backend includes a
 versioned SQLite data foundation plus server-backed session, message, turn,
-message-action, search, and synchronized-setting APIs. The stage 2B-3B1 turn
-path uses a fixed, controllable Provider substitute and persists Mori and Silas
-messages; it does not connect to a real model. The legacy `/api/chat` endpoint
-still returns a fixed reply and does not save its request.
+message-action, search, and synchronized-setting APIs. The front end now treats
+those server resources as the official main-timeline authority through one
+Repository. The turn path uses a fixed, controllable Provider substitute and
+persists Mori and Silas messages; it does not connect to a real model. The
+legacy `/api/chat` endpoint still returns a fixed reply and does not save its
+request, but the formal chat controller no longer calls it.
 
 ## Requirements
 
@@ -190,7 +192,7 @@ attempt isolation, startup recovery, Provider failure, full-batch regeneration,
 message actions, search privacy, and concurrency races. They do not use real
 configuration, a real chat database, an external model, or a running server.
 
-Before accepting a stage 2B-3B1 change, run the complete local matrix rather
+Before accepting a message-authority change, run the complete local matrix rather
 than only the new tests:
 
 ```powershell
@@ -224,10 +226,13 @@ generated or secret files while allowing safe example templates.
 
 ## Current API
 
-The browser initializes the default session and consumes the stage 2B-2
-synchronized-setting API through one unified Repository. Stage 2B-3B1 server
-message authority is complete, but message methods remain browser-backed until
-the separate stage 2B-3B2; the controller does not mix two repositories.
+The browser initializes the default session and consumes messages, turns,
+message actions, search, pagination, and synchronized settings through one
+unified Repository. Server resources are the main timeline's sole authority.
+The browser stores only the draft, custom-background overlay, a minimal active
+turn recovery record, and untouched legacy records exposed through a separate
+read-only “旧本机记录（待导入）” page. It never falls back to those old records
+when the server is unavailable.
 
 ```text
 GET /api/health

@@ -3,11 +3,25 @@ import ChatMessageItem from './ChatMessageItem.jsx';
 import { formatDateDivider, formatMessageTime, shouldShowDate, shouldShowTime } from '../chatTime.js';
 import { CHAT_ROLES } from '../chatTypes.js';
 
-export default function ChatMessageList({ messages, aiName, onOpenMenu, onRetry, onScrollStart, scrollTopRef }) {
+export default function ChatMessageList({
+  messages,
+  aiName,
+  onOpenMenu,
+  onRetry,
+  onScrollStart,
+  scrollTopRef,
+  timelineState,
+  timelineError,
+  onRetryTimeline,
+  hasMore,
+  isLoadingOlder,
+  onLoadOlder,
+}) {
   const scrollerRef = useRef(null);
   const nearBottomRef = useRef(true);
   const didInitialScrollRef = useRef(false);
   const previousMessagesRef = useRef(messages);
+  const previousScrollHeightRef = useRef(0);
   const [showBottomButton, setShowBottomButton] = useState(false);
 
   const messagesById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
@@ -45,6 +59,21 @@ export default function ChatMessageList({ messages, aiName, onOpenMenu, onRetry,
       }
       didInitialScrollRef.current = true;
       previousMessagesRef.current = messages;
+      previousScrollHeightRef.current = scroller.scrollHeight;
+      return;
+    }
+
+    const previousMessages = previousMessagesRef.current;
+    const previousFirstId = previousMessages[0]?.id;
+    const previousLastId = previousMessages.at(-1)?.id;
+    const isOlderPagePrepend = previousFirstId
+      && messages.findIndex((message) => message.id === previousFirstId) > 0
+      && messages.at(-1)?.id === previousLastId;
+    if (isOlderPagePrepend) {
+      scroller.scrollTop += scroller.scrollHeight - previousScrollHeightRef.current;
+      previousMessagesRef.current = messages;
+      previousScrollHeightRef.current = scroller.scrollHeight;
+      syncNearBottom(scroller);
       return;
     }
 
@@ -58,6 +87,7 @@ export default function ChatMessageList({ messages, aiName, onOpenMenu, onRetry,
     }
 
     previousMessagesRef.current = messages;
+    previousScrollHeightRef.current = scroller.scrollHeight;
   }, [messages]);
 
   useEffect(() => {
@@ -90,7 +120,23 @@ export default function ChatMessageList({ messages, aiName, onOpenMenu, onRetry,
   return (
     <section className="chat-message-shell">
       <div className="chat-message-list" ref={scrollerRef} onScroll={handleScroll} aria-label="聊天消息">
-        {messages.length === 0 && (
+        {timelineState === 'loading' && messages.length === 0 && (
+          <div className="timeline-availability" role="status">
+            <strong>正在加载服务器消息…</strong>
+          </div>
+        )}
+        {timelineState === 'error' && (
+          <div className="timeline-availability is-error" role="status">
+            <strong>{timelineError || '消息暂时不可用'}</strong>
+            <button type="button" onClick={onRetryTimeline}>重试</button>
+          </div>
+        )}
+        {timelineState === 'ready' && hasMore && (
+          <button type="button" className="load-older-messages" disabled={isLoadingOlder} onClick={onLoadOlder}>
+            {isLoadingOlder ? '正在加载更早消息…' : '加载更早消息'}
+          </button>
+        )}
+        {timelineState === 'ready' && messages.length === 0 && (
           <div className="empty-chat">
             <p>这里还很安静。</p>
             <span>可以先发一条消息，或者点爱心让沈砚回应这一批话。</span>

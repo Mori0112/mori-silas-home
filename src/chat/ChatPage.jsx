@@ -5,13 +5,26 @@ import ChatInfoPage from './components/ChatInfoPage.jsx';
 import MessageActionMenu from './components/MessageActionMenu.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import SearchChatPage from './components/SearchChatPage.jsx';
+import LegacyRecordsPage from './components/LegacyRecordsPage.jsx';
 import useChatController from './hooks/useChatController.js';
 
 export default function ChatPage({ onBackHome }) {
   const chat = useChatController();
 
   if (chat.page === 'search') {
-    return <SearchChatPage messages={chat.messages} onClose={chat.closeSearch} />;
+    return (
+      <SearchChatPage
+        state={chat.searchState}
+        onSearch={chat.runSearch}
+        onRetry={chat.retrySearch}
+        onLoadMore={chat.loadMoreSearch}
+        onClose={chat.closeSearch}
+      />
+    );
+  }
+
+  if (chat.page === 'legacy') {
+    return <LegacyRecordsPage records={chat.legacyRecords} onClose={chat.closeSearch} />;
   }
 
   if (chat.page !== 'chat') {
@@ -36,6 +49,7 @@ export default function ChatPage({ onBackHome }) {
         onUseLocalBackground={chat.useLocalBackground}
         onDisableLocalBackground={chat.disableLocalBackground}
         onSelectBackgroundPreset={chat.selectBackgroundPreset}
+        legacyRecordStatus={chat.legacyRecords.status}
       />
     );
   }
@@ -57,7 +71,20 @@ export default function ChatPage({ onBackHome }) {
         onOpenMenu={chat.handleOpenMenu}
         onScrollStart={chat.closeActionMenu}
         scrollTopRef={chat.scrollTopRef}
+        timelineState={chat.timelineState}
+        timelineError={chat.timelineError}
+        onRetryTimeline={chat.retryTimeline}
+        hasMore={chat.hasMore}
+        isLoadingOlder={chat.isLoadingOlder}
+        onLoadOlder={chat.loadOlderMessages}
       />
+      {(chat.notice || chat.turnError || chat.messageActionError || chat.isMessageActionSaving) && (
+        <div className="chat-operation-feedback" role="status">
+          <span>{chat.turnError || chat.messageActionError || chat.notice || '正在保存消息操作…'}</span>
+          {chat.activeTurn && !chat.isGenerating && <button type="button" onClick={chat.handleRetry}>重试</button>}
+          {chat.notice && <button type="button" onClick={chat.clearNotice}>关闭</button>}
+        </div>
+      )}
       <ChatComposer
         draft={chat.draft}
         setDraft={chat.setDraft}
@@ -65,10 +92,10 @@ export default function ChatPage({ onBackHome }) {
         replySender={chat.replySender}
         onClearReply={chat.clearReply}
         onSendText={chat.handleSendText}
-        onSendFile={chat.handleSendFile}
-        onSubmitBatch={chat.submitBatchForMockReply}
+        onSubmitBatch={chat.submitBatchForReply}
         isGenerating={chat.isGenerating}
         onStopGenerating={chat.stopGenerating}
+        onAttachmentUnavailable={chat.showAttachmentNotice}
       />
       <MessageActionMenu menu={chat.actionMenu} onAction={chat.handleMenuAction} onClose={chat.closeActionMenu} />
       {chat.confirmState && (

@@ -100,6 +100,7 @@ export default function ChatInfoPage({
   onUseLocalBackground,
   onDisableLocalBackground,
   onSelectBackgroundPreset,
+  legacyRecordStatus,
 }) {
   const [remarkDraft, setRemarkDraft] = useState(settings.remark);
   const [remarkDirty, setRemarkDirty] = useState(false);
@@ -353,6 +354,12 @@ export default function ChatInfoPage({
           onClick={() => onOpenPage('status')}
         />
         <MenuRow icon="search" title="查找聊天记录" onClick={() => onOpenPage('search')} />
+        <MenuRow
+          icon="file"
+          title="旧本机记录（待导入）"
+          value={legacyRecordStatus === 'unreadable' ? '无法读取' : '只读'}
+          onClick={() => onOpenPage('legacy')}
+        />
         <MenuRow icon="image" title="聊天背景" value={backgroundName} onClick={() => onOpenPage('background')} />
         <MenuRow
           icon="heart"

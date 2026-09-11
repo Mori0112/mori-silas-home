@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import ReplyPreview from './ReplyPreview.jsx';
 import LineIcon from './LineIcon.jsx';
-import { fileToMessage } from '../fileMessage.js';
 
 export default function ChatComposer({
   draft,
@@ -10,16 +9,14 @@ export default function ChatComposer({
   replySender,
   onClearReply,
   onSendText,
-  onSendFile,
   onSubmitBatch,
   isGenerating,
   onStopGenerating,
+  onAttachmentUnavailable,
 }) {
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
-  const mediaInputRef = useRef(null);
-  const fileInputRef = useRef(null);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -55,14 +52,9 @@ export default function ChatComposer({
     }
   };
 
-  const handleFiles = async (files) => {
-    const selected = Array.from(files ?? []);
+  const showAttachmentNotice = () => {
     setAttachmentsOpen(false);
-
-    for (const file of selected) {
-      const message = await fileToMessage(file);
-      onSendFile(message);
-    }
+    onAttachmentUnavailable();
   };
 
   const toggleAttachments = () => {
@@ -120,13 +112,13 @@ export default function ChatComposer({
       </div>
       {attachmentsOpen && (
         <div className="attachment-panel">
-          <button type="button" className="attachment-tool" onClick={() => mediaInputRef.current?.click()}>
+          <button type="button" className="attachment-tool" onClick={showAttachmentNotice}>
             <span>
               <LineIcon name="image" />
             </span>
             <em>图片 / 视频</em>
           </button>
-          <button type="button" className="attachment-tool" onClick={() => fileInputRef.current?.click()}>
+          <button type="button" className="attachment-tool" onClick={showAttachmentNotice}>
             <span>
               <LineIcon name="file" />
             </span>
@@ -134,15 +126,6 @@ export default function ChatComposer({
           </button>
         </div>
       )}
-      <input
-        ref={mediaInputRef}
-        type="file"
-        accept="image/*,video/*"
-        multiple
-        hidden
-        onChange={(event) => handleFiles(event.target.files)}
-      />
-      <input ref={fileInputRef} type="file" multiple hidden onChange={(event) => handleFiles(event.target.files)} />
     </footer>
   );
 }
