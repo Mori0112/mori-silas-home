@@ -34,10 +34,10 @@
 | 构建检查 | 已完成（本地/干净检出）；GitHub CI 明确后置 | 冻结依赖安装、前端生产构建、Python compileall、README | 每个工程 PR、部署 | 从远程干净检出重新安装依赖；后端测试、前端测试、Python 编译和生产构建全部通过；未提交配置不能掩盖构建失败 |
 | 启动检查 | 已完成并覆盖 2B-3B1 schema 与过期 turn 恢复 | 严格数据库 readiness、停在 `0001`／`0002` 的拒绝测试、启动恢复测试、README | 后续迁移、生产运行 | 缺库、迁移断层、checksum/版本不匹配或默认会话缺失时终止；检查不得升级或建库；已迁移数据库可条件恢复过期 pending turn |
 | 本地备份与恢复原语 | 已完成（2A 基础） | SQLite 在线备份、完整性检查、同源拒绝、原子替换和测试 | 迁移前保护、2D 完整恢复 | 备份源预检；临时文件通过完整性检查后才能替换；失败保留已有好备份；恢复后验证 schema、数据和应用启动 |
-| 加密异地备份与恢复演练 | 对应阶段 2D，明确后置 | `docs/ROADMAP.md`、`PROJECT_STATUS.md` 数据边界 | 正式私人聊天、附件、生产部署 | SQLite 与附件形成一致恢复点；备份离开 VPS 且加密；在新环境实际恢复并记录 RPO/RTO 与密钥恢复流程 |
+| 加密异地备份与恢复演练 | 阶段 2D 保留；不阻塞 Whole Mind F0/F1 contract、feature flag 与 shadow mode | `docs/ROADMAP.md`、`PROJECT_STATUS.md` 数据边界 | Whole Mind 正式长期 durable subjective state、正式私人数据、已启用附件与生产部署 | 在 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据前作为硬门禁；覆盖届时所有已启用的 authoritative durable data；SQLite 与 Whole Mind 正式 durable state 纳入加密异地备份和真实 restore drill；附件未启用时不是前置，正式启用后必须纳入一致恢复点；记录 RPO/RTO 与密钥恢复流程 |
 | 升级与回滚边界 | 前向迁移已完成；生产升级编排对应部署阶段 | 迁移器、备份原语、阶段 2 数据设计 | 2C 及以后 schema、部署 | 升级前验证并备份；迁移失败停止发布；不承诺通用自动 downgrade，优先以新迁移前向修复；版本不匹配不得带病启动 |
-| 部署边界 | 对应阶段 5，明确后置 | ROADMAP、README 当前仅本地运行 | 域名、HTTPS、Cloudflare Tunnel、监控、告警、恢复 | 关闭不必要公网入口；HTTPS、健康检查、日志脱敏、备份恢复和最小权限完成；部署不得改变已确认的数据保留语义 |
-| 认证与权限 | 尚待讨论产品边界，技术实现对应阶段 5 | ROADMAP、`PROJECT_STATUS.md` 当前风险 | 公网部署、多设备、后台、施工接口 | Mori 先决定账户/设备、会话持续时间、撤销与恢复体验；技术方案落实最小权限、默认拒绝、敏感操作再验证和可审计性 |
+| 部署边界 | Home 后续阶段／独立契约，明确后置 | ROADMAP、README 当前仅本地运行 | 域名、HTTPS、Cloudflare Tunnel、监控、告警、恢复 | 关闭不必要公网入口；HTTPS、健康检查、日志脱敏、备份恢复和最小权限完成；部署不得改变已确认的数据保留语义 |
+| 认证与权限 | 尚待讨论产品边界；技术实现属于 Home 后续阶段／独立契约 | ROADMAP、`PROJECT_STATUS.md` 当前风险 | 公网部署、多设备、后台、施工接口 | Mori 先决定账户/设备、会话持续时间、撤销与恢复体验；技术方案落实最小权限、默认拒绝、敏感操作再验证和可审计性 |
 
 ## 扩展原则
 
