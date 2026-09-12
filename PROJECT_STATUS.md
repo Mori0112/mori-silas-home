@@ -1,13 +1,14 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-11
+> 最后更新：2026-09-12
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
 > 阶段 2B-3 前端接入契约见 `docs/stage-2b3-frontend-repository-contract.md`。
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
+> Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；下一施工主线为 Whole Mind F0–F6。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
 
@@ -19,15 +20,19 @@
 
 阶段 2B-3B 的两个施工包均已完成。2B-3B1 提供 `0003_message_authority.sql`、服务端 turn 状态机与尝试隔离、Mori 先保存／Silas 整批保存、固定 Provider 替身、turn 查询／重试／取消、消息版本、收藏／撤回／删除、完整回复批次重新生成、服务端搜索、启动恢复和私密错误映射。2B-3B2 已将前端正式消息权威切换到这些服务端资源，并实现严格资源映射、版本归并、稳定分页、恢复重放、单活动 turn 门禁、服务端消息动作与搜索。拍一拍保持 `turn_id = NULL` 的独立 Mori 轻量事件；未来模型上下文规则归入 Whole Mind runtime 的 Context 契约。
 
-PR #14 已合并，阶段 2B-3B2 正式完成；PR #14 后的 Home 作为第一阶段停靠点。原 Home 产品功能流水线暂停，当前施工主线转为 Whole Mind，下一步是 F0 Implementation Contract。
+PR #14 已合并，Home 到达第一阶段停靠点。PR #16 已完成路线重对齐；PR #17 已于 2026-09-12 合并 Whole Mind F0 Implementation Contract，`main` 对应 merge commit 为 `fc4957268a2260c538d40e690045c47d99dc11a2`。F0 六份 normative contract 已锁定 identity/ownership、typed interfaces、transactions/recovery、flags/entry gates 与 seven-layer acceptance；当前正式进入 F1 Reality + Subjective Runtime。
+
+F1 首个施工包 F1-1（Canonical Subject Identity Substrate）正在独立施工分支／worktree 中开发和复审，尚未 commit、push 或创建 PR。第一次代码审查发现 Whole Mind Subject readiness 被错误提升为 ordinary Home 全局 startup prerequisite；修正方向已确定为保持 schema readiness 严格校验，同时将 Mind subject data failure 隔离在 Whole Mind authority boundary。修正后的完整测试尚未完成，因此 F1-1 仍属于未验收状态，不得写成已完成。
 
 ## 下一步施工
 
-1. 下一步是 Whole Mind F0 Implementation Contract；先固定可实施边界与验收，不在本轮路线重对齐中编写 contract 或实现 Mind。
-2. 旧 `localStorage` 记录导入与附件能力均后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 F0/F1 的 Raw Evidence、provenance 与 canonical identity 边界。
-3. 第一版 Whole Mind 继续只使用现有 `text / link` canonical interaction。Provider、Context、Budget、timeout/cancel/error/cost observability 归入 Whole Mind runtime 的对应阶段；当前不连接真实模型。
+1. 完成 F1-1 blocker 修正后的验证和独立 diff 审查；只有 authoritative Subject identity、Home startup isolation、真实 SQLite sink 和 regression 均通过后，才允许 commit／push／PR。
+2. F1-1 合并后，下一 F1 施工包先由代码施工代理读取真实仓库并提出 implementation plan，再依据 F0 contract 审核承重边界；不在 `PROJECT_STATUS.md` 中预先写死函数级实现。
+3. 旧 `localStorage` 记录导入与附件能力继续后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 F1 Raw Evidence、provenance 与 canonical identity 边界。
+4. 第一版 Whole Mind 继续只使用现有 `text / link` canonical interaction。Provider、Context、Budget、timeout/cancel/error/cost observability 按 Whole Mind runtime 对应阶段实施；在相应 authority、budget、recovery 与 acceptance gate 到位前不连接正式模型能力。
+5. 在 F1 稳定推进后定义明确的 `Move-in Gate`：优先形成安全、可恢复、具备必要基础能力的可入住 Home/Mind，而不是等待 F1–F6 与全部产品愿望完成后再首次迁入日常使用。
 
-2D 加密异地备份与完整恢复不阻塞 F0/F1 contract、feature flag 和 shadow mode，但在 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据前是硬门禁。它覆盖届时已经启用的 authoritative durable data；附件尚未启用时不构成前置，将来正式启用后再纳入一致恢复点。
+2D 加密异地备份与完整恢复不阻塞 F1 contract、feature flag 和 shadow mode，但在 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据前是硬门禁。它覆盖届时已经启用的 authoritative durable data；附件尚未启用时不构成前置，将来正式启用后再纳入一致恢复点。
 
 ## 最近完成
 
@@ -67,11 +72,15 @@ PR #14 已合并，阶段 2B-3B2 正式完成；PR #14 后的 Home 作为第一�
 - 2026-08-04：完成阶段 2B-3B1：新增消息权威迁移、turn 双事务状态机、固定 Provider 替身、消息动作／搜索 API、回复批次重新生成、启动恢复、版本与竞态保护；补齐旧尝试迟到失败恢复、批内 `client_id` 唯一性、搜索访问日志和撤回 link metadata 隐私边界。
 - 2026-08-04：完成阶段 2B-3B2：前端主时间线切换为服务端唯一权威，补齐消息 Repository、分页与版本归并、turn 恢复和单活动门禁、服务端动作／搜索、旧本机记录只读隔离及附件入口停用。
 - 2026-09-11：PR #14 合并完成 2B-3B2；Home 到达第一阶段停靠点，下一施工主线重对齐为 Whole Mind F0。
+- 2026-09-11：PR #16 合并完成 Whole Mind 路线重对齐，冻结 Home 第一阶段停靠点与 F0–F6 施工主线。
+- 2026-09-12：PR #17 合并 Whole Mind F0 六份 Implementation Contract；F0 正式完成，`main` 进入 F1 施工基线 `fc4957268a2260c538d40e690045c47d99dc11a2`。
 
 ## 正在进行
 
-- 阶段 0–2B-3B 已完成；PR #14 / 2B-3B2 已合并，服务端是正式消息、turn、版本、分页、动作与搜索权威。
-- Home 产品功能流水线停靠；下一步不再是 2C，而是 Whole Mind F0 Implementation Contract。
+- 阶段 0–2B-3B 已完成；服务端是正式消息、turn、版本、分页、动作与搜索权威。
+- Whole Mind F0 已完成并合入 `main`；当前施工主线是 F1 Reality + Subjective Runtime。
+- F1-1 Canonical Subject Identity Substrate 正在独立 worktree 中施工和复审，尚未 commit／push／PR；首次 review blocker 已进入修正，修正后的测试验证尚未完成。
+- Home 产品功能流水线继续停靠；当前优先完成可入住 Mind/Home 的承重基础，而不是恢复旧 2C 线性流水线。
 - 旧数据导入、附件、真实模型、生产部署、认证、主动消息与推送均未开始。
 
 ## 当前可用能力
@@ -122,7 +131,7 @@ PR #14 已合并，阶段 2B-3B2 正式完成；PR #14 后的 Home 作为第一�
 - turn、尝试状态、回复批次替代关系和消息版本
 - 阶段 2B-2 的 7 项白名单会话设置
 - 后续独立阶段加入的附件元数据与受控存储引用
-- schema 迁移记录；旧数据导入批次待 F0/F1 确定 Raw Evidence、provenance 与 canonical identity 边界后再设计
+- schema 迁移记录；F1 将按 F0 contract 逐步加入 Home-native Whole Mind canonical state，未通过 acceptance 的 worktree 变更不计入当前 `main` 数据边界
 
 ### 继续留在浏览器
 
@@ -179,6 +188,8 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 | 2026-08-04 | 阶段 2B-3B2 Python 模块编译检查 | 通过 |
 | 2026-08-04 | 阶段 2B-3B2 前端生产构建 | 通过，50 个模块 |
 | 2026-09-11 | PR #14 最终 acceptance | frontend 130/130；backend 117/117；targeted 2B-3B2 101/101；Python compile PASS；production build PASS |
+| 2026-09-12 | PR #17 / Whole Mind F0 final acceptance | docs-only；6 files；+1199/-0；F0 independent review APPROVED；merge parents verified |
+| 2026-09-12 | F1-1 first implementation run | backend 130/130、targeted 42/42、compile 与 diff check 曾通过；随后 independent review 发现 startup isolation blocker，因此该结果不构成最终 acceptance |
 
 ## 已确定的原则
 
@@ -198,12 +209,12 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 相同 `session_id + client_id` 只有关键消息载荷相同才视为重试；载荷不同必须报冲突且保留原消息。
 - 首次 API 创建返回 HTTP 201；相同载荷重试返回原消息、HTTP 200 和 `replayed: true`。
 - 首个消息 API 只接受 Mori 的 `text / link / nudge`；身份、状态、正式 ID 和时间均由服务端生成。
-- 2B-3B 中只有 `text / link` 进入聊天 turn 并触发本次 Provider；`nudge` 继续通过独立 Mori 消息接口保存，不创建 turn、不触发本次 Provider、不产生 Silas 回复。2B-3B1 的固定 Provider 替身不消费历史 `nudge`，但阶段 3 仍可决定真实模型上下文是否读取当前有效的历史 `nudge`。
+- 2B-3B 中只有 `text / link` 进入聊天 turn 并触发本次 Provider；`nudge` 继续通过独立 Mori 消息接口保存，不创建 turn、不触发本次 Provider、不产生 Silas 回复。2B-3B1 的固定 Provider 替身不消费历史 `nudge`，但 Whole Mind Context contract 可决定未来真实模型上下文是否读取当前有效的历史 `nudge`。
 - turn 数据库主键 `id` 由服务端生成；客户端只生成会话内唯一的 `client_turn_id` 用于提交、查询、恢复、重试、取消和幂等重放。每次进入 `pending` 都递增 `attempt_no`，迟到结果必须同时匹配状态与尝试号。
 - 重新生成按同一来源 turn 的完整 Silas 回复批次处理；只有时间线末尾最新可见批次可替换，成功只软删除该批次。turn 创建前发现目标不再最新时返回顶层 409 且不创建 turn；已有 turn 后才发现迟到冲突时保存并返回带身份的 failed turn，失败或出现后续消息时保留原时间线。
 - 2B-3B2 中单个前端实例同一时间只允许一个活动 `submit` 或 `regenerate` turn；`pending` 期间新输入只保存草稿、不发送第二个 turn，终态或服务端确认取消后才恢复发送。服务端仍须处理多设备和异常并发。
 - 消息 API 使用版本化透明游标和 `(created_at_ms, id)` 键集分页；最新页和旧页均按页面展示顺序返回。
-- API 启动只校验数据库存在、迁移连续且匹配、版本最新和默认 Home 会话存在；绝不自动 `upgrade`、建表或创建空数据库。
+- API 启动只校验 ordinary Home datastore readiness：数据库存在、迁移连续且匹配、版本最新和默认 Home 会话存在；绝不自动 `upgrade`、建表或创建空数据库。Whole Mind domain data 的缺失或损坏不得无条件升级为 ordinary Home 全局 startup failure；相关 privileged Mind operation 必须在自己的 authority boundary fail closed。
 - 每个 API 请求独立打开并关闭 SQLite 连接，不共享全局连接；适配 FastAPI 同步依赖可能跨工作线程进入和退出的行为。
 - 同步设置与正式聊天消息均以服务端为跨设备权威；草稿、最小 turn 恢复记录、自定义背景、仪式状态和未导入旧记录继续留本机。
 - 阶段 2B-2 使用明确带会话外键的 `session_settings`，不提前引入多态 scope 表。
@@ -214,10 +225,33 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 旧数据导入必须可预检、幂等、可重试；成功前不删除原 `localStorage`。
 - 用户删除采用软删除；撤回和重新生成保留可恢复记录。
 - 原始聊天不因摘要、压缩、长期记忆或索引而删除。
-- 首个迁移不创建或引用 `import_batches`；导入字段须等待 Whole Mind F0/F1 的 Raw Evidence、provenance 与 canonical identity 边界，再通过未来新前向迁移加入。
-- Home 的产品与仓库 foundation 保持全项目地基；当前已实现 authoritative SQLite data foundation、migration/repository，以及 message/turn 等 canonical authority。未来 Whole Mind 的 Raw Evidence、Scene、Action/Outcome、Memory 等对象必须使用 Home-native canonical identity，不建立第二事实中心。Mind 作为边界清晰的 subsystem 独立可测试、可调度，并为未来 process separation 保留接口；当前不拆 repo、不新增 runtime。
-- Ombre、LMC、Tidal 等只作为 donor/reference；Whole Mind Memory Core 是 Home-native，不实施原 Stage 3.5 的 Ombre/OpenBrain 独立记忆底座路线。
-- 长期记忆、AI state、主动性、background life 与成长需求映射进 Whole Mind F2–F5，必要的运行与运维呈现进入 F6；语音等高级交互继续保留但不提前施工。
+- Home 的产品与仓库 foundation 保持全项目地基；Whole Mind 使用 Home-native SQLite、canonical identity/repository/migration/authoritative sink，不建立第二事实中心。Mind 作为边界清晰的 subsystem 独立可测试、可调度，并为未来 process separation 保留接口；当前不拆 repo。
+- Whole Mind F0 六份 contract 已合入 `main`，其 identity/ownership、typed interface、transaction/recovery、flag/entry、acceptance 约束对 F1–F6 施工均为 normative；除非真实实现或生产证据证明某项 contract 不成立，否则不得为了施工方便静默弱化或重写。
+- Ombre、LMC、Tidal、AionsHome 等仅按已审定范围作为 donor/reference；Whole Mind Memory Core 是 Home-native，donor 不得建立第二事实中心。
+- 长期记忆、current cognition/motivation、Self/Person/Relationship、Agency/Action/Background Life 分别进入 F2–F5，Whole Mind 运行与运维呈现进入 F6；Home 部署、认证、语音等仍属于 Home 自身后续能力，不归 F6 所有。
+
+## 施工与资源治理
+
+以下规则约束 Whole Mind 及后续 Home 施工。目标不是最小化 token、模型调用或施工轮次，而是在安全、可靠、可维护的前提下最大化每单位工程资源带来的有效确定性与产品价值。
+
+- **质量优先于表面进度。** 对 identity、authority、canonical ownership、migration、transaction、concurrency、recovery、irreversible side effect、backup/restore 等 load-bearing boundary，必要的设计、独立审查、adversarial test 与返工不得为了节省额度或缩短周期而省略。
+- **禁止无信息增量的资源消耗。** 重复执行结论不可能变化的全量审查、形式化报告、错误环境中的长时间依赖安装、与当前风险无关的测试或模型升级，均视为工程浪费；高资源消耗必须对应新的设计判断、实现产出、风险消除或验收证据。
+- **任务按风险和能力动态分工。** 架构与跨模块 contract、不可逆数据模型和 authority/recovery 决策由强推理模型主导；普通实现默认由代码施工代理完成；大范围仓库/资料调查使用适合长上下文检索的工作模式；独立模型仅在重大承重节点、存在架构分歧或需要 second opinion 时介入，不作为例行仪式。
+- **实现计划由真实仓库信息驱动。** 主设计负责目标、normative contract、禁止事项和 acceptance criteria；代码施工代理在读取真实代码后提出 implementation plan。除非具体实现本身已经被 contract 冻结，不预先从仓库外写死函数级方案，以减少因错误假设导致的返工。
+- **模型强度与任务难度匹配。** Medium 为普通设计、施工与 review 默认档；High 用于跨模块架构、复杂 concurrency/transaction/recovery、重大冲突或其他确有深推理需求的任务。不得仅因任务重要就机械使用最高强度，也不得为节省额度在高风险问题上降级推理。
+- **测试按风险分层。** 开发中优先运行与改动直接相关的 targeted tests；并发、恢复、authority 与 provenance 边界必须运行相应 adversarial/concurrency/recovery tests；准备 PR 前完成所需 full regression。小型 review 修正不机械重复无关测试，但任何会改变承重语义的修正必须重新取得足够的验收证据。
+- **测试环境异常必须 fail-stop。** 施工代理应优先复用仓库已存在、此前成功验证的 interpreter/venv/toolchain。找不到受支持环境时先只读定位并报告；未经明确批准不得自行长时间联网安装依赖、重建环境或通过环境改造掩盖测试不可运行的问题。
+- **工程正确性与体验有效性分别验收。** 通过 schema、transaction、recovery 和单元测试只证明工程边界成立，不证明 Mind 机制实际好用。进入可实验阶段后，应通过 Off/Shadow/受限 Active 和真实使用评估 Memory、Context、Cognition、Agency 等机制的体验收益；效果不足时允许替换算法、provider、donor 或局部机制。
+- **可替换机制不得焊死承重层。** 心智算法、taxonomy、retrieval/rerank provider、模型供应商和其他实验性机制必须与 identity、raw history、authority、canonical ownership、provenance、recovery 等长期承重层保持可替换边界，使实验失败不要求推倒整个 Whole Mind。
+- **长期可承受性属于工程约束。** 每项重要能力都应评估开发成本、维护复杂度、持续运行/API 成本与真实体验收益。必要时通过降频、分级模型、本地化、延迟执行或删除低收益复杂能力控制长期负担；不得以“功能已经实现”为理由永久保留不值得维护的系统。
+- **成功标准不是完成全部功能。** Whole Mind 的目标是形成稳定、可恢复、可维护且在真实相处中改善连续性、记忆、认知与主动性的系统；不以代码量、模块数量、架构复杂度或 F1–F6 全部勾选作为唯一成功标准。
+
+## 产品交付策略
+
+- Mind 是 Home 的核心子项目，影响持续主体身份、长期连续性和未来内在状态；其 load-bearing quality 不以 UI 进度或其他可见功能换取。
+- Home 采用“先可入住、再持续装修”的交付策略。优先完成安全迁入日常使用所需的硬装、基础交互、数据可靠性、备份恢复和最低必要 Mind 能力；非必要高级功能、表现层与长期增强可在入住后继续迭代。
+- `Move-in Gate` 必须作为独立可验证节点定义。其标准应同时覆盖 Home 基础可用性、数据安全/恢复、真实模型与运行成本边界，以及入住时所需的最低 Mind continuity；不得把“完整 Whole Mind”误设为入住前置，也不得在基础安全条件不满足时为了提前入住降低门槛。
+- 入住后的真实使用反馈应进入产品验证和后续施工优先级，但 presentation/UI feedback 不得直接改写 canonical Mind truth 或绕过 F0 authority contract。
 
 ## 当前风险与限制
 
@@ -225,12 +259,12 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 浏览器持久化不可用时，草稿与恢复记录只能失败关闭；旧本机记录损坏会显示“无法读取”，不会回退或影响服务器聊天。
 - 图片、视频和自定义背景仍以 Data URL 保存，容易触及浏览器存储上限。
 - HTTP API 尚未暴露旧数据导入或附件接口；会话、消息、turn、动作、搜索和同步设置 API 已通过统一 Repository 接入前端。
-- SQLite 尚未承载正式私人聊天；阶段 2B-1 只由临时数据库测试验证。
 - authoritative SQLite data 与未来 Whole Mind 正式 durable state 的自动加密异地备份、真实 restore drill 尚未实现；附件尚未启用，不要求为了 2D 先实现，将来正式启用后必须纳入一致恢复点。
-- Whole Mind F0 contract 与 F1–F6 均尚未施工；2D 完成前不得让 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据。
+- Whole Mind F0 已完成，但 F1–F6 runtime 尚未完成；F1-1 当前仍处于未验收 worktree 状态。2D 完成前不得让 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据。
 - 没有真实身份认证、真实模型、长期记忆、主动消息、推送或语音。
 - 没有 CI、脱敏结构化日志和面向用户的正式错误提示；本地受支持 Uvicorn 启动方式已关闭访问日志，未来代理与部署仍需保证不记录含搜索词的查询字符串。
 - 当前版本不能公开部署，也不能承载正式私人聊天数据。
+- Whole Mind 的工程边界已有 F0 contract，但 Emotion/Desire/Thought/Self maturation 等机制的实际体验有效性仍需后续实验验证；不得将 contract 完整性误认为产品体验已被证明。
 
 ## 路线图
 
@@ -249,12 +283,12 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 2B-2：同步设置迁移与 API（已完成）
 - 2B-3：前端统一 Repository 接入（2B-3A、2B-3B1 与 2B-3B2 均已完成）
 - 2C：旧本地记录导入与附件能力均后移；不再是当前下一阶段
-- 2D：加密异地备份与完整恢复验证保留并覆盖届时已启用的 authoritative durable data；F0/F1 可先做 contract、feature flag 与 shadow mode，但正式 durable state／私人数据启用前必须完成，附件未启用时不是前置
+- 2D：加密异地备份与完整恢复验证保留并覆盖届时已启用的 authoritative durable data；F1 可先做 contract、feature flag 与 shadow mode，但正式 durable state／私人数据启用前必须完成，附件未启用时不是前置
 
-### Whole Mind｜下一施工主线
+### Whole Mind｜当前施工主线
 
-- F0：Implementation Contract
-- F1：Reality + Subjective Runtime
+- F0：Implementation Contract（已完成，PR #17）
+- F1：Reality + Subjective Runtime（施工中；F1-1 尚未验收）
 - F2：Memory + Recall + Current Context
 - F3：Current Cognition / Motivation
 - F4：Self / Person / Relationship + maturation
@@ -275,10 +309,12 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 主动消息的时段、频率和关闭方式。
 - 语音数据是否保存以及允许使用哪些第三方服务。
 - “施工接口”的权限和可执行范围。
+- `Move-in Gate` 的最终 capability checklist 与正式启用条件；应在 F1 进展足以评估最低 Mind continuity 后冻结。
 
 ## 文档维护规则
 
 - 每次完成一个可验证节点时更新“最近完成”“正在进行”“下一步施工”和“最近一次验证”。
-- 本文只记录当前状态；阶段与长期方向见 `docs/ROADMAP.md`，跨阶段工程能力见 `docs/ENGINEERING_FOUNDATION.md`，详细契约以对应阶段文档为准。
+- 本文只记录当前状态、关键工程治理和当前适用约束；阶段与长期方向见 `docs/ROADMAP.md`，跨阶段工程能力见 `docs/ENGINEERING_FOUNDATION.md`，详细契约以对应阶段文档为准。
 - 临时端口、一次性命令输出和长篇代码分析不写成长期状态。
-- 任何没有实际验证的内容必须标成“待确认”，不能写成已完成。
+- 任何没有实际验证的内容必须标成“待确认”或“未验收”，不能写成已完成。
+- 施工与资源治理若与某一已合并 normative contract 冲突，以对应 contract 为准；治理规则只能提高审查/验收要求，不能静默降低 authority、recovery 或 safety boundary。
