@@ -96,6 +96,44 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         )
 
+    async def test_startup_rejects_database_still_at_0003_without_upgrading(
+        self,
+    ) -> None:
+        through_message_authority = (
+            Path(self.temporary_directory.name) / "through-message-authority"
+        )
+        through_message_authority.mkdir()
+        for name in (
+            "0001_initial.sql",
+            "0002_session_settings.sql",
+            "0003_message_authority.sql",
+        ):
+            shutil.copy2(
+                MIGRATIONS_DIR / name,
+                through_message_authority / name,
+            )
+        initialize_database(
+            self.database_path,
+            migrations_dir=through_message_authority,
+        )
+        app = create_app(self.database_path)
+
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0],
+            3,
+        )
+        self.assertIsNone(
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mind_subjects'"
+            ).fetchone()
+        )
+
     async def test_startup_rejects_a_database_without_the_default_session(self) -> None:
         upgrade_database(self.database_path)
         app = create_app(self.database_path)
@@ -113,6 +151,73 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
 
         async with app.router.lifespan_context(app):
             self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+    async def test_startup_allows_missing_canonical_subject_without_repair(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute("DELETE FROM mind_subjects")
+        finally:
+            connection.close()
+        app = create_app(self.database_path)
+
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM mind_subjects").fetchone()[0],
+            0,
+        )
+
+    async def test_startup_allows_canonical_subject_key_corruption_without_repair(
+        self,
+    ) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute(
+                "UPDATE mind_subjects SET subject_key = 'not-silas'"
+            )
+        finally:
+            connection.close()
+        app = create_app(self.database_path)
+
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute(
+                "SELECT subject_key FROM mind_subjects"
+            ).fetchone()[0],
+            "not-silas",
+        )
+
+    async def test_startup_allows_canonical_subject_id_corruption_without_repair(
+        self,
+    ) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            connection.execute(
+                "UPDATE mind_subjects SET id = '00000000-0000-5000-8000-000000000001'"
+            )
+        finally:
+            connection.close()
+        app = create_app(self.database_path)
+
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT id FROM mind_subjects").fetchone()[0],
+            "00000000-0000-5000-8000-000000000001",
+        )
 
     async def test_startup_recovers_expired_pending_turns(self) -> None:
         initialize_database(self.database_path)
@@ -169,7 +274,7 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO schema_migrations (
                     version, name, checksum, applied_at_ms
-                ) VALUES (4, 'unknown', 'unknown', 4)
+                ) VALUES (5, 'unknown', 'unknown', 5)
                 """
             )
         finally:
