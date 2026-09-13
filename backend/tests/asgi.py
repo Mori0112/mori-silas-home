@@ -11,6 +11,8 @@ async def request(
     method: str,
     target: str,
     body: dict | bytes | None = None,
+    *,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, dict]:
     parsed = urlsplit(target)
     request_body = (
@@ -37,6 +39,15 @@ async def request(
     async def send(message: dict) -> None:
         messages.append(message)
 
+    request_headers = (
+        [(b"content-type", b"application/json")]
+        if body is not None
+        else []
+    )
+    request_headers.extend(
+        (name.lower().encode("ascii"), value.encode("utf-8"))
+        for name, value in (headers or {}).items()
+    )
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
@@ -46,11 +57,7 @@ async def request(
         "path": parsed.path,
         "raw_path": parsed.path.encode("ascii"),
         "query_string": parsed.query.encode("ascii"),
-        "headers": (
-            [(b"content-type", b"application/json")]
-            if body is not None
-            else []
-        ),
+        "headers": request_headers,
         "client": ("test", 50000),
         "server": ("testserver", 80),
         "root_path": "",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from typing import Annotated
 from uuid import UUID
@@ -39,6 +40,15 @@ from ..settings_contract import (
 )
 from ..schemas import ApiResponse
 from ..turn_service import TurnOrchestrator
+from ..whole_mind.identity import SubjectIdentityRepository
+from ..whole_mind.ingress import (
+    build_chat_shadow_observation,
+    deliver_shadow_observation,
+)
+from ..whole_mind.runtime_gate import (
+    CHAT_TYPED_INGRESS_GATE,
+    WholeMindMode,
+)
 from .cursor import CursorError, decode_message_cursor, encode_message_cursor
 from .database import database_connection
 from .errors import ApiProblem
@@ -67,6 +77,7 @@ from .models import (
 
 router = APIRouter(prefix="/api")
 Database = Annotated[sqlite3.Connection, Depends(database_connection)]
+logger = logging.getLogger(__name__)
 
 
 def _require_session(
@@ -169,6 +180,50 @@ def _request_hash(payload: TurnCreateRequest) -> str:
         sort_keys=True,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _apply_whole_mind_chat_gate(
+    *,
+    request: Request,
+    connection: sqlite3.Connection,
+    session_id: UUID,
+    client_turn_id: UUID,
+    request_hash: str,
+) -> None:
+    decision = request.app.state.whole_mind_runtime_gate.decide(
+        CHAT_TYPED_INGRESS_GATE
+    )
+    if decision.mode is WholeMindMode.OFF:
+        return
+    if decision.mode is WholeMindMode.ACTIVE:
+        raise ApiProblem(
+            status_code=503,
+            code="WHOLE_MIND_CAPABILITY_NOT_READY",
+            message="Whole Mind 功能尚未开放。",
+        )
+
+    try:
+        subject = SubjectIdentityRepository(connection).resolve_silas()
+        observation = build_chat_shadow_observation(
+            decision=decision,
+            subject=subject,
+            session_id=session_id,
+            client_turn_id=client_turn_id,
+            request_hash=request_hash,
+        )
+        delivered = deliver_shadow_observation(
+            request.app.state.whole_mind_shadow_observer,
+            observation,
+        )
+    except Exception:
+        logger.warning(
+            "Whole Mind Shadow observation was skipped before Home admission."
+        )
+        return
+    if not delivered:
+        logger.warning(
+            "Whole Mind Shadow observer failed before Home admission."
+        )
 
 
 def _raise_turn_problem(error: Exception) -> None:
@@ -412,6 +467,14 @@ def create_turn(
         )
         for message in payload.mori_messages
     )
+    request_hash = _request_hash(payload)
+    _apply_whole_mind_chat_gate(
+        request=request,
+        connection=connection,
+        session_id=session_id,
+        client_turn_id=payload.client_turn_id,
+        request_hash=request_hash,
+    )
     try:
         result = TurnOrchestrator(
             connection,
@@ -420,7 +483,7 @@ def create_turn(
             session_id=resolved_session_id,
             client_turn_id=str(payload.client_turn_id),
             kind=payload.kind,
-            request_hash=_request_hash(payload),
+            request_hash=request_hash,
             mori_messages=inputs,
             regenerate_from_message_id=(
                 None

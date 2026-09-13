@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -21,6 +22,18 @@ from .db.connection import connect_existing_database
 from .db.message_authority import TurnRepository
 from .schemas import ApiError, ApiResponse, ChatData, ChatRequest, HealthData
 from .turn_service import FixedTurnProvider, TurnProvider
+from .whole_mind.ingress import (
+    NoOpShadowIngressObserver,
+    ShadowIngressObserver,
+)
+from .whole_mind.runtime_gate import (
+    ConfigurationValidity,
+    RuntimeGateSnapshot,
+    build_runtime_gate_snapshot,
+)
+
+
+logger = logging.getLogger(__name__)
 
 
 def error_response(
@@ -40,12 +53,23 @@ def create_app(
     database_path: str | Path | None = None,
     *,
     turn_provider: TurnProvider | None = None,
+    whole_mind_runtime_gate: RuntimeGateSnapshot | None = None,
+    whole_mind_shadow_observer: ShadowIngressObserver | None = None,
 ) -> FastAPI:
     resolved_database_path = (
         database_path_from_env()
         if database_path is None
         else Path(database_path).expanduser().resolve()
     )
+    runtime_gate = whole_mind_runtime_gate or build_runtime_gate_snapshot()
+    if runtime_gate.validity is ConfigurationValidity.MALFORMED_EFFECTIVE_OFF:
+        logger.error(
+            "Whole Mind runtime configuration is invalid; using effective Off "
+            "(schema=%s generation=%s error_class=%s).",
+            runtime_gate.schema_version,
+            runtime_gate.generation,
+            runtime_gate.error_class.value,
+        )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -60,6 +84,10 @@ def create_app(
     application = FastAPI(title="Mori & Silas API", lifespan=lifespan)
     application.state.database_path = resolved_database_path
     application.state.turn_provider = turn_provider or FixedTurnProvider()
+    application.state.whole_mind_runtime_gate = runtime_gate
+    application.state.whole_mind_shadow_observer = (
+        whole_mind_shadow_observer or NoOpShadowIngressObserver()
+    )
     application.add_middleware(
         RequestBodyLimitMiddleware,
         max_body_bytes=MAX_REQUEST_BODY_BYTES,
