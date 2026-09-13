@@ -10,6 +10,28 @@ from .identity import (
     SubjectNotFoundError,
     SubjectRecord,
 )
+from .ingress import (
+    ChatTurnSourceRef,
+    IngressAuthority,
+    IngressGateEnvelope,
+    IngressId,
+    NoOpShadowIngressObserver,
+    ShadowIngressObservation,
+    ShadowIngressObserver,
+)
+from .runtime_gate import (
+    CHAT_INGRESS_MODE_ENV,
+    CHAT_TYPED_INGRESS_GATE,
+    CapabilityKey,
+    ConfigurationErrorClass,
+    ConfigurationValidity,
+    GateDecision,
+    GateKey,
+    IngressKind,
+    RuntimeGateSnapshot,
+    WholeMindMode,
+    build_runtime_gate_snapshot,
+)
 
 __all__ = [
     "CANONICAL_SILAS_SUBJECT_ID",
@@ -20,4 +42,22 @@ __all__ = [
     "SubjectIdentityRepository",
     "SubjectNotFoundError",
     "SubjectRecord",
+    "CHAT_INGRESS_MODE_ENV",
+    "CHAT_TYPED_INGRESS_GATE",
+    "CapabilityKey",
+    "ChatTurnSourceRef",
+    "ConfigurationErrorClass",
+    "ConfigurationValidity",
+    "GateDecision",
+    "GateKey",
+    "IngressAuthority",
+    "IngressGateEnvelope",
+    "IngressId",
+    "IngressKind",
+    "NoOpShadowIngressObserver",
+    "RuntimeGateSnapshot",
+    "ShadowIngressObservation",
+    "ShadowIngressObserver",
+    "WholeMindMode",
+    "build_runtime_gate_snapshot",
 ]

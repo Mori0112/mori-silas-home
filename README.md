@@ -55,6 +55,15 @@ Relative paths are resolved from `backend/`. The model variables remain reserved
 for a later stage. Keep all placeholder or real secret values on the server only.
 Never expose them through Vite variables or front-end source files.
 
+`WHOLE_MIND_RUNTIME_TYPED_INGRESS_CHAT_MODE` is a developer-controlled,
+server-only gate for the typed Chat ingress substrate. It defaults to `off` and
+is read into an immutable snapshot when `create_app()` runs; changing it requires
+a server restart. `shadow` performs only bounded, discardable pre-admission
+observation and does not change Home chat. `active` fails closed before Home turn
+persistence because F1-2 has no accepted authoritative Active capability.
+Malformed values use an observable effective-Off snapshot and do not prevent
+ordinary Home startup.
+
 ## Front-end setup
 
 Install dependencies:
