@@ -134,6 +134,48 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         )
 
+    async def test_startup_rejects_database_still_at_0004_without_upgrading(
+        self,
+    ) -> None:
+        through_subject_identity = (
+            Path(self.temporary_directory.name) / "through-subject-identity"
+        )
+        through_subject_identity.mkdir()
+        for name in (
+            "0001_initial.sql",
+            "0002_session_settings.sql",
+            "0003_message_authority.sql",
+            "0004_whole_mind_subject_identity.sql",
+        ):
+            shutil.copy2(
+                MIGRATIONS_DIR / name,
+                through_subject_identity / name,
+            )
+        initialize_database(
+            self.database_path,
+            migrations_dir=through_subject_identity,
+        )
+        app = create_app(self.database_path)
+
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0],
+            4,
+        )
+        self.assertIsNone(
+            connection.execute(
+                """
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'mind_raw_evidence'
+                """
+            ).fetchone()
+        )
+
     async def test_startup_rejects_a_database_without_the_default_session(self) -> None:
         upgrade_database(self.database_path)
         app = create_app(self.database_path)
@@ -219,6 +261,63 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
             "00000000-0000-5000-8000-000000000001",
         )
 
+    async def test_startup_does_not_require_or_repair_evidence_head_data(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            subject_id = connection.execute(
+                "SELECT id FROM mind_subjects"
+            ).fetchone()[0]
+            connection.execute(
+                """
+                INSERT INTO mind_raw_evidence (
+                    id, record_contract_version, subject_id, source_owner,
+                    source_kind, source_message_id, source_session_id,
+                    source_turn_id, source_client_id, source_turn_request_hash,
+                    source_message_type, observed_actor, provenance_kind,
+                    source_time_ms, ingested_at_ms,
+                    fingerprint_contract_version, source_fingerprint,
+                    historical_existence, current_source_lifecycle,
+                    current_use_eligibility, revalidation_state, effect_force,
+                    current_head_version, head_updated_at_ms
+                ) VALUES (
+                    '11111111-1111-4111-8111-111111111111',
+                    'whole-mind-raw-evidence-record-v1', ?,
+                    'home_message_authority',
+                    'home_turn_submit_mori_text_link_v1',
+                    '22222222-2222-4222-8222-222222222222',
+                    '33333333-3333-4333-8333-333333333333',
+                    '44444444-4444-4444-8444-444444444444',
+                    'client', ?, 'text', 'home_asserted_mori_role',
+                    'home_server_accepted_message', 1, 2,
+                    'home-turn-submit-mori-message-fingerprint-v1', ?,
+                    'occurred', 'current', 'eligible', 'not_required',
+                    'not_applicable', 2, 2)
+                """,
+                (subject_id, "a" * 64, "b" * 64),
+            )
+        finally:
+            connection.close()
+        app = create_app(self.database_path)
+
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute(
+                "SELECT current_head_version FROM mind_raw_evidence"
+            ).fetchone()[0],
+            2,
+        )
+        self.assertEqual(
+            connection.execute(
+                "SELECT COUNT(*) FROM mind_raw_evidence_validity_events"
+            ).fetchone()[0],
+            0,
+        )
+
     async def test_startup_recovers_expired_pending_turns(self) -> None:
         initialize_database(self.database_path)
         connection = connect_database(self.database_path)
@@ -274,7 +373,7 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO schema_migrations (
                     version, name, checksum, applied_at_ms
-                ) VALUES (5, 'unknown', 'unknown', 5)
+                ) VALUES (6, 'unknown', 'unknown', 6)
                 """
             )
         finally:
