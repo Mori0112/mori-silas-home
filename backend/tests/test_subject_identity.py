@@ -240,7 +240,7 @@ class SubjectIdentityMigrationTests(unittest.TestCase):
 
         result = upgrade_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (4,))
+        self.assertEqual(result.applied_versions, (4, 5))
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         after = {
@@ -256,6 +256,10 @@ class SubjectIdentityMigrationTests(unittest.TestCase):
                 ).fetchall()[0]
             ),
             (EXPECTED_SILAS_SUBJECT_ID, CANONICAL_SILAS_SUBJECT_KEY),
+        )
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM mind_raw_evidence").fetchone()[0],
+            0,
         )
 
 
