@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -538,6 +539,117 @@ class RawEvidenceValidityTests(unittest.TestCase):
 
         with self.assertRaises(RawEvidenceHeadInvariantError):
             self.repository.get_by_id(evidence.id)
+
+    def test_enum_valid_but_semantically_invalid_events_fail_closed(self) -> None:
+        corruptions = (
+            ("source_validation_result", "missing"),
+            ("source_event_at_ms", None),
+            ("source_delete_reason", "not-allowed"),
+            ("to_source_lifecycle", "recalled"),
+            ("to_use_eligibility", "ineligible"),
+            ("to_revalidation_state", "pending"),
+        )
+        for index, (column, value) in enumerate(corruptions):
+            with self.subTest(column=column):
+                path = Path(self.temporary_directory.name) / f"semantic-{index}.sqlite3"
+                initialize_database(path)
+                connection = connect_database(path)
+                try:
+                    repository = RawEvidenceRepository(connection)
+                    result = TurnRepository(connection).begin(
+                        session_id=DEFAULT_SESSION_ID,
+                        client_turn_id=str(uuid.uuid4()),
+                        kind="submit",
+                        request_hash="b" * 64,
+                        mori_messages=(
+                            MoriMessageInput(
+                                client_id=f"semantic-{index}",
+                                type="text",
+                                content="accepted",
+                                reply_to_id=None,
+                                group_id=None,
+                                metadata={},
+                            ),
+                        ),
+                        regenerate_from_message_id=None,
+                        expected_message_version=None,
+                        now_ms=100,
+                    )
+                    message = result.snapshot.mori_messages[0]
+                    evidence = repository.admit_home_turn_message(
+                        subject_id=CANONICAL_SILAS_SUBJECT_ID,
+                        source_ref=HomeTurnSubmitMoriMessageSourceRef.from_database(message.id),
+                        ingested_at_ms=200,
+                    )
+                    connection.execute("PRAGMA ignore_check_constraints = ON")
+                    try:
+                        connection.execute(
+                            f"""
+                            UPDATE mind_raw_evidence_validity_events
+                            SET {column} = ? WHERE evidence_id = ?
+                            """,
+                            (value, evidence.id.to_database()),
+                        )
+                    finally:
+                        connection.execute("PRAGMA ignore_check_constraints = OFF")
+
+                    with self.assertRaises(RawEvidenceHeadInvariantError):
+                        repository.get_by_id(evidence.id)
+                    with self.assertRaises(RawEvidenceHeadInvariantError):
+                        repository.require_current_use(evidence.id)
+                finally:
+                    connection.close()
+
+    def test_malformed_transition_key_and_optional_fields_fail_closed(self) -> None:
+        corruptions = (
+            ("logical_transition_key", "wm-evidence-validity-v1:not-a-digest"),
+            ("observed_source_fingerprint", "z" * 64),
+            ("source_delete_reason", ""),
+        )
+        for index, (column, value) in enumerate(corruptions):
+            with self.subTest(column=column):
+                path = Path(self.temporary_directory.name) / f"shape-{index}.sqlite3"
+                initialize_database(path)
+                connection = connect_database(path)
+                try:
+                    repository = RawEvidenceRepository(connection)
+                    result = TurnRepository(connection).begin(
+                        session_id=DEFAULT_SESSION_ID,
+                        client_turn_id=str(uuid.uuid4()),
+                        kind="submit",
+                        request_hash="c" * 64,
+                        mori_messages=(
+                            MoriMessageInput(
+                                client_id=f"shape-{index}",
+                                type="text",
+                                content="accepted",
+                                reply_to_id=None,
+                                group_id=None,
+                                metadata={},
+                            ),
+                        ),
+                        regenerate_from_message_id=None,
+                        expected_message_version=None,
+                        now_ms=100,
+                    )
+                    message = result.snapshot.mori_messages[0]
+                    evidence = repository.admit_home_turn_message(
+                        subject_id=CANONICAL_SILAS_SUBJECT_ID,
+                        source_ref=HomeTurnSubmitMoriMessageSourceRef.from_database(message.id),
+                        ingested_at_ms=200,
+                    )
+                    connection.execute("PRAGMA ignore_check_constraints = ON")
+                    try:
+                        connection.execute(
+                            f"UPDATE mind_raw_evidence_validity_events SET {column} = ? WHERE evidence_id = ?",
+                            (value, evidence.id.to_database()),
+                        )
+                    finally:
+                        connection.execute("PRAGMA ignore_check_constraints = OFF")
+                    with self.assertRaises(RawEvidenceHeadInvariantError):
+                        repository.get_by_id(evidence.id)
+                finally:
+                    connection.close()
 
 
 if __name__ == "__main__":

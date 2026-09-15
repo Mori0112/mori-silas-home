@@ -196,10 +196,39 @@ def _event_from_row(row: sqlite3.Row) -> ValidityEventRecord:
         raise RawEvidenceHeadInvariantError(
             "Persisted source event time is invalid."
         )
-    return ValidityEventRecord(
+    logical_transition_key = row["logical_transition_key"]
+    if (
+        type(logical_transition_key) is not str
+        or len(logical_transition_key) != len(VALIDITY_TRANSITION_KEY_PREFIX) + 64
+        or not logical_transition_key.startswith(VALIDITY_TRANSITION_KEY_PREFIX)
+        or any(
+            character not in "0123456789abcdef"
+            for character in logical_transition_key[len(VALIDITY_TRANSITION_KEY_PREFIX) :]
+        )
+    ):
+        raise RawEvidenceHeadInvariantError(
+            "Persisted validity transition identity is invalid."
+        )
+    observed_fingerprint = row["observed_source_fingerprint"]
+    if observed_fingerprint is not None and (
+        type(observed_fingerprint) is not str
+        or len(observed_fingerprint) != 64
+        or any(character not in "0123456789abcdef" for character in observed_fingerprint)
+    ):
+        raise RawEvidenceHeadInvariantError(
+            "Persisted observed source fingerprint is invalid."
+        )
+    source_delete_reason = row["source_delete_reason"]
+    if source_delete_reason is not None and (
+        type(source_delete_reason) is not str or not source_delete_reason
+    ):
+        raise RawEvidenceHeadInvariantError(
+            "Persisted source delete reason is invalid."
+        )
+    event = ValidityEventRecord(
         id=event_id,
         evidence_id=evidence_id,
-        logical_transition_key=row["logical_transition_key"],
+        logical_transition_key=logical_transition_key,
         transition_kind=_enum_value(
             ValidityTransitionKind,
             row["transition_kind"],
@@ -211,8 +240,8 @@ def _event_from_row(row: sqlite3.Row) -> ValidityEventRecord:
             "source validation result",
         ),
         source_event_at_ms=source_event_at_ms,
-        source_delete_reason=row["source_delete_reason"],
-        observed_source_fingerprint=row["observed_source_fingerprint"],
+        source_delete_reason=source_delete_reason,
+        observed_source_fingerprint=observed_fingerprint,
         from_head_version=row["from_head_version"],
         to_head_version=row["to_head_version"],
         from_source_lifecycle=_optional_enum_value(
@@ -250,6 +279,83 @@ def _event_from_row(row: sqlite3.Row) -> ValidityEventRecord:
         ),
         recorded_at_ms=row["recorded_at_ms"],
     )
+    _validate_event_semantics(event)
+    return event
+
+
+def _validate_event_semantics(event: ValidityEventRecord) -> None:
+    common_current = (
+        event.source_validation_result is SourceValidationResult.VERIFIED
+        and event.source_event_at_ms is not None
+        and event.observed_source_fingerprint is not None
+        and event.to_revalidation_state is RevalidationState.NOT_REQUIRED
+    )
+    valid = False
+    if event.transition_kind is ValidityTransitionKind.ADMISSION_CURRENT:
+        valid = (
+            common_current
+            and event.from_head_version == 0
+            and event.source_delete_reason is None
+            and event.to_source_lifecycle is SourceLifecycle.CURRENT
+            and event.to_use_eligibility is CurrentUseEligibility.ELIGIBLE
+        )
+    elif event.transition_kind is ValidityTransitionKind.SOURCE_RECALL_WITHDRAWAL:
+        valid = (
+            common_current
+            and event.from_head_version > 0
+            and event.source_delete_reason is None
+            and event.to_source_lifecycle is SourceLifecycle.RECALLED
+            and event.to_use_eligibility is CurrentUseEligibility.INELIGIBLE
+        )
+    elif event.transition_kind is ValidityTransitionKind.SOURCE_DELETE_CURRENT_USE_BLOCKED:
+        valid = (
+            common_current
+            and event.from_head_version > 0
+            and event.source_delete_reason is not None
+            and event.to_source_lifecycle is SourceLifecycle.SOFT_DELETED
+            and event.to_use_eligibility is CurrentUseEligibility.INELIGIBLE
+        )
+    elif event.transition_kind is ValidityTransitionKind.SOURCE_MISSING_QUARANTINED:
+        valid = (
+            event.source_validation_result is SourceValidationResult.MISSING
+            and event.from_head_version > 0
+            and event.source_event_at_ms is None
+            and event.source_delete_reason is None
+            and event.observed_source_fingerprint is None
+            and event.to_source_lifecycle is SourceLifecycle.MISSING
+            and event.to_use_eligibility is CurrentUseEligibility.QUARANTINED
+            and event.to_revalidation_state is RevalidationState.PENDING
+        )
+    elif event.transition_kind is ValidityTransitionKind.SOURCE_FINGERPRINT_MISMATCH_QUARANTINED:
+        valid = (
+            event.source_validation_result
+            in (
+                SourceValidationResult.FINGERPRINT_MISMATCH,
+                SourceValidationResult.STRUCTURE_CORRUPT,
+            )
+            and event.from_head_version > 0
+            and event.source_event_at_ms is None
+            and event.source_delete_reason is None
+            and (
+                (
+                    event.source_validation_result
+                    is SourceValidationResult.FINGERPRINT_MISMATCH
+                    and event.observed_source_fingerprint is not None
+                )
+                or (
+                    event.source_validation_result
+                    is SourceValidationResult.STRUCTURE_CORRUPT
+                    and event.observed_source_fingerprint is None
+                )
+            )
+            and event.to_source_lifecycle is SourceLifecycle.FINGERPRINT_MISMATCH
+            and event.to_use_eligibility is CurrentUseEligibility.QUARANTINED
+            and event.to_revalidation_state is RevalidationState.PENDING
+        )
+    if not valid:
+        raise RawEvidenceHeadInvariantError(
+            "Persisted validity event violates its transition contract."
+        )
 
 
 class RawEvidenceRepository:
@@ -527,16 +633,31 @@ class RawEvidenceRepository:
         subject_id: SubjectId,
         source_ref: HomeTurnSubmitMoriMessageSourceRef,
     ) -> sqlite3.Row | None:
-        return self.connection.execute(
+        rows = self.connection.execute(
             """
             SELECT * FROM mind_raw_evidence
             WHERE subject_id = ?
-              AND source_owner = 'home_message_authority'
-              AND source_kind = 'home_turn_submit_mori_text_link_v1'
               AND source_message_id = ?
+            ORDER BY id
             """,
             (subject_id.to_database(), source_ref.to_database()),
-        ).fetchone()
+        ).fetchall()
+        for row in rows:
+            record = _evidence_from_row(row)
+            self._validate_head(record)
+            if (
+                record.source_owner is not EvidenceSourceOwner.HOME_MESSAGE_AUTHORITY
+                or record.source_kind
+                is not EvidenceSourceKind.HOME_TURN_SUBMIT_MORI_TEXT_LINK_V1
+            ):
+                raise RawEvidenceHeadInvariantError(
+                    "Persisted Evidence source discriminator is incompatible with its typed source."
+                )
+        if len(rows) > 1:
+            raise RawEvidenceConflictError(
+                "Multiple Raw Evidence records claim the same typed source occurrence."
+            )
+        return None if not rows else rows[0]
 
     def _validate_head(self, record: RawEvidenceRecord) -> None:
         events = self.validity_events(record.id)

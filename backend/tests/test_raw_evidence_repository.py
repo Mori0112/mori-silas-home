@@ -20,6 +20,7 @@ from app.whole_mind.raw_evidence import (
     CurrentUseEligibility,
     HomeTurnSubmitMoriMessageSourceRef,
     RawEvidenceAdmissionError,
+    RawEvidenceHeadInvariantError,
     RawEvidenceId,
 )
 from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
@@ -109,6 +110,76 @@ class RawEvidenceRepositoryTests(unittest.TestCase):
         self.assertEqual(second.id, first.id)
         self.assertEqual(second.current_head_version, 1)
         self.assertEqual(len(self.repository.validity_events(first.id)), 1)
+
+    def test_corrupt_source_discriminator_cannot_hide_existing_evidence(self) -> None:
+        for column in ("source_owner", "source_kind"):
+            with self.subTest(column=column):
+                message = self._begin_message(
+                    client_turn_id=str(uuid.uuid4()),
+                    client_id=str(uuid.uuid4()),
+                )
+                evidence = self._admit(message)
+                before = dict(
+                    self.connection.execute(
+                        "SELECT * FROM mind_raw_evidence WHERE id = ?",
+                        (evidence.id.to_database(),),
+                    ).fetchone()
+                )
+                self.connection.execute("PRAGMA ignore_check_constraints = ON")
+                try:
+                    self.connection.execute(
+                        f"UPDATE mind_raw_evidence SET {column} = 'restore-corrupt' WHERE id = ?",
+                        (evidence.id.to_database(),),
+                    )
+                finally:
+                    self.connection.execute("PRAGMA ignore_check_constraints = OFF")
+                corrupted = dict(
+                    self.connection.execute(
+                        "SELECT * FROM mind_raw_evidence WHERE id = ?",
+                        (evidence.id.to_database(),),
+                    ).fetchone()
+                )
+
+                with self.assertRaises(RawEvidenceHeadInvariantError):
+                    self._admit(message, timestamp=300)
+
+                rows = self.connection.execute(
+                    """
+                    SELECT * FROM mind_raw_evidence
+                    WHERE subject_id = ? AND source_message_id = ?
+                    """,
+                    (CANONICAL_SILAS_SUBJECT_ID.to_database(), message.id),
+                ).fetchall()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(dict(rows[0]), corrupted)
+                self.assertNotEqual(dict(rows[0]), before)
+
+    def test_same_source_reference_remains_distinct_across_subjects(self) -> None:
+        message = self._begin_message(
+            client_turn_id=str(uuid.uuid4()),
+            client_id=str(uuid.uuid4()),
+        )
+        first = self._admit(message)
+        other_subject = SubjectId(uuid.uuid4())
+        self.connection.execute(
+            "INSERT INTO mind_subjects (id, subject_key, created_at_ms) VALUES (?, ?, 1)",
+            (other_subject.to_database(), "other-subject"),
+        )
+
+        second = self.repository.admit_home_turn_message(
+            subject_id=other_subject,
+            source_ref=HomeTurnSubmitMoriMessageSourceRef.from_database(message.id),
+            ingested_at_ms=300,
+        )
+
+        self.assertNotEqual(first.id, second.id)
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT COUNT(*) FROM mind_raw_evidence WHERE source_message_id = ?",
+                (message.id,),
+            ).fetchone()[0],
+            2,
+        )
 
     def test_concurrent_exact_replay_converges(self) -> None:
         message = self._begin_message(

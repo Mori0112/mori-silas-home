@@ -176,6 +176,42 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
         )
 
+    async def test_startup_rejects_database_still_at_0005_without_upgrading(
+        self,
+    ) -> None:
+        through_raw_evidence = (
+            Path(self.temporary_directory.name) / "through-raw-evidence"
+        )
+        through_raw_evidence.mkdir()
+        for version in range(1, 6):
+            source = next(MIGRATIONS_DIR.glob(f"{version:04d}_*.sql"))
+            shutil.copy2(source, through_raw_evidence / source.name)
+        initialize_database(
+            self.database_path,
+            migrations_dir=through_raw_evidence,
+        )
+        app = create_app(self.database_path)
+
+        with self.assertRaises(DatastoreNotReadyError):
+            async with app.router.lifespan_context(app):
+                self.fail("startup should not succeed")
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0],
+            5,
+        )
+        self.assertIsNone(
+            connection.execute(
+                """
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'table'
+                  AND name = 'mind_evidence_admission_epochs'
+                """
+            ).fetchone()
+        )
+
     async def test_startup_rejects_a_database_without_the_default_session(self) -> None:
         upgrade_database(self.database_path)
         app = create_app(self.database_path)
@@ -318,6 +354,126 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
             0,
         )
 
+    async def test_startup_creates_no_admission_epoch_or_obligation(self) -> None:
+        initialize_database(self.database_path)
+        app = create_app(self.database_path)
+
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute(
+                "SELECT COUNT(*) FROM mind_evidence_admission_epochs"
+            ).fetchone()[0],
+            0,
+        )
+
+    async def test_startup_does_not_require_or_repair_admission_domain_rows(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            subject_id = connection.execute("SELECT id FROM mind_subjects").fetchone()[0]
+            connection.execute(
+                """
+                INSERT INTO mind_evidence_admission_epochs (
+                    id, record_contract_version, subject_id, source_scope,
+                    covered_session_id,
+                    epoch_key_fingerprint_contract_version,
+                    epoch_key_fingerprint,
+                    runtime_configuration_generation_contract_version,
+                    runtime_configuration_generation,
+                    lifecycle, owner_version, created_at_ms
+                ) VALUES (
+                    '11111111-1111-4111-8111-111111111111',
+                    'whole-mind-evidence-admission-epoch-v1', ?,
+                    'home_turn_submit_accepted_mori_message_v1', ?,
+                    'whole-mind-admission-epoch-key-fingerprint-v1', ?,
+                    'whole-mind-runtime-configuration-generation-ref-v1',
+                    'generation', 'current', 1, 1)
+                """,
+                (subject_id, DEFAULT_SESSION_ID, "a" * 64),
+            )
+            connection.execute("PRAGMA ignore_check_constraints = ON")
+            connection.execute(
+                """
+                UPDATE mind_evidence_admission_epochs
+                SET runtime_configuration_generation = ''
+                WHERE id = '11111111-1111-4111-8111-111111111111'
+                """
+            )
+            connection.execute("PRAGMA ignore_check_constraints = OFF")
+        finally:
+            connection.close()
+        app = create_app(self.database_path)
+
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute(
+                "SELECT runtime_configuration_generation FROM mind_evidence_admission_epochs"
+            ).fetchone()[0],
+            "",
+        )
+        self.assertEqual(
+            connection.execute(
+                "SELECT COUNT(*) FROM mind_evidence_admission_obligations"
+            ).fetchone()[0],
+            0,
+        )
+
+    async def test_startup_ignores_missing_subject_linked_from_a2_without_repair(self) -> None:
+        initialize_database(self.database_path)
+        connection = connect_database(self.database_path)
+        try:
+            subject_id = connection.execute("SELECT id FROM mind_subjects").fetchone()[0]
+            connection.execute(
+                """
+                INSERT INTO mind_evidence_admission_epochs (
+                    id, record_contract_version, subject_id, source_scope,
+                    covered_session_id,
+                    epoch_key_fingerprint_contract_version,
+                    epoch_key_fingerprint,
+                    runtime_configuration_generation_contract_version,
+                    runtime_configuration_generation,
+                    lifecycle, owner_version, created_at_ms
+                ) VALUES (
+                    '22222222-2222-4222-8222-222222222222',
+                    'whole-mind-evidence-admission-epoch-v1', ?,
+                    'home_turn_submit_accepted_mori_message_v1', ?,
+                    'whole-mind-admission-epoch-key-fingerprint-v1', ?,
+                    'whole-mind-runtime-configuration-generation-ref-v1',
+                    'generation', 'current', 1, 1)
+                """,
+                (subject_id, DEFAULT_SESSION_ID, "b" * 64),
+            )
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute("DELETE FROM mind_subjects")
+            connection.execute("PRAGMA foreign_keys = ON")
+        finally:
+            connection.close()
+
+        app = create_app(self.database_path)
+        async with app.router.lifespan_context(app):
+            self.assertEqual(app.state.database_path, self.database_path.resolve())
+
+        connection = connect_database(self.database_path)
+        self.addCleanup(connection.close)
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM mind_subjects").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            connection.execute(
+                "SELECT COUNT(*) FROM mind_evidence_admission_epochs"
+            ).fetchone()[0],
+            1,
+        )
+
     async def test_startup_recovers_expired_pending_turns(self) -> None:
         initialize_database(self.database_path)
         connection = connect_database(self.database_path)
@@ -373,7 +529,7 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO schema_migrations (
                     version, name, checksum, applied_at_ms
-                ) VALUES (6, 'unknown', 'unknown', 6)
+                ) VALUES (7, 'unknown', 'unknown', 7)
                 """
             )
         finally:
