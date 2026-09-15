@@ -1,6 +1,6 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-13
+> 最后更新：2026-09-15
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -22,19 +22,27 @@
 
 PR #14 已合并，Home 到达第一阶段停靠点。PR #16 已完成路线重对齐；PR #17 已于 2026-09-12 合并 Whole Mind F0 Implementation Contract，`main` 对应 merge commit 为 `fc4957268a2260c538d40e690045c47d99dc11a2`。F0 六份 normative contract 已锁定 identity/ownership、typed interfaces、transactions/recovery、flags/entry gates 与 seven-layer acceptance；当前正式进入 F1 Reality + Subjective Runtime。
 
-F1-1 Canonical Subject Identity Substrate 已完成并进入 `main`。canonical Silas `SubjectId` 已与 Session identity 分离；Home-native SQLite Subject registry 和 read-only Subject authority 已落地。Ordinary Home startup 继续只要求 Home datastore readiness，Subject-domain row 缺失或损坏在 Whole Mind authority boundary 内 fail closed，不会破坏 ordinary Home startup。
+F1-1 Canonical Subject Identity Substrate 已通过 PR #19 进入 `main`。canonical Silas `SubjectId` 已与 Session identity 分离；Home-native SQLite Subject registry 和 read-only Subject authority 已落地。Ordinary Home startup 继续只要求 Home datastore readiness，Subject-domain row 缺失或损坏在 Whole Mind authority boundary 内 fail closed，不会破坏 ordinary Home startup。
 
-F1-2 Runtime Gate + Typed Ingress Substrate 已完成实现与独立审查。它建立 server-side immutable runtime gate snapshot、由 capability + ingress scope 区分的 Off／Shadow／Active 最小 substrate，并在 Home Chat production route 的 Home persistence 前接入 pre-admission gate。Off 不参与 Mind；Shadow 仅允许 nondurable、noncanonical observation；F1-2 尚无 accepted authoritative Active capability，因此 Active fail closed。F1-2 未新增 migration、durable Shadow state、Raw Evidence、Scene、Attempt 或其他 F1-3+ capability；它不代表 formal Production Ingress 或完整 Subjective Runtime 已完成。
+F1-2 Runtime Gate + Typed Ingress Substrate 已通过 PR #20 进入 `main`。它建立 server-side immutable runtime gate snapshot、由 capability + ingress scope 区分的 Off／Shadow／Active 最小 substrate，并在 Home Chat production route 的 Home persistence 前接入 pre-admission gate。Off 不参与 Mind；Shadow 仅允许 nondurable、noncanonical observation；F1-2 尚无 accepted authoritative Active capability，因此 Active fail closed。F1-2 未新增 migration、durable Shadow state、Raw Evidence、Scene、Attempt 或其他 F1-3+ capability；它不代表 formal Production Ingress 或完整 Subjective Runtime 已完成。
+
+F1-3A1 Raw Evidence + Validity Canonical Substrate 已通过 PR #21 进入 `main`，建立 canonical Raw Evidence、source fingerprint、append-only validity events 与 current validity head。F1-3A2 Scoped Admission Obligation Substrate 已通过 PR #22 进入 `main`，建立 admission epoch、watermark、fence、pre-begin obligation、Home accepted batch reconciliation 与 A1/A2 atomic settlement。PR #22 合并后的 canonical `main` 为 `641dbfed633fd0b187864947f0b0ed80cd33cc46`。
+
+F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 个 HIGH 和 1 个 MEDIUM finding，全部在 PR #22 合并前完成修正与重新验证。A1/A2 当前仍是 substrate foundation，没有 production Active Raw Evidence admission；F1-2 对该能力的 Active 请求继续 fail closed。
 
 ## 下一步施工
 
-1. F1-2 之后先确定下一 F1 施工包。当前候选主线是 Raw Evidence + Validity，但必须先基于真实 `main` 和 F0 contract 完成 implementation planning 与 architecture review。
-2. F1-2 的 pre-begin `IngressGateEnvelope` 只证明 ingress attempt，禁止直接作为下一施工包的 Raw Evidence canonical admission boundary。后续 Raw Evidence 必须依据 Home 实际 acceptance／idempotency result 重新选择 admission seam，不在本文预先写死函数名、表名或 DDL。
-3. 不提前开始 Scene／Attempt、Subjective Commit、Cause／Budget、Action 或后续心理域。旧 Stage 3 线不恢复；Provider、Context、Budget、timeout／cancel／error／cost observability 继续按 Whole Mind 对应阶段实施。
+1. 立即进入 **D-1｜Stage 2D Encrypted Recovery Gate**；先完成真实 backup／encryption／offsite／restore／startup／authoritative readback 路径与独立 key recovery 证明，不把 2D 写成已完成。
+2. 2D 通过后实施 **F1-3B｜Scoped Accepted-Occurrence Admission**，只接 canonical default Home Session 的 `/turns` submit Mori `text/link` accepted occurrence，并使用 A2 obligation 与 A1/A2 atomic settlement；不做历史扫描、backfill 或其他 ingress 扩张。
+3. 其后冻结的 F1 施工顺序为：**F1-4｜Validity Lineage + Dependency + Cause Integrity**、**F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
 4. 旧 `localStorage` 记录导入与附件能力继续后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 Raw Evidence、provenance 与 canonical identity 边界。
 5. 在 F1 稳定推进后定义明确的 `Move-in Gate`：优先形成安全、可恢复、具备必要基础能力的可入住 Home/Mind，而不是等待 F1–F6 与全部产品愿望完成后再首次迁入日常使用。
 
-2D 加密异地备份与完整恢复不阻塞 F1 contract、feature flag 和 shadow mode，但在 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据前是硬门禁。它覆盖届时已经启用的 authoritative durable data；附件尚未启用时不构成前置，将来正式启用后再纳入一致恢复点。
+2D 加密异地备份与完整恢复不阻塞 F1 contract、feature flag 和 shadow mode，但在 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据前是硬门禁。加密异地备份不得把自身解密 root key 打包在受保护数据中；key recovery 必须独立可证，环境／runtime secrets 使用自己的受控恢复路径。2D 可在 production private Raw Evidence admission 前使用受控 authoritative test dataset，但必须走真实 backup／encryption／offsite／restore／startup／readback 路径。2D 是累计门禁：每个后来启用的 durable authority class 都必须在 Active 前进入 recovery set；附件将来正式启用后也必须纳入一致恢复点。
+
+F1-8 建立 `ActionId`、`OutboxId`、`OutcomeId` 及其 canonical owner boundary，并承载 idempotency／freshness、cancellation handoff、remote evidence、`unknown`／reconciliation 与 provisional constraint 的单一 reality-safety foundation。F5 不创建第二套 Action／Outcome owner 或 identity；F5 后续提供 Agency semantics、action selection、concrete Capability runtime、capability-specific execution 与 Background Life behavior，并复用 F1 的 canonical Action／Outbox／Outcome authorities。Satisfaction／Attribution 是独立 subjective interpretation，不由 provider 或 Outcome 写入。
+
+F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake policy 仍属后续实现。F1 只提供 `ContextSlot`、`RecallPermission` 与 authority-critical-minimum seam，F2 负责真实 Recall 和 Current Context assembly。Goal／Commitment／Ongoing Thread 不属于 F1，本轮不为它们新指定精确后续阶段。真实 model／provider production integration 不是 F1 完成条件；F1 只建立安全 typed ports 与 authority／transaction／recovery boundary。
 
 ## 最近完成
 
@@ -77,13 +85,15 @@ F1-2 Runtime Gate + Typed Ingress Substrate 已完成实现与独立审查。它
 - 2026-09-11：PR #16 合并完成 Whole Mind 路线重对齐，冻结 Home 第一阶段停靠点与 F0–F6 施工主线。
 - 2026-09-12：PR #17 合并 Whole Mind F0 六份 Implementation Contract；F0 正式完成，`main` 进入 F1 施工基线 `fc4957268a2260c538d40e690045c47d99dc11a2`。
 - 2026-09-13：F1-1 Canonical Subject Identity Substrate 经 PR #19 合并进入 `main`。
-- 2026-09-13：完成 F1-2 Runtime Gate + Typed Ingress Substrate，实现 immutable scoped runtime gate、pre-admission typed gate material、Off／Shadow isolation 与 unsupported Active fail-closed；通过 159 条 backend regression 和独立代码审查。
+- 2026-09-13：F1-2 Runtime Gate + Typed Ingress Substrate 经 PR #20 合并进入 `main`，实现 immutable scoped runtime gate、pre-admission typed gate material、Off／Shadow isolation 与 unsupported Active fail-closed。
+- 2026-09-14：F1-3A1 Raw Evidence + Validity Canonical Substrate 经 PR #21 合并进入 `main`。
+- 2026-09-15：F1-3A2 Scoped Admission Obligation Substrate 经 PR #22 合并进入 `main`；合并前完成独立 GPT-6 foundation red-team，接受的 1 BLOCKER、2 HIGH、1 MEDIUM finding 全部修正并重新验证。
 
 ## 正在进行
 
 - 阶段 0–2B-3B 已完成；服务端是正式消息、turn、版本、分页、动作与搜索权威。
-- Whole Mind F0、F1-1 Canonical Subject Identity Substrate 与 F1-2 Runtime Gate + Typed Ingress Substrate 已完成。
-- 下一步进入下一 F1 package 的施工前 planning 与 architecture review；候选主线 Raw Evidence + Validity 尚未开始施工。
+- Whole Mind F0、F1-1、F1-2、F1-3A1 与 F1-3A2 已完成并合入 `main`；A1/A2 仍为 substrate foundation，没有 production Active Raw Evidence admission。
+- 下一步为 D-1 Stage 2D Encrypted Recovery Gate；通过后再进入 F1-3B Scoped Accepted-Occurrence Admission，随后按已冻结的 F1-4 至 F1-9 顺序施工。
 - Home 产品功能流水线继续停靠；当前优先完成可入住 Mind/Home 的承重基础，而不是恢复旧 2C 线性流水线。
 - 旧 Stage 3 线不恢复；Move-in Gate、2D durable-state hard gate 和既有施工／资源治理继续有效。
 - 旧数据导入、附件、真实模型、生产部署、认证、主动消息与推送均未开始。
@@ -102,6 +112,8 @@ F1-2 Runtime Gate + Typed Ingress Substrate 已完成实现与独立审查。它
 - 显式 SQLite schema 升级、校验值保护、并发迁移锁和默认会话初始化
 - canonical Silas `SubjectId`、Home-native SQLite Subject registry 和 read-only Subject authority
 - server-side immutable scoped runtime gate、Home Chat pre-admission gate 与 nondurable Shadow observation substrate
+- canonical Raw Evidence、source fingerprint、validity event/current-head substrate（尚无 production Active admission）
+- admission epoch、watermark、fence、pre-begin obligation 与 reconciliation/atomic-settlement substrate（尚未接入 production route）
 - 最小会话/消息数据访问层
 - 固定 7 键的会话设置契约、默认值读取和逐键乐观版本更新
 - 同步设置 GET/PATCH API、稳定冲突错误与损坏数据失败关闭
@@ -139,7 +151,8 @@ F1-2 Runtime Gate + Typed Ingress Substrate 已完成实现与独立审查。它
 - 阶段 2B-2 的 7 项白名单会话设置
 - 后续独立阶段加入的附件元数据与受控存储引用
 - schema 迁移记录；F1 将按 F0 contract 逐步加入 Home-native Whole Mind canonical state，未通过 acceptance 的 worktree 变更不计入当前 `main` 数据边界
-- canonical Silas Subject identity registry；后续 Whole Mind canonical state 仍须按 F0 contract 和各施工包 acceptance 独立进入
+- canonical Silas Subject identity registry
+- Raw Evidence、validity event/current head，以及 Evidence admission epoch/obligation canonical tables；这些表当前是 substrate authority，production Active Raw Evidence admission 尚未启用
 
 ### 继续留在浏览器
 
@@ -199,6 +212,8 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 | 2026-09-12 | PR #17 / Whole Mind F0 final acceptance | docs-only；6 files；+1199/-0；F0 independent review APPROVED；merge parents verified |
 | 2026-09-13 | F1-1 final acceptance | targeted 46/46；backend 134/134；Python compile 与 diff check 通过；independent final code review APPROVED；PR #19 merged |
 | 2026-09-13 | F1-2 final implementation acceptance | targeted 25/25；production-path regression 36/36；backend 159/159；Python compile 与 diff check 通过；independent code review APPROVED |
+| 2026-09-14 | F1-3A1 final acceptance | Raw Evidence／Validity authoritative SQLite substrate、并发／恢复与 independent code review 通过；PR #21 merged |
+| 2026-09-15 | F1-3A2 final acceptance | Admission epoch／obligation、A1/A2 atomic settlement、process crash/restart 与 foundation red-team remediation 通过；PR #22 merged |
 
 ## 已确定的原则
 
@@ -237,7 +252,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - Home 的产品与仓库 foundation 保持全项目地基；Whole Mind 使用 Home-native SQLite、canonical identity/repository/migration/authoritative sink，不建立第二事实中心。Mind 作为边界清晰的 subsystem 独立可测试、可调度，并为未来 process separation 保留接口；当前不拆 repo。
 - Whole Mind F0 六份 contract 已合入 `main`，其 identity/ownership、typed interface、transaction/recovery、flag/entry、acceptance 约束对 F1–F6 施工均为 normative；除非真实实现或生产证据证明某项 contract 不成立，否则不得为了施工方便静默弱化或重写。
 - Ombre、LMC、Tidal、AionsHome 等仅按已审定范围作为 donor/reference；Whole Mind Memory Core 是 Home-native，donor 不得建立第二事实中心。
-- 长期记忆、current cognition/motivation、Self/Person/Relationship、Agency/Action/Background Life 分别进入 F2–F5，Whole Mind 运行与运维呈现进入 F6；Home 部署、认证、语音等仍属于 Home 自身后续能力，不归 F6 所有。
+- F1 建立 canonical Action／Outbox／Outcome reality-safety foundation；F5 的 Agency semantics、action selection、concrete Capability 与 Background Life 复用该 foundation，不得创建第二套 Action／Outcome authority。长期记忆、current cognition/motivation、Self/Person/Relationship 与其他后续域继续按 F2–F5 边界实施，Whole Mind 运行与运维呈现进入 F6；Home 部署、认证、语音等仍属于 Home 自身后续能力，不归 F6 所有。
 
 ## 施工与资源治理
 
@@ -269,7 +284,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 图片、视频和自定义背景仍以 Data URL 保存，容易触及浏览器存储上限。
 - HTTP API 尚未暴露旧数据导入或附件接口；会话、消息、turn、动作、搜索和同步设置 API 已通过统一 Repository 接入前端。
 - authoritative SQLite data 与未来 Whole Mind 正式 durable state 的自动加密异地备份、真实 restore drill 尚未实现；附件尚未启用，不要求为了 2D 先实现，将来正式启用后必须纳入一致恢复点。
-- Whole Mind F0、F1-1 与 F1-2 已完成；formal Production Ingress、Raw Evidence、Scene／Attempt、Subjective Commit 及 F1 后续 runtime 尚未完成。2D 完成前不得让 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据。
+- Whole Mind F0、F1-1、F1-2、F1-3A1 与 F1-3A2 已完成；A1/A2 仍为 substrate，production Active Raw Evidence admission、Scene／Attempt、Subjective Commit 及 F1 后续 runtime 尚未完成。2D 真实加密异地 backup／restore drill 尚未完成；在其通过前不得让 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据。
 - 没有真实身份认证、真实模型、长期记忆、主动消息、推送或语音。
 - 没有 CI、脱敏结构化日志和面向用户的正式错误提示；本地受支持 Uvicorn 启动方式已关闭访问日志，未来代理与部署仍需保证不记录含搜索词的查询字符串。
 - 当前版本不能公开部署，也不能承载正式私人聊天数据。
@@ -297,7 +312,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 ### Whole Mind｜当前施工主线
 
 - F0：Implementation Contract（已完成，PR #17）
-- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2 已完成，下一施工包待 planning／architecture review）
+- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2 已完成；下一步为 D-1 Stage 2D，随后 F1-3B 与已冻结的 F1-4 至 F1-9）
 - F2：Memory + Recall + Current Context
 - F3：Current Cognition / Motivation
 - F4：Self / Person / Relationship + maturation
