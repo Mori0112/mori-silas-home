@@ -73,17 +73,18 @@
 
 - 2D 必须覆盖届时所有已经启用的 authoritative durable data，并定期生成加密异地备份、实际演练恢复到新环境。
 - SQLite 与 Whole Mind 正式 durable state 在正式启用前必须纳入加密异地备份和真实 restore drill；附件尚未启用时，不要求为了完成 2D 先实现附件。
+- 加密备份不得把自身解密 root key 打包在受保护数据中；key recovery 必须独立可证，环境／runtime secrets 使用自己的受控恢复路径。production private Raw Evidence admission 前可以使用受控 authoritative test dataset，但必须走真实 backup／encryption／offsite／restore／startup／readback 路径。
 - 将来附件正式启用后，附件必须纳入一致恢复点。
-- 2D 不阻塞 Whole Mind F0/F1 的 contract、feature flag 与 shadow mode 施工；但在 Whole Mind 开始承载不可丢失的正式长期 durable subjective state 或正式私人数据前，必须作为硬门禁完成。
+- 2D 不阻塞 Whole Mind F0/F1 的 contract、feature flag 与 shadow mode 施工；但在 Whole Mind 开始承载不可丢失的正式长期 durable subjective state 或正式私人数据前，必须作为硬门禁完成。此门禁是累计的：后来新增的 durable authority class 必须在 Active 前进入 recovery set 并取得恢复证据。
 
 ## Whole Mind｜下一施工主线
 
-- **F0｜Implementation Contract**：下一施工包；先把边界、权威、写路径、feature flag、shadow mode 与验收固定为可实施契约。
-- **F1｜Reality + Subjective Runtime**：在 Home canonical reality 上建立主体运行时边界，沿用 Home-native canonical identity，不另建 Raw Evidence 或 Action/Outcome 第二事实中心。
+- **F0｜Implementation Contract**：已完成；已固定边界、权威、写路径、feature flag、shadow mode 与验收契约。
+- **F1｜Reality + Subjective Runtime**：在 Home canonical reality 上建立主体运行时边界，沿用 Home-native canonical identity，不另建 Raw Evidence 或 Action/Outcome 第二事实中心。F1 包含 F0 所需的 canonical `ActionId`／`OutboxId`／`OutcomeId` owner boundary，以及 idempotency、freshness、cancellation handoff、remote evidence、`unknown`／reconciliation 和 provisional constraint reality-safety substrate；它不实现 Agency behavior、action selection 或 concrete Capability behavior。
 - **F2｜Memory + Recall + Current Context**：实现 Home-native Memory Core、召回与当前上下文投影；长期记忆不能替代或删除原始证据。
-- **F3｜Current Cognition / Motivation**：承载当前 cognition、emotion、desire/drive、goal、attention 与受约束的动机过程。
+- **F3｜Current Cognition / Motivation**：承载当前 cognition、emotion、desire/drive、attention 与受约束的动机过程。
 - **F4｜Self / Person / Relationship + maturation**：承载 Self、Person、Relationship 及有来源、有版本、可复核的成熟与成长。
-- **F5｜Agency / Action / Background Life**：承载主动性、Action、主动消息与可控的 background life；保留拒绝、休息、安静与不行动等合法结果。
+- **F5｜Agency / Action / Background Life**：在复用 F1 canonical Action／Outbox／Outcome reality-safety foundation 的前提下，承载 Agency semantics、action selection、concrete Capability behavior、capability-specific execution 与 Background／Wake behavior；保留拒绝、休息、安静与不行动等合法结果。F5 不得创建第二套 Action／Outcome identity 或 authority。
 - **F6｜Life View / Ops**：承载 Life View、review/trace、Mind 相关 migration 与 backup/restore hooks、地层/时间线等可视化、Engineering View 与生活界面的分离，以及 Whole Mind 自身的运行观测与运维边界。
 
 原 Stage 3 不再作为独立的旧式线性“真实聊天”阶段。Provider、Context、Budget、timeout/cancel/error/cost observability 归入 Whole Mind runtime 及对应实施阶段；在相应契约与安全边界完成前，不连接真实模型。
