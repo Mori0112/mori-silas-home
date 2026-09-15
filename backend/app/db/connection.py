@@ -202,4 +202,9 @@ def immediate_transaction(connection: sqlite3.Connection) -> Iterator[None]:
         raise
     else:
         if owns_transaction and connection.in_transaction:
-            connection.commit()
+            try:
+                connection.commit()
+            except Exception:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
