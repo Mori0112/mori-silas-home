@@ -1,0 +1,3789 @@
+diff --git a/backend/app/db/message_authority.py b/backend/app/db/message_authority.py
+index 941d8d7fc9a31e11c72e80ebb834e94022cb02ea..a0e0095d19021917411305a64e4f5c870c7eb903 100644
+--- a/backend/app/db/message_authority.py
++++ b/backend/app/db/message_authority.py
+@@ -7,7 +7,12 @@ from dataclasses import dataclass
+ from typing import Any, Mapping, Sequence
+ 
+ from .connection import immediate_transaction
+-from .repositories import MessageRecord, MessageRepository, _message_from_row
++from .repositories import (
++    HomeAuthorityInvariantError,
++    MessageRecord,
++    MessageRepository,
++    _message_from_row,
++)
+ 
+ 
+ TURN_ATTEMPT_TTL_MS = 30_000
+@@ -124,6 +129,131 @@ class TurnRepository:
+     def __init__(self, connection: sqlite3.Connection) -> None:
+         self.connection = connection
+ 
++    def audit_recovery_state(self) -> tuple[TurnSnapshot, ...]:
++        """Read and validate every canonical Turn and its owned batches."""
++        rows = self.connection.execute(
++            "SELECT * FROM turns ORDER BY created_at_ms ASC, id ASC"
++        ).fetchall()
++        snapshots: list[TurnSnapshot] = []
++        for row in rows:
++            turn = _turn_from_row(row)
++            if not self._is_recovery_row_valid(row, turn):
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Turn state is invalid."
++                )
++            snapshot = self._snapshot_from_row(row)
++            if any(
++                message.session_id != turn.session_id
++                or message.turn_id != turn.id
++                or message.role != expected_role
++                for expected_role, messages in (
++                    ("mori", snapshot.mori_messages),
++                    ("silas", snapshot.silas_messages),
++                )
++                for message in messages
++            ):
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Turn batch ownership is invalid."
++                )
++            unexpected = self.connection.execute(
++                """
++                SELECT 1 FROM messages
++                WHERE turn_id = ? AND role NOT IN ('mori', 'silas')
++                LIMIT 1
++                """,
++                (turn.id,),
++            ).fetchone()
++            if unexpected is not None:
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Turn contains an unsupported message role."
++                )
++            snapshots.append(snapshot)
++        return tuple(snapshots)
++
++    @staticmethod
++    def _is_recovery_row_valid(row: sqlite3.Row, turn: TurnRecord) -> bool:
++        optional_text = (
++            turn.regenerate_from_message_id,
++            turn.replaces_turn_id,
++            turn.error_code,
++        )
++        if (
++            type(turn.id) is not str
++            or not turn.id
++            or type(turn.session_id) is not str
++            or not turn.session_id
++            or type(turn.client_turn_id) is not str
++            or not turn.client_turn_id
++            or any(value is not None and type(value) is not str for value in optional_text)
++            or turn.kind not in ("submit", "regenerate")
++            or turn.status not in ("pending", "completed", "failed", "canceled")
++            or type(row["request_hash"]) is not str
++            or len(row["request_hash"]) != 64
++            or any(character not in "0123456789abcdef" for character in row["request_hash"])
++            or type(turn.attempt_no) is not int
++            or turn.attempt_no < 1
++            or type(turn.created_at_ms) is not int
++            or type(turn.updated_at_ms) is not int
++            or turn.created_at_ms < 0
++            or turn.updated_at_ms < turn.created_at_ms
++        ):
++            return False
++        for value in (
++            turn.attempt_started_at_ms,
++            turn.attempt_expires_at_ms,
++            turn.completed_at_ms,
++            turn.failed_at_ms,
++            turn.canceled_at_ms,
++        ):
++            if value is not None and (type(value) is not int or value < 0):
++                return False
++        if turn.kind == "submit":
++            if any(
++                value is not None
++                for value in (
++                    turn.regenerate_from_message_id,
++                    turn.expected_message_version,
++                    turn.replaces_turn_id,
++                )
++            ):
++                return False
++        elif (
++            turn.regenerate_from_message_id is None
++            or type(turn.expected_message_version) is not int
++            or turn.expected_message_version < 1
++            or turn.replaces_turn_id is None
++        ):
++            return False
++        if turn.status == "pending":
++            return (
++                turn.error_code is None
++                and turn.attempt_started_at_ms is not None
++                and turn.attempt_expires_at_ms is not None
++                and turn.completed_at_ms is None
++                and turn.failed_at_ms is None
++                and turn.canceled_at_ms is None
++            )
++        if turn.status == "completed":
++            return (
++                turn.error_code is None
++                and turn.completed_at_ms is not None
++                and turn.failed_at_ms is None
++                and turn.canceled_at_ms is None
++            )
++        if turn.status == "failed":
++            return (
++                turn.error_code is not None
++                and turn.completed_at_ms is None
++                and turn.failed_at_ms is not None
++                and turn.canceled_at_ms is None
++            )
++        return (
++            turn.error_code is None
++            and turn.completed_at_ms is None
++            and turn.failed_at_ms is None
++            and turn.canceled_at_ms is not None
++        )
++
+     def _row(self, session_id: str, client_turn_id: str) -> sqlite3.Row | None:
+         return self.connection.execute(
+             """
+diff --git a/backend/app/db/repositories.py b/backend/app/db/repositories.py
+index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d546b741f4 100644
+--- a/backend/app/db/repositories.py
++++ b/backend/app/db/repositories.py
+@@ -56,6 +56,10 @@ class MessageStateNotActionableError(ValueError):
+     """Raised when a message cannot perform the requested action."""
+ 
+ 
++class HomeAuthorityInvariantError(RuntimeError):
++    """Raised when persisted Home authority state cannot be trusted."""
++
++
+ @dataclass(frozen=True)
+ class SessionRecord:
+     id: str
+@@ -274,11 +278,82 @@ class SessionRepository:
+         ).fetchall()
+         return tuple(_session_from_row(row) for row in rows)
+ 
++    def audit_recovery_state(self) -> tuple[SessionRecord, ...]:
++        """Read and validate every canonical Session for recovery."""
++        rows = self.connection.execute(
++            "SELECT * FROM sessions ORDER BY created_at_ms ASC, id ASC"
++        ).fetchall()
++        records: list[SessionRecord] = []
++        for row in rows:
++            record = _session_from_row(row)
++            if (
++                type(record.id) is not str
++                or not record.id
++                or type(record.kind) is not str
++                or not record.kind
++                or type(record.title) is not str
++                or type(record.created_at_ms) is not int
++                or type(record.updated_at_ms) is not int
++                or record.created_at_ms < 0
++                or record.updated_at_ms < record.created_at_ms
++                or (
++                    record.last_message_at_ms is not None
++                    and record.updated_at_ms < record.last_message_at_ms
++                )
++                or (
++                    record.last_message_at_ms is not None
++                    and (
++                        type(record.last_message_at_ms) is not int
++                        or record.last_message_at_ms < 0
++                    )
++                )
++                or (
++                    record.archived_at_ms is not None
++                    and (
++                        type(record.archived_at_ms) is not int
++                        or record.archived_at_ms < record.created_at_ms
++                    )
++                )
++            ):
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Session state is invalid."
++                )
++            highest = self.connection.execute(
++                "SELECT MAX(created_at_ms) FROM messages WHERE session_id = ?",
++                (record.id,),
++            ).fetchone()[0]
++            if record.last_message_at_ms != highest:
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Session timeline head is inconsistent."
++                )
++            records.append(record)
++        return tuple(records)
++
+ 
+ class SettingRepository:
+     def __init__(self, connection: sqlite3.Connection) -> None:
+         self.connection = connection
+ 
++    def audit_recovery_state(self) -> tuple[SettingRecord, ...]:
++        """Read and validate every persisted synchronized setting."""
++        rows = self.connection.execute(
++            "SELECT * FROM session_settings ORDER BY session_id ASC, key ASC"
++        ).fetchall()
++        records: list[SettingRecord] = []
++        for row in rows:
++            try:
++                record = _setting_from_row(row)
++            except (TypeError, ValueError) as error:
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home setting state is invalid."
++                ) from error
++            if type(record.session_id) is not str or not record.session_id:
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home setting owner is invalid."
++                )
++            records.append(record)
++        return tuple(records)
++
+     def list_for_session(self, session_id: str) -> tuple[SettingRecord, ...]:
+         placeholders = ", ".join("?" for _ in SETTING_KEYS)
+         rows = self.connection.execute(
+@@ -407,6 +482,87 @@ class MessageRepository:
+     def __init__(self, connection: sqlite3.Connection) -> None:
+         self.connection = connection
+ 
++    def audit_recovery_state(self) -> tuple[MessageRecord, ...]:
++        """Read and validate every canonical Home Message for recovery."""
++        rows = self.connection.execute(
++            "SELECT * FROM messages ORDER BY created_at_ms ASC, id ASC"
++        ).fetchall()
++        records: list[MessageRecord] = []
++        for row in rows:
++            try:
++                record = _message_from_row(row)
++            except (TypeError, ValueError, json.JSONDecodeError) as error:
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Message state is invalid."
++                ) from error
++            if not self._is_recovery_record_valid(record):
++                raise HomeAuthorityInvariantError(
++                    "Persisted Home Message state is invalid."
++                )
++            if record.reply_to_id is not None:
++                reply = self.connection.execute(
++                    "SELECT session_id FROM messages WHERE id = ?",
++                    (record.reply_to_id,),
++                ).fetchone()
++                if reply is None or reply["session_id"] != record.session_id:
++                    raise HomeAuthorityInvariantError(
++                        "Persisted Home Message reply ownership is invalid."
++                    )
++            if record.turn_id is not None:
++                turn = self.connection.execute(
++                    "SELECT session_id FROM turns WHERE id = ?",
++                    (record.turn_id,),
++                ).fetchone()
++                if turn is None or turn["session_id"] != record.session_id:
++                    raise HomeAuthorityInvariantError(
++                        "Persisted Home Message turn ownership is invalid."
++                    )
++            records.append(record)
++        return tuple(records)
++
++    @staticmethod
++    def _is_recovery_record_valid(record: MessageRecord) -> bool:
++        optional_text = (
++            record.client_id,
++            record.reply_to_id,
++            record.group_id,
++            record.original_content,
++            record.delete_reason,
++            record.turn_id,
++        )
++        if (
++            type(record.id) is not str
++            or not record.id
++            or type(record.session_id) is not str
++            or not record.session_id
++            or any(value is not None and type(value) is not str for value in optional_text)
++            or record.role not in ("mori", "silas", "system")
++            or record.type
++            not in ("text", "image", "video", "file", "link", "nudge", "recall")
++            or record.status not in ("sending", "sent", "failed", "recalled")
++            or type(record.content) is not str
++            or type(record.metadata) is not dict
++            or type(record.is_favorite) is not bool
++            or type(record.created_at_ms) is not int
++            or type(record.updated_at_ms) is not int
++            or record.created_at_ms < 0
++            or record.updated_at_ms < record.created_at_ms
++            or type(record.version) is not int
++            or record.version < 1
++        ):
++            return False
++        for value in (record.recalled_at_ms, record.deleted_at_ms):
++            if value is not None and (type(value) is not int or value < record.created_at_ms):
++                return False
++        if (record.deleted_at_ms is None) != (record.delete_reason is None):
++            return False
++        if record.recalled_at_ms is None:
++            if record.status == "recalled":
++                return False
++        elif record.status != "recalled" or record.original_content is None:
++            return False
++        return True
++
+     def create(
+         self,
+         *,
+diff --git a/backend/app/recovery/__init__.py b/backend/app/recovery/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed3f1250dd6416cf5ca425ececa0537463774a27
+--- /dev/null
++++ b/backend/app/recovery/__init__.py
+@@ -0,0 +1,20 @@
++"""Home-native Stage 2D local recovery substrate."""
++
++from .audit import RecoveryAuditSummary, audit_database
++from .service import (
++    BackupResult,
++    RestoreResult,
++    cleanup_stale_staging,
++    create_encrypted_backup,
++    restore_encrypted_backup,
++)
++
++__all__ = [
++    "BackupResult",
++    "RecoveryAuditSummary",
++    "RestoreResult",
++    "audit_database",
++    "cleanup_stale_staging",
++    "create_encrypted_backup",
++    "restore_encrypted_backup",
++]
+diff --git a/backend/app/recovery/__main__.py b/backend/app/recovery/__main__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..faaa63bdedf3b4bde981e3c529d0704590687d3f
+--- /dev/null
++++ b/backend/app/recovery/__main__.py
+@@ -0,0 +1,4 @@
++from .cli import main
++
++
++raise SystemExit(main())
+diff --git a/backend/app/recovery/age_tool.py b/backend/app/recovery/age_tool.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bcfc86de12
+--- /dev/null
++++ b/backend/app/recovery/age_tool.py
+@@ -0,0 +1,322 @@
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import re
++import subprocess
++import tarfile
++import zipfile
++from dataclasses import dataclass
++from pathlib import Path
++from typing import BinaryIO, Sequence
++
++from .contracts import (
++    AGE_TOOL_VERSION,
++    RECOVERY_TOOL_LOCK_CONTRACT_VERSION,
++    RECOVERY_TOOL_VERIFICATION_CONTRACT_VERSION,
++    RecoveryContractError,
++    canonical_json_bytes,
++)
++
++
++_PQ_RECIPIENT = re.compile(r"^age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1,4090}$")
++_ARTIFACT_NAME = re.compile(
++    r"^age-v[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+\.(?:tar\.gz|zip)$"
++)
++
++
++class AgeToolError(RuntimeError):
++    """Raised when verified age tooling or an age operation fails."""
++
++
++@dataclass(frozen=True, slots=True)
++class AgeToolArtifact:
++    platform: str
++    name: str
++    sha256: str
++    proof_sha256: str
++
++
++@dataclass(frozen=True, slots=True)
++class AgeToolLock:
++    version: str
++    artifacts: tuple[AgeToolArtifact, ...]
++
++
++@dataclass(frozen=True, slots=True, init=False)
++class VerifiedAgeTool:
++    """Opaque evidence that an executable matches a locked official archive."""
++
++    binary_path: Path
++    platform: str
++    artifact_name: str
++    artifact_sha256: str
++    proof_sha256: str
++    executable_sha256: str
++    version: str
++
++    @classmethod
++    def _from_verification(
++        cls,
++        *,
++        binary_path: Path,
++        artifact: AgeToolArtifact,
++        executable_sha256: str,
++    ) -> VerifiedAgeTool:
++        instance = object.__new__(cls)
++        object.__setattr__(instance, "binary_path", binary_path)
++        object.__setattr__(instance, "platform", artifact.platform)
++        object.__setattr__(instance, "artifact_name", artifact.name)
++        object.__setattr__(instance, "artifact_sha256", artifact.sha256)
++        object.__setattr__(instance, "proof_sha256", artifact.proof_sha256)
++        object.__setattr__(instance, "executable_sha256", executable_sha256)
++        object.__setattr__(instance, "version", AGE_TOOL_VERSION)
++        return instance
++
++    def receipt_evidence(self) -> dict[str, str]:
++        return {
++            "artifact_name": self.artifact_name,
++            "artifact_sha256": self.artifact_sha256,
++            "contract_version": RECOVERY_TOOL_VERIFICATION_CONTRACT_VERSION,
++            "executable_sha256": self.executable_sha256,
++            "platform": self.platform,
++            "proof_sha256": self.proof_sha256,
++            "tool": "age",
++            "version": self.version,
++        }
++
++
++def validate_public_recipients(recipients: Sequence[str]) -> tuple[str, ...]:
++    if not recipients or len(recipients) > 8:
++        raise RecoveryContractError(
++            "At least one bounded age public recipient is required."
++        )
++    normalized: list[str] = []
++    for recipient in recipients:
++        if (
++            type(recipient) is not str
++            or len(recipient.encode("ascii", errors="ignore")) > 4096
++            or not _PQ_RECIPIENT.fullmatch(recipient)
++        ):
++            raise RecoveryContractError(
++                "Only native age post-quantum public recipients are accepted."
++            )
++        normalized.append(recipient)
++    if len(set(normalized)) != len(normalized):
++        raise RecoveryContractError("Duplicate age recipients are not allowed.")
++    return tuple(normalized)
++
++
++def load_tool_lock(path: Path) -> AgeToolLock:
++    try:
++        raw = path.read_bytes()
++        value = json.loads(raw.decode("utf-8"))
++        canonical = canonical_json_bytes(value)
++    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecoveryContractError) as error:
++        raise AgeToolError("Recovery tool lock is unavailable or malformed.") from error
++    if raw not in (canonical, canonical + b"\n"):
++        raise AgeToolError("Recovery tool lock is not canonically encoded.")
++    if type(value) is not dict or set(value) != {
++        "artifacts",
++        "contract_version",
++        "tool",
++        "version",
++    }:
++        raise AgeToolError("Recovery tool lock has an unexpected field set.")
++    if (
++        value["contract_version"] != RECOVERY_TOOL_LOCK_CONTRACT_VERSION
++        or value["tool"] != "age"
++        or value["version"] != AGE_TOOL_VERSION
++        or type(value["artifacts"]) is not list
++    ):
++        raise AgeToolError("Recovery tool lock contract is unsupported.")
++    artifacts: list[AgeToolArtifact] = []
++    platforms: set[str] = set()
++    for item in value["artifacts"]:
++        if type(item) is not dict or set(item) != {
++            "name",
++            "platform",
++            "proof_sha256",
++            "sha256",
++        }:
++            raise AgeToolError("Recovery tool lock artifact is malformed.")
++        platform = item["platform"]
++        name = item["name"]
++        if (
++            type(platform) is not str
++            or not platform
++            or platform in platforms
++            or type(name) is not str
++            or not _ARTIFACT_NAME.fullmatch(name)
++        ):
++            raise AgeToolError("Recovery tool lock artifact identity is invalid.")
++        artifacts.append(
++            AgeToolArtifact(
++                platform,
++                name,
++                _require_digest(item["sha256"]),
++                _require_digest(item["proof_sha256"]),
++            )
++        )
++        platforms.add(platform)
++    if not artifacts:
++        raise AgeToolError("Recovery tool lock has no artifacts.")
++    return AgeToolLock(value["version"], tuple(artifacts))
++
++
++def verify_age_tool_installation(
++    *,
++    lock_path: Path,
++    platform: str,
++    artifact_path: Path,
++    proof_path: Path,
++    age_binary: Path,
++) -> VerifiedAgeTool:
++    lock = load_tool_lock(lock_path)
++    artifact = next((item for item in lock.artifacts if item.platform == platform), None)
++    if artifact is None:
++        raise AgeToolError("Recovery tool platform is not present in the lock.")
++    if artifact_path.name != artifact.name:
++        raise AgeToolError("Downloaded age artifact name does not match the tool lock.")
++    if proof_path.name != f"{artifact.name}.proof":
++        raise AgeToolError("Downloaded age proof name does not match the tool lock.")
++    if _sha256_path(artifact_path) != artifact.sha256:
++        raise AgeToolError("Downloaded age artifact hash does not match the tool lock.")
++    if _sha256_path(proof_path) != artifact.proof_sha256:
++        raise AgeToolError("Downloaded age proof hash does not match the tool lock.")
++    expected_executable_digest = _archive_executable_digest(artifact_path, platform)
++    if not age_binary.is_file() or age_binary.is_symlink():
++        raise AgeToolError("Runtime age executable is not a regular file.")
++    executable_digest = _sha256_path(age_binary)
++    if executable_digest != expected_executable_digest:
++        raise AgeToolError(
++            "Runtime age executable does not match the verified official archive."
++        )
++    _verify_age_binary_version(age_binary)
++    return VerifiedAgeTool._from_verification(
++        binary_path=age_binary.resolve(),
++        artifact=artifact,
++        executable_sha256=executable_digest,
++    )
++
++
++def encrypt_with_age(
++    *,
++    age_tool: VerifiedAgeTool,
++    recipients: Sequence[str],
++    plaintext_path: Path,
++    ciphertext_path: Path,
++) -> None:
++    _require_current_verified_tool(age_tool)
++    public_recipients = validate_public_recipients(recipients)
++    command = [str(age_tool.binary_path), "--encrypt"]
++    for recipient in public_recipients:
++        command.extend(("--recipient", recipient))
++    command.extend(("--output", str(ciphertext_path), str(plaintext_path)))
++    _run(tuple(command))
++
++
++def decrypt_with_age(
++    *,
++    age_tool: VerifiedAgeTool,
++    identity_path: Path,
++    ciphertext_path: Path,
++    plaintext_path: Path,
++) -> None:
++    _require_current_verified_tool(age_tool)
++    if not identity_path.is_file() or identity_path.is_symlink():
++        raise AgeToolError("Restore identity must be an existing regular file.")
++    _run(
++        (
++            str(age_tool.binary_path),
++            "--decrypt",
++            "--identity",
++            str(identity_path),
++            "--output",
++            str(plaintext_path),
++            str(ciphertext_path),
++        )
++    )
++
++
++def _require_current_verified_tool(age_tool: VerifiedAgeTool) -> None:
++    if type(age_tool) is not VerifiedAgeTool:
++        raise TypeError("Recovery operations require VerifiedAgeTool evidence.")
++    if _sha256_path(age_tool.binary_path) != age_tool.executable_sha256:
++        raise AgeToolError("Verified runtime age executable changed after verification.")
++    _verify_age_binary_version(age_tool.binary_path)
++
++
++def _archive_executable_digest(artifact_path: Path, platform: str) -> str:
++    expected = "age/age.exe" if platform.startswith("windows-") else "age/age"
++    try:
++        if artifact_path.name.endswith(".zip"):
++            with zipfile.ZipFile(artifact_path, "r") as archive:
++                if archive.namelist().count(expected) != 1:
++                    raise AgeToolError("Official archive has an unexpected age member set.")
++                with archive.open(expected, "r") as source:
++                    return _sha256_stream(source)
++        with tarfile.open(artifact_path, "r:gz") as archive:
++            members = [member for member in archive.getmembers() if member.name == expected]
++            if len(members) != 1 or not members[0].isfile():
++                raise AgeToolError("Official archive has an unexpected age member set.")
++            source = archive.extractfile(members[0])
++            if source is None:
++                raise AgeToolError("Official archive age member is unreadable.")
++            with source:
++                return _sha256_stream(source)
++    except (OSError, zipfile.BadZipFile, tarfile.TarError) as error:
++        raise AgeToolError("Official age archive cannot be inspected.") from error
++
++
++def _verify_age_binary_version(age_binary: Path) -> None:
++    result = _run((str(age_binary), "--version"))
++    version_line = (result.stdout or result.stderr).strip().splitlines()
++    if not version_line or version_line[0].strip() not in (
++        AGE_TOOL_VERSION,
++        f"v{AGE_TOOL_VERSION}",
++    ):
++        raise AgeToolError("age executable version does not match the recovery lock.")
++
++
++def _sha256_path(path: Path) -> str:
++    try:
++        with path.open("rb") as source:
++            return _sha256_stream(source)
++    except OSError as error:
++        raise AgeToolError("Recovery tool evidence file is unavailable.") from error
++
++
++def _sha256_stream(source: BinaryIO) -> str:
++    digest = hashlib.sha256()
++    while chunk := source.read(1024 * 1024):
++        digest.update(chunk)
++    return digest.hexdigest()
++
++
++def _run(command: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
++    environment = os.environ.copy()
++    environment.pop("AGE_IDENTITIES", None)
++    environment.pop("AGE_PLUGIN", None)
++    try:
++        return subprocess.run(
++            command,
++            check=True,
++            capture_output=True,
++            text=True,
++            timeout=120,
++            env=environment,
++        )
++    except (OSError, subprocess.SubprocessError) as error:
++        raise AgeToolError("The verified age operation failed.") from error
++
++
++def _require_digest(value: object) -> str:
++    if (
++        type(value) is not str
++        or len(value) != 64
++        or any(character not in "0123456789abcdef" for character in value)
++    ):
++        raise AgeToolError("Recovery tool artifact digest is invalid.")
++    return value
+diff --git a/backend/app/recovery/archive.py b/backend/app/recovery/archive.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..395ba182cb305bb821074cf13c0be03307f2dffc
+--- /dev/null
++++ b/backend/app/recovery/archive.py
+@@ -0,0 +1,205 @@
++from __future__ import annotations
++
++import hashlib
++import shutil
++import stat
++import zipfile
++from dataclasses import dataclass
++from pathlib import Path, PurePosixPath
++
++from .contracts import (
++    DATABASE_MEMBER_NAME,
++    MANIFEST_MEMBER_NAME,
++    MAX_PRIVATE_MANIFEST_BYTES,
++    PrivateRecoveryManifest,
++    RecoveryContractError,
++)
++from .permissions import restrict_private_path
++
++
++MAX_DATABASE_BYTES = 8 * 1024 * 1024 * 1024
++MAX_TOTAL_UNCOMPRESSED_BYTES = MAX_DATABASE_BYTES + MAX_PRIVATE_MANIFEST_BYTES
++MAX_COMPRESSION_RATIO = 20
++_EXPECTED_MEMBERS = frozenset((MANIFEST_MEMBER_NAME, DATABASE_MEMBER_NAME))
++
++
++class RecoveryArchiveError(RuntimeError):
++    """Raised when a recovery envelope is unsafe or inconsistent."""
++
++
++@dataclass(frozen=True, slots=True)
++class ExtractedRecoveryEnvelope:
++    manifest: PrivateRecoveryManifest
++    database_path: Path
++
++
++def create_recovery_envelope(
++    *,
++    database_path: Path,
++    manifest: PrivateRecoveryManifest,
++    output_path: Path,
++) -> Path:
++    database_size = database_path.stat().st_size
++    if database_size != manifest.database_size_bytes or database_size > MAX_DATABASE_BYTES:
++        raise RecoveryArchiveError("Database size does not match the private manifest.")
++    output_path.parent.mkdir(parents=True, exist_ok=True)
++    with zipfile.ZipFile(
++        output_path,
++        "w",
++        compression=zipfile.ZIP_STORED,
++        allowZip64=True,
++    ) as archive:
++        _write_bytes(archive, MANIFEST_MEMBER_NAME, manifest.to_bytes())
++        _write_file(archive, DATABASE_MEMBER_NAME, database_path)
++    return output_path
++
++
++def inspect_recovery_envelope(envelope_path: Path) -> PrivateRecoveryManifest:
++    try:
++        with zipfile.ZipFile(envelope_path, "r") as archive:
++            members = _validated_members(archive)
++            raw_manifest = _read_bounded(
++                archive,
++                members[MANIFEST_MEMBER_NAME],
++                MAX_PRIVATE_MANIFEST_BYTES,
++            )
++            manifest = PrivateRecoveryManifest.parse(raw_manifest)
++            database = members[DATABASE_MEMBER_NAME]
++            if database.file_size != manifest.database_size_bytes:
++                raise RecoveryArchiveError(
++                    "Database member size does not match the private manifest."
++                )
++            return manifest
++    except (OSError, zipfile.BadZipFile, RecoveryContractError) as error:
++        if isinstance(error, RecoveryArchiveError):
++            raise
++        raise RecoveryArchiveError("Recovery envelope is invalid.") from error
++
++
++def extract_recovery_envelope(
++    *,
++    envelope_path: Path,
++    destination_directory: Path,
++) -> ExtractedRecoveryEnvelope:
++    destination_directory.mkdir(parents=False, exist_ok=False)
++    database_path = destination_directory / DATABASE_MEMBER_NAME
++    try:
++        with zipfile.ZipFile(envelope_path, "r") as archive:
++            members = _validated_members(archive)
++            raw_manifest = _read_bounded(
++                archive,
++                members[MANIFEST_MEMBER_NAME],
++                MAX_PRIVATE_MANIFEST_BYTES,
++            )
++            manifest = PrivateRecoveryManifest.parse(raw_manifest)
++            database_member = members[DATABASE_MEMBER_NAME]
++            if database_member.file_size != manifest.database_size_bytes:
++                raise RecoveryArchiveError(
++                    "Database member size does not match the private manifest."
++                )
++            digest = hashlib.sha256()
++            written = 0
++            with archive.open(database_member, "r") as source, database_path.open(
++                "xb"
++            ) as target:
++                while chunk := source.read(1024 * 1024):
++                    written += len(chunk)
++                    if written > MAX_DATABASE_BYTES:
++                        raise RecoveryArchiveError("Database member exceeds its size limit.")
++                    target.write(chunk)
++                    digest.update(chunk)
++            if (
++                written != manifest.database_size_bytes
++                or digest.hexdigest() != manifest.database_sha256
++            ):
++                raise RecoveryArchiveError(
++                    "Database member does not match the private manifest digest."
++                )
++        restrict_private_path(database_path, directory=False)
++        return ExtractedRecoveryEnvelope(manifest, database_path)
++    except Exception:
++        shutil.rmtree(destination_directory, ignore_errors=True)
++        raise
++
++
++def _validated_members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
++    members: dict[str, zipfile.ZipInfo] = {}
++    total_size = 0
++    for member in archive.infolist():
++        name = member.filename
++        _validate_member_name(name)
++        if name in members:
++            raise RecoveryArchiveError("Recovery envelope contains duplicate members.")
++        if _is_symlink(member) or member.is_dir():
++            raise RecoveryArchiveError("Recovery envelope contains a non-regular member.")
++        unix_mode = (member.external_attr >> 16) & 0xFFFF
++        unix_file_type = stat.S_IFMT(unix_mode)
++        if member.create_system == 3 and unix_file_type not in (0, stat.S_IFREG):
++            raise RecoveryArchiveError("Recovery envelope contains a non-regular member.")
++        if member.flag_bits & 0x1:
++            raise RecoveryArchiveError("Nested ZIP encryption is unsupported.")
++        if member.compress_type != zipfile.ZIP_STORED:
++            if member.compress_size == 0 or (
++                member.file_size > member.compress_size * MAX_COMPRESSION_RATIO
++            ):
++                raise RecoveryArchiveError("Recovery envelope compression ratio is unsafe.")
++            raise RecoveryArchiveError("Compressed recovery envelope members are unsupported.")
++        maximum = (
++            MAX_PRIVATE_MANIFEST_BYTES
++            if name == MANIFEST_MEMBER_NAME
++            else MAX_DATABASE_BYTES
++        )
++        if member.file_size < 0 or member.file_size > maximum:
++            raise RecoveryArchiveError("Recovery envelope member exceeds its size limit.")
++        total_size += member.file_size
++        if total_size > MAX_TOTAL_UNCOMPRESSED_BYTES:
++            raise RecoveryArchiveError("Recovery envelope exceeds its total size limit.")
++        members[name] = member
++    if set(members) != _EXPECTED_MEMBERS:
++        raise RecoveryArchiveError("Recovery envelope member set is not exact.")
++    return members
++
++
++def _validate_member_name(name: str) -> None:
++    if not name or "\x00" in name or "\\" in name:
++        raise RecoveryArchiveError("Recovery envelope member path is unsafe.")
++    path = PurePosixPath(name)
++    if (
++        path.is_absolute()
++        or len(path.parts) != 1
++        or path.parts[0] in (".", "..")
++        or ":" in path.parts[0]
++        or name not in _EXPECTED_MEMBERS
++    ):
++        raise RecoveryArchiveError("Recovery envelope member path is unsafe.")
++
++
++def _is_symlink(member: zipfile.ZipInfo) -> bool:
++    mode = (member.external_attr >> 16) & 0xFFFF
++    return stat.S_IFMT(mode) == stat.S_IFLNK
++
++
++def _read_bounded(archive: zipfile.ZipFile, member: zipfile.ZipInfo, limit: int) -> bytes:
++    with archive.open(member, "r") as source:
++        raw = source.read(limit + 1)
++    if len(raw) > limit:
++        raise RecoveryArchiveError("Recovery envelope member exceeds its size limit.")
++    return raw
++
++
++def _write_bytes(archive: zipfile.ZipFile, name: str, value: bytes) -> None:
++    info = zipfile.ZipInfo(name)
++    info.create_system = 3
++    info.compress_type = zipfile.ZIP_STORED
++    info.external_attr = (stat.S_IFREG | 0o600) << 16
++    archive.writestr(info, value)
++
++
++def _write_file(archive: zipfile.ZipFile, name: str, path: Path) -> None:
++    info = zipfile.ZipInfo(name)
++    info.create_system = 3
++    info.compress_type = zipfile.ZIP_STORED
++    info.external_attr = (stat.S_IFREG | 0o600) << 16
++    with archive.open(info, "w", force_zip64=True) as target, path.open("rb") as source:
++        while chunk := source.read(1024 * 1024):
++            target.write(chunk)
+diff --git a/backend/app/recovery/audit.py b/backend/app/recovery/audit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e4967462f30
+--- /dev/null
++++ b/backend/app/recovery/audit.py
+@@ -0,0 +1,81 @@
++from __future__ import annotations
++
++import sqlite3
++from dataclasses import dataclass
++from pathlib import Path
++
++from ..api.database import validate_datastore
++from ..db.connection import connect_existing_database
++from ..db.message_authority import TurnRepository
++from ..db.migrator import load_migrations, validate_database
++from ..db.repositories import MessageRepository, SessionRepository, SettingRepository
++from ..whole_mind.evidence_admission_repository import EvidenceAdmissionRepository
++from ..whole_mind.identity import SubjectIdentityRepository
++from ..whole_mind.raw_evidence_repository import RawEvidenceRepository
++from .contracts import MigrationManifestEntry, RECOVERY_CLASS_NAMES
++
++
++class RecoveryAuditError(RuntimeError):
++    """Raised when an authoritative recovery set cannot be trusted."""
++
++
++@dataclass(frozen=True, slots=True)
++class RecoveryAuditSummary:
++    migrations: tuple[MigrationManifestEntry, ...]
++    recovery_counts: tuple[tuple[str, int], ...]
++
++    @property
++    def counts(self) -> dict[str, int]:
++        return dict(self.recovery_counts)
++
++
++def audit_database(database_path: str | Path) -> RecoveryAuditSummary:
++    path = Path(database_path)
++    try:
++        validate_database(path)
++        connection = connect_existing_database(path, read_only=True)
++        try:
++            integrity_rows = tuple(row[0] for row in connection.execute("PRAGMA integrity_check"))
++            if integrity_rows != ("ok",):
++                raise RecoveryAuditError("SQLite integrity_check did not pass.")
++            foreign_key_rows = connection.execute("PRAGMA foreign_key_check").fetchall()
++            if foreign_key_rows:
++                raise RecoveryAuditError("SQLite foreign_key_check did not pass.")
++
++            sessions = SessionRepository(connection).audit_recovery_state()
++            messages = MessageRepository(connection).audit_recovery_state()
++            settings = SettingRepository(connection).audit_recovery_state()
++            turns = TurnRepository(connection).audit_recovery_state()
++            subjects = SubjectIdentityRepository(connection).audit_recovery_state()
++            evidence, validity_events = RawEvidenceRepository(
++                connection
++            ).audit_recovery_state()
++            epochs, obligations = EvidenceAdmissionRepository(
++                connection
++            ).audit_recovery_state()
++        finally:
++            connection.close()
++        validate_datastore(path)
++    except RecoveryAuditError:
++        raise
++    except (FileNotFoundError, ValueError, RuntimeError, sqlite3.DatabaseError) as error:
++        raise RecoveryAuditError("Authoritative recovery-set validation failed.") from error
++
++    counts = {
++        "home_sessions": len(sessions),
++        "home_messages": len(messages),
++        "home_session_settings": len(settings),
++        "home_turns": len(turns),
++        "whole_mind_subjects": len(subjects),
++        "whole_mind_raw_evidence": len(evidence),
++        "whole_mind_validity_events": len(validity_events),
++        "whole_mind_admission_epochs": len(epochs),
++        "whole_mind_admission_obligations": len(obligations),
++    }
++    if tuple(counts) != RECOVERY_CLASS_NAMES:
++        raise AssertionError("Recovery-set count order drifted from its contract.")
++    migrations = tuple(
++        MigrationManifestEntry(item.version, item.name, item.checksum)
++        for item in load_migrations()
++    )
++    return RecoveryAuditSummary(migrations, tuple(counts.items()))
+diff --git a/backend/app/recovery/cli.py b/backend/app/recovery/cli.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..4b5247b35d683e7ae7110eb856f6d3a961961cbb
+--- /dev/null
++++ b/backend/app/recovery/cli.py
+@@ -0,0 +1,109 @@
++from __future__ import annotations
++
++import argparse
++import json
++from pathlib import Path
++from typing import Sequence
++
++from .age_tool import verify_age_tool_installation
++from .audit import audit_database
++from .service import cleanup_stale_staging, create_encrypted_backup, restore_encrypted_backup
++
++
++def build_parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(description="Mori & Silas Home local recovery tooling.")
++    subparsers = parser.add_subparsers(dest="command", required=True)
++
++    backup = subparsers.add_parser("backup", help="Create a verified encrypted local artifact.")
++    backup.add_argument("--database", type=Path, required=True)
++    backup.add_argument("--artifact", type=Path, required=True)
++    backup.add_argument("--receipt", type=Path, required=True)
++    backup.add_argument("--repository-revision", required=True)
++    _add_verified_age_arguments(backup)
++    backup.add_argument("--recipient", action="append", required=True)
++
++    restore = subparsers.add_parser("restore", help="Restore to a new database path.")
++    restore.add_argument("--artifact", type=Path, required=True)
++    restore.add_argument("--receipt", type=Path, required=True)
++    restore.add_argument("--identity", type=Path, required=True)
++    restore.add_argument("--target", type=Path, required=True)
++    restore.add_argument("--repository-revision", required=True)
++    _add_verified_age_arguments(restore)
++
++    verify = subparsers.add_parser("verify", help="Audit an existing authoritative database.")
++    verify.add_argument("--database", type=Path, required=True)
++    verify_tool = subparsers.add_parser(
++        "verify-tool",
++        help="Bind a runtime age executable to its locked official release evidence.",
++    )
++    _add_verified_age_arguments(verify_tool)
++    cleanup = subparsers.add_parser(
++        "cleanup-staging",
++        help="Explicitly remove a strictly owned target-bound stale stage.",
++    )
++    cleanup.add_argument("--target", type=Path, required=True)
++    cleanup.add_argument("--operation", choices=("backup", "restore"), required=True)
++    return parser
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    args = build_parser().parse_args(argv)
++    age_tool = None
++    if args.command in ("backup", "restore", "verify-tool"):
++        age_tool = verify_age_tool_installation(
++            lock_path=args.age_lock,
++            platform=args.age_platform,
++            artifact_path=args.age_artifact,
++            proof_path=args.age_proof,
++            age_binary=args.age_binary,
++        )
++    if args.command == "verify-tool":
++        print(json.dumps(age_tool.receipt_evidence(), sort_keys=True))
++        return 0
++    if args.command == "backup":
++        result = create_encrypted_backup(
++            source_database_path=args.database,
++            encrypted_artifact_path=args.artifact,
++            receipt_path=args.receipt,
++            repository_revision=args.repository_revision,
++            age_tool=age_tool,
++            recipients=args.recipient,
++        )
++        print(result.receipt.to_bytes().decode("utf-8"))
++        return 0
++    if args.command == "restore":
++        result = restore_encrypted_backup(
++            encrypted_artifact_path=args.artifact,
++            receipt_path=args.receipt,
++            identity_path=args.identity,
++            target_database_path=args.target,
++            repository_revision=args.repository_revision,
++            age_tool=age_tool,
++        )
++        print(json.dumps({"restored": True, "backup_id": result.manifest.backup_id}))
++        return 0
++    if args.command == "verify":
++        result = audit_database(args.database)
++        print(json.dumps({"verified": True, "counts": result.counts}, sort_keys=True))
++        return 0
++    if args.command == "cleanup-staging":
++        removed = cleanup_stale_staging(args.target, operation=args.operation)
++        print(json.dumps({"removed_owned_stage": bool(removed)}, sort_keys=True))
++        return 0
++    raise AssertionError(f"Unsupported recovery command: {args.command}")
++
++
++def _add_verified_age_arguments(parser: argparse.ArgumentParser) -> None:
++    parser.add_argument(
++        "--age-lock",
++        type=Path,
++        default=Path(__file__).resolve().parents[2] / "recovery-tools.lock.json",
++    )
++    parser.add_argument("--age-platform", required=True)
++    parser.add_argument("--age-artifact", type=Path, required=True)
++    parser.add_argument("--age-proof", type=Path, required=True)
++    parser.add_argument("--age-binary", type=Path, required=True)
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/backend/app/recovery/contracts.py b/backend/app/recovery/contracts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258f44c4eba
+--- /dev/null
++++ b/backend/app/recovery/contracts.py
+@@ -0,0 +1,534 @@
++from __future__ import annotations
++
++import hashlib
++import json
++import uuid
++from dataclasses import dataclass
++from typing import Mapping, Sequence
++
++
++RECOVERY_ENVELOPE_CONTRACT_VERSION = "mori-silas-home-recovery-envelope-v1"
++PRIVATE_MANIFEST_CONTRACT_VERSION = "mori-silas-home-private-recovery-manifest-v1"
++RECOVERY_SET_CONTRACT_VERSION = "mori-silas-home-authoritative-recovery-set-v1"
++RECOVERY_RECEIPT_CONTRACT_VERSION = "mori-silas-home-recovery-receipt-v1"
++RECOVERY_TOOL_LOCK_CONTRACT_VERSION = "mori-silas-home-recovery-tools-lock-v1"
++RECOVERY_TOOL_VERIFICATION_CONTRACT_VERSION = "mori-silas-home-age-tool-verification-v1"
++RECOVERY_STAGING_CONTRACT_VERSION = "mori-silas-home-recovery-staging-v1"
++AGE_ENCRYPTION_CONTRACT_VERSION = "age-cli-encryption-v1"
++AGE_RECIPIENT_PROFILE = "native-public-recipient-v1"
++AGE_TOOL_VERSION = "1.3.2"
++DATABASE_MEMBER_NAME = "home.sqlite3"
++MANIFEST_MEMBER_NAME = "manifest.json"
++MAX_PRIVATE_MANIFEST_BYTES = 65_536
++MAX_CONTRACT_DEPTH = 8
++
++RECOVERY_CLASS_NAMES = (
++    "home_sessions",
++    "home_messages",
++    "home_session_settings",
++    "home_turns",
++    "whole_mind_subjects",
++    "whole_mind_raw_evidence",
++    "whole_mind_validity_events",
++    "whole_mind_admission_epochs",
++    "whole_mind_admission_obligations",
++)
++
++
++class RecoveryContractError(ValueError):
++    """Raised when recovery material violates a frozen contract."""
++
++
++@dataclass(frozen=True, slots=True)
++class RecoveryStagingMarker:
++    operation: str
++    target_fingerprint: str
++    operation_id: str
++
++    def to_bytes(self) -> bytes:
++        return canonical_json_bytes(
++            {
++                "contract_version": RECOVERY_STAGING_CONTRACT_VERSION,
++                "operation": self.operation,
++                "operation_id": self.operation_id,
++                "target_fingerprint": self.target_fingerprint,
++            }
++        )
++
++    @classmethod
++    def create(
++        cls,
++        *,
++        operation: str,
++        target_fingerprint: str,
++        operation_id: str,
++    ) -> RecoveryStagingMarker:
++        if operation not in ("backup", "restore"):
++            raise RecoveryContractError("Recovery staging operation is invalid.")
++        target_fingerprint = _require_sha256(
++            target_fingerprint, "staging target fingerprint"
++        )
++        operation_id = _require_backup_id(operation_id)
++        return cls(operation, target_fingerprint, operation_id)
++
++    @classmethod
++    def parse(cls, raw: bytes) -> RecoveryStagingMarker:
++        value = _require_mapping(
++            _parse_canonical_json(raw, maximum_bytes=4_096),
++            "recovery staging marker",
++        )
++        _require_exact_keys(
++            value,
++            {
++                "contract_version",
++                "operation",
++                "operation_id",
++                "target_fingerprint",
++            },
++            "recovery staging marker",
++        )
++        _require_text(
++            value["contract_version"],
++            "recovery staging contract",
++            exact=RECOVERY_STAGING_CONTRACT_VERSION,
++        )
++        return cls.create(
++            operation=value["operation"],
++            target_fingerprint=value["target_fingerprint"],
++            operation_id=value["operation_id"],
++        )
++
++
++def canonical_json_bytes(value: object) -> bytes:
++    try:
++        encoded = json.dumps(
++            value,
++            ensure_ascii=False,
++            allow_nan=False,
++            separators=(",", ":"),
++            sort_keys=True,
++        )
++    except (TypeError, ValueError) as error:
++        raise RecoveryContractError("Recovery material is not canonical JSON.") from error
++    return encoded.encode("utf-8")
++
++
++def sha256_file(path, *, chunk_size: int = 1024 * 1024) -> tuple[int, str]:
++    digest = hashlib.sha256()
++    size = 0
++    with path.open("rb") as source:
++        while chunk := source.read(chunk_size):
++            size += len(chunk)
++            digest.update(chunk)
++    return size, digest.hexdigest()
++
++
++def _reject_constant(value: str) -> None:
++    raise RecoveryContractError(f"Unsupported JSON constant: {value}")
++
++
++def _depth_exceeds(value: object, maximum: int) -> bool:
++    stack = [(value, 1)]
++    while stack:
++        current, depth = stack.pop()
++        if depth > maximum:
++            return True
++        if type(current) is dict:
++            stack.extend((item, depth + 1) for item in current.values())
++        elif type(current) is list:
++            stack.extend((item, depth + 1) for item in current)
++    return False
++
++
++def _parse_canonical_json(raw: bytes, *, maximum_bytes: int) -> object:
++    if not raw or len(raw) > maximum_bytes:
++        raise RecoveryContractError("Recovery JSON material violates its size bound.")
++    try:
++        text = raw.decode("utf-8")
++        value = json.loads(text, parse_constant=_reject_constant)
++    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
++        raise RecoveryContractError("Recovery JSON material is malformed.") from error
++    if _depth_exceeds(value, MAX_CONTRACT_DEPTH):
++        raise RecoveryContractError("Recovery JSON material is too deeply nested.")
++    if canonical_json_bytes(value) != raw:
++        raise RecoveryContractError("Recovery JSON material is not canonically encoded.")
++    return value
++
++
++def _require_mapping(value: object, name: str) -> dict[str, object]:
++    if type(value) is not dict or any(type(key) is not str for key in value):
++        raise RecoveryContractError(f"{name} must be a JSON object.")
++    return value
++
++
++def _require_exact_keys(value: Mapping[str, object], expected: set[str], name: str) -> None:
++    if set(value) != expected:
++        raise RecoveryContractError(f"{name} has an unexpected field set.")
++
++
++def _require_text(
++    value: object,
++    name: str,
++    *,
++    maximum: int = 256,
++    exact: str | None = None,
++) -> str:
++    if type(value) is not str or not value or len(value.encode("utf-8")) > maximum:
++        raise RecoveryContractError(f"{name} is invalid.")
++    if exact is not None and value != exact:
++        raise RecoveryContractError(f"{name} has an unsupported contract value.")
++    return value
++
++
++def _require_nonnegative_integer(value: object, name: str) -> int:
++    if type(value) is not int or value < 0:
++        raise RecoveryContractError(f"{name} must be a non-negative integer.")
++    return value
++
++
++def _require_sha256(value: object, name: str) -> str:
++    text = _require_text(value, name, maximum=64)
++    if len(text) != 64 or any(character not in "0123456789abcdef" for character in text):
++        raise RecoveryContractError(f"{name} is not a lowercase SHA-256 digest.")
++    return text
++
++
++def _require_revision(value: object) -> str:
++    revision = _require_text(value, "repository_revision", maximum=40)
++    if len(revision) != 40 or any(character not in "0123456789abcdef" for character in revision):
++        raise RecoveryContractError("repository_revision is not a full lowercase commit SHA.")
++    return revision
++
++
++def _require_backup_id(value: object) -> str:
++    text = _require_text(value, "backup_id", maximum=36)
++    try:
++        parsed = uuid.UUID(text)
++    except ValueError as error:
++        raise RecoveryContractError("backup_id is not a UUID.") from error
++    if str(parsed) != text or parsed.version != 4:
++        raise RecoveryContractError("backup_id is not a canonical UUIDv4.")
++    return text
++
++
++@dataclass(frozen=True, slots=True)
++class MigrationManifestEntry:
++    version: int
++    name: str
++    checksum: str
++
++    def as_value(self) -> dict[str, object]:
++        return {
++            "checksum": self.checksum,
++            "name": self.name,
++            "version": self.version,
++        }
++
++    @classmethod
++    def parse(cls, value: object) -> MigrationManifestEntry:
++        mapping = _require_mapping(value, "migration entry")
++        _require_exact_keys(mapping, {"version", "name", "checksum"}, "migration entry")
++        version = _require_nonnegative_integer(mapping["version"], "migration version")
++        if version < 1:
++            raise RecoveryContractError("migration version must be positive.")
++        name = _require_text(mapping["name"], "migration name", maximum=128)
++        if any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_" for character in name):
++            raise RecoveryContractError("migration name is invalid.")
++        return cls(version, name, _require_sha256(mapping["checksum"], "migration checksum"))
++
++
++@dataclass(frozen=True, slots=True)
++class PrivateRecoveryManifest:
++    backup_id: str
++    created_at_ms: int
++    repository_revision: str
++    database_size_bytes: int
++    database_sha256: str
++    migrations: tuple[MigrationManifestEntry, ...]
++    recovery_counts: tuple[tuple[str, int], ...]
++
++    def as_value(self) -> dict[str, object]:
++        return {
++            "backup_id": self.backup_id,
++            "contract_version": PRIVATE_MANIFEST_CONTRACT_VERSION,
++            "created_at_ms": self.created_at_ms,
++            "database": {
++                "member_name": DATABASE_MEMBER_NAME,
++                "sha256": self.database_sha256,
++                "size_bytes": self.database_size_bytes,
++            },
++            "encryption": {
++                "contract_version": AGE_ENCRYPTION_CONTRACT_VERSION,
++                "recipient_profile": AGE_RECIPIENT_PROFILE,
++                "tool": "age",
++                "tool_version": AGE_TOOL_VERSION,
++            },
++            "envelope_contract_version": RECOVERY_ENVELOPE_CONTRACT_VERSION,
++            "migrations": [entry.as_value() for entry in self.migrations],
++            "recovery_set": {
++                "classes": list(RECOVERY_CLASS_NAMES),
++                "contract_version": RECOVERY_SET_CONTRACT_VERSION,
++                "counts": dict(self.recovery_counts),
++            },
++            "repository_revision": self.repository_revision,
++        }
++
++    def to_bytes(self) -> bytes:
++        raw = canonical_json_bytes(self.as_value())
++        if len(raw) > MAX_PRIVATE_MANIFEST_BYTES:
++            raise RecoveryContractError("Private recovery manifest exceeds its byte limit.")
++        return raw
++
++    @classmethod
++    def create(
++        cls,
++        *,
++        backup_id: str,
++        created_at_ms: int,
++        repository_revision: str,
++        database_size_bytes: int,
++        database_sha256: str,
++        migrations: Sequence[MigrationManifestEntry],
++        recovery_counts: Mapping[str, int],
++    ) -> PrivateRecoveryManifest:
++        manifest = cls(
++            backup_id=_require_backup_id(backup_id),
++            created_at_ms=_require_nonnegative_integer(created_at_ms, "created_at_ms"),
++            repository_revision=_require_revision(repository_revision),
++            database_size_bytes=_require_nonnegative_integer(
++                database_size_bytes, "database size"
++            ),
++            database_sha256=_require_sha256(database_sha256, "database sha256"),
++            migrations=_validate_migrations(tuple(migrations)),
++            recovery_counts=_validate_recovery_counts(recovery_counts),
++        )
++        manifest.to_bytes()
++        return manifest
++
++    @classmethod
++    def parse(cls, raw: bytes) -> PrivateRecoveryManifest:
++        value = _require_mapping(
++            _parse_canonical_json(raw, maximum_bytes=MAX_PRIVATE_MANIFEST_BYTES),
++            "private recovery manifest",
++        )
++        _require_exact_keys(
++            value,
++            {
++                "backup_id",
++                "contract_version",
++                "created_at_ms",
++                "database",
++                "encryption",
++                "envelope_contract_version",
++                "migrations",
++                "recovery_set",
++                "repository_revision",
++            },
++            "private recovery manifest",
++        )
++        _require_text(
++            value["contract_version"],
++            "private manifest contract",
++            exact=PRIVATE_MANIFEST_CONTRACT_VERSION,
++        )
++        _require_text(
++            value["envelope_contract_version"],
++            "envelope contract",
++            exact=RECOVERY_ENVELOPE_CONTRACT_VERSION,
++        )
++        database = _require_mapping(value["database"], "database member")
++        _require_exact_keys(database, {"member_name", "sha256", "size_bytes"}, "database member")
++        _require_text(database["member_name"], "database member name", exact=DATABASE_MEMBER_NAME)
++        encryption = _require_mapping(value["encryption"], "encryption contract")
++        _require_exact_keys(
++            encryption,
++            {"contract_version", "recipient_profile", "tool", "tool_version"},
++            "encryption contract",
++        )
++        _require_text(
++            encryption["contract_version"],
++            "encryption contract version",
++            exact=AGE_ENCRYPTION_CONTRACT_VERSION,
++        )
++        _require_text(encryption["recipient_profile"], "recipient profile", exact=AGE_RECIPIENT_PROFILE)
++        _require_text(encryption["tool"], "encryption tool", exact="age")
++        _require_text(encryption["tool_version"], "age tool version", exact=AGE_TOOL_VERSION)
++        migrations_raw = value["migrations"]
++        if type(migrations_raw) is not list:
++            raise RecoveryContractError("migrations must be an array.")
++        migrations = _validate_migrations(
++            tuple(MigrationManifestEntry.parse(item) for item in migrations_raw)
++        )
++        recovery_set = _require_mapping(value["recovery_set"], "recovery set")
++        _require_exact_keys(recovery_set, {"classes", "contract_version", "counts"}, "recovery set")
++        _require_text(
++            recovery_set["contract_version"],
++            "recovery set contract",
++            exact=RECOVERY_SET_CONTRACT_VERSION,
++        )
++        if recovery_set["classes"] != list(RECOVERY_CLASS_NAMES):
++            raise RecoveryContractError("recovery set class declaration is invalid.")
++        counts = _require_mapping(recovery_set["counts"], "recovery set counts")
++        return cls.create(
++            backup_id=_require_backup_id(value["backup_id"]),
++            created_at_ms=_require_nonnegative_integer(value["created_at_ms"], "created_at_ms"),
++            repository_revision=_require_revision(value["repository_revision"]),
++            database_size_bytes=_require_nonnegative_integer(database["size_bytes"], "database size"),
++            database_sha256=_require_sha256(database["sha256"], "database sha256"),
++            migrations=migrations,
++            recovery_counts={key: value for key, value in counts.items()},
++        )
++
++
++def _validate_migrations(
++    migrations: tuple[MigrationManifestEntry, ...],
++) -> tuple[MigrationManifestEntry, ...]:
++    if not migrations:
++        raise RecoveryContractError("Recovery manifest must declare migrations.")
++    migrations = tuple(MigrationManifestEntry.parse(entry.as_value()) for entry in migrations)
++    if [entry.version for entry in migrations] != list(range(1, len(migrations) + 1)):
++        raise RecoveryContractError("Recovery migration history is not consecutive.")
++    return migrations
++
++
++def _validate_recovery_counts(
++    counts: Mapping[str, int],
++) -> tuple[tuple[str, int], ...]:
++    if type(counts) is not dict or set(counts) != set(RECOVERY_CLASS_NAMES):
++        raise RecoveryContractError("Recovery set counts do not match the declared classes.")
++    normalized = []
++    for name in RECOVERY_CLASS_NAMES:
++        normalized.append((name, _require_nonnegative_integer(counts[name], name)))
++    return tuple(normalized)
++
++
++@dataclass(frozen=True, slots=True)
++class RecoveryReceipt:
++    """Sanitized pair-binding evidence, not a producer signature."""
++    backup_id: str
++    created_at_ms: int
++    repository_revision: str
++    encrypted_size_bytes: int
++    encrypted_sha256: str
++    age_tool_evidence: tuple[tuple[str, str], ...]
++
++    def as_value(self) -> dict[str, object]:
++        return {
++            "backup_id": self.backup_id,
++            "contract_version": RECOVERY_RECEIPT_CONTRACT_VERSION,
++            "created_at_ms": self.created_at_ms,
++            "encrypted_artifact": {
++                "sha256": self.encrypted_sha256,
++                "size_bytes": self.encrypted_size_bytes,
++            },
++            "envelope_contract_version": RECOVERY_ENVELOPE_CONTRACT_VERSION,
++            "repository_revision": self.repository_revision,
++            "tool_lock_contract_version": RECOVERY_TOOL_LOCK_CONTRACT_VERSION,
++            "encryption_tool_evidence": dict(self.age_tool_evidence),
++        }
++
++    def to_bytes(self) -> bytes:
++        return canonical_json_bytes(self.as_value())
++
++    @classmethod
++    def create(
++        cls,
++        *,
++        backup_id: str,
++        created_at_ms: int,
++        repository_revision: str,
++        encrypted_size_bytes: int,
++        encrypted_sha256: str,
++        age_tool_evidence: Mapping[str, str],
++    ) -> RecoveryReceipt:
++        return cls(
++            _require_backup_id(backup_id),
++            _require_nonnegative_integer(created_at_ms, "created_at_ms"),
++            _require_revision(repository_revision),
++            _require_nonnegative_integer(encrypted_size_bytes, "encrypted size"),
++            _require_sha256(encrypted_sha256, "encrypted sha256"),
++            _validate_age_tool_evidence(age_tool_evidence),
++        )
++
++    @classmethod
++    def parse(cls, raw: bytes) -> RecoveryReceipt:
++        value = _require_mapping(
++            _parse_canonical_json(raw, maximum_bytes=16_384),
++            "recovery receipt",
++        )
++        _require_exact_keys(
++            value,
++            {
++                "backup_id",
++                "contract_version",
++                "created_at_ms",
++                "encrypted_artifact",
++                "envelope_contract_version",
++                "repository_revision",
++                "tool_lock_contract_version",
++                "encryption_tool_evidence",
++            },
++            "recovery receipt",
++        )
++        _require_text(value["contract_version"], "receipt contract", exact=RECOVERY_RECEIPT_CONTRACT_VERSION)
++        _require_text(
++            value["envelope_contract_version"],
++            "receipt envelope contract",
++            exact=RECOVERY_ENVELOPE_CONTRACT_VERSION,
++        )
++        _require_text(
++            value["tool_lock_contract_version"],
++            "tool lock contract",
++            exact=RECOVERY_TOOL_LOCK_CONTRACT_VERSION,
++        )
++        encrypted = _require_mapping(value["encrypted_artifact"], "encrypted artifact")
++        _require_exact_keys(encrypted, {"sha256", "size_bytes"}, "encrypted artifact")
++        encryption_tool = _require_mapping(
++            value["encryption_tool_evidence"], "encryption tool evidence"
++        )
++        return cls.create(
++            backup_id=value["backup_id"],
++            created_at_ms=value["created_at_ms"],
++            repository_revision=value["repository_revision"],
++            encrypted_size_bytes=encrypted["size_bytes"],
++            encrypted_sha256=encrypted["sha256"],
++            age_tool_evidence={key: value for key, value in encryption_tool.items()},
++        )
++
++
++def _validate_age_tool_evidence(
++    value: Mapping[str, str],
++) -> tuple[tuple[str, str], ...]:
++    expected = (
++        "artifact_name",
++        "artifact_sha256",
++        "contract_version",
++        "executable_sha256",
++        "platform",
++        "proof_sha256",
++        "tool",
++        "version",
++    )
++    if type(value) is not dict or set(value) != set(expected):
++        raise RecoveryContractError("Producer age tool evidence is invalid.")
++    normalized = {
++        "artifact_name": _require_text(value["artifact_name"], "age artifact name"),
++        "artifact_sha256": _require_sha256(value["artifact_sha256"], "age artifact sha256"),
++        "contract_version": _require_text(
++            value["contract_version"],
++            "age tool verification contract",
++            exact=RECOVERY_TOOL_VERIFICATION_CONTRACT_VERSION,
++        ),
++        "executable_sha256": _require_sha256(
++            value["executable_sha256"], "age executable sha256"
++        ),
++        "platform": _require_text(value["platform"], "age platform", maximum=64),
++        "proof_sha256": _require_sha256(value["proof_sha256"], "age proof sha256"),
++        "tool": _require_text(value["tool"], "encryption tool", exact="age"),
++        "version": _require_text(
++            value["version"], "encryption age version", exact=AGE_TOOL_VERSION
++        ),
++    }
++    if any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-" for character in normalized["platform"]):
++        raise RecoveryContractError("Producer age platform is invalid.")
++    return tuple((key, normalized[key]) for key in expected)
+diff --git a/backend/app/recovery/permissions.py b/backend/app/recovery/permissions.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4ae1f63f1fb9490883569b69f716d982203be4b
+--- /dev/null
++++ b/backend/app/recovery/permissions.py
+@@ -0,0 +1,57 @@
++from __future__ import annotations
++
++import csv
++import io
++import os
++import subprocess
++from pathlib import Path
++
++
++class RecoveryPermissionError(RuntimeError):
++    """Raised when private recovery staging cannot be restricted."""
++
++
++def restrict_private_path(path: Path, *, directory: bool) -> None:
++    if os.name != "nt":
++        try:
++            os.chmod(path, 0o700 if directory else 0o600)
++        except OSError as error:
++            raise RecoveryPermissionError(
++                "Recovery path permissions could not be restricted."
++            ) from error
++        return
++
++    sid = _current_windows_sid()
++    inheritance = "(OI)(CI)F" if directory else "F"
++    _run_acl(("icacls", str(path), "/inheritance:r"))
++    _run_acl(("icacls", str(path), "/grant:r", f"*{sid}:{inheritance}"))
++
++
++def _current_windows_sid() -> str:
++    try:
++        result = subprocess.run(
++            ("whoami", "/user", "/fo", "csv", "/nh"),
++            check=True,
++            capture_output=True,
++            text=True,
++            timeout=10,
++        )
++        row = next(csv.reader(io.StringIO(result.stdout)))
++    except (OSError, subprocess.SubprocessError, StopIteration, csv.Error) as error:
++        raise RecoveryPermissionError("Current Windows identity could not be resolved.") from error
++    if len(row) < 2 or not row[1].startswith("S-1-"):
++        raise RecoveryPermissionError("Current Windows SID is invalid.")
++    return row[1]
++
++
++def _run_acl(command: tuple[str, ...]) -> None:
++    try:
++        subprocess.run(
++            command,
++            check=True,
++            capture_output=True,
++            text=True,
++            timeout=10,
++        )
++    except (OSError, subprocess.SubprocessError) as error:
++        raise RecoveryPermissionError("Recovery Windows ACL restriction failed.") from error
+diff --git a/backend/app/recovery/service.py b/backend/app/recovery/service.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a47b30cf2
+--- /dev/null
++++ b/backend/app/recovery/service.py
+@@ -0,0 +1,292 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import shutil
++import time
++import uuid
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Callable, Sequence
++
++from ..db.connection import backup_database
++from .age_tool import VerifiedAgeTool, decrypt_with_age, encrypt_with_age
++from .archive import create_recovery_envelope, extract_recovery_envelope
++from .audit import RecoveryAuditError, RecoveryAuditSummary, audit_database
++from .contracts import (
++    PrivateRecoveryManifest,
++    RecoveryContractError,
++    RecoveryReceipt,
++    RecoveryStagingMarker,
++    sha256_file,
++)
++from .permissions import restrict_private_path
++
++
++class RecoveryServiceError(RuntimeError):
++    """Raised when a local recovery operation fails closed."""
++
++
++class RecoveryStagingConflictError(RecoveryServiceError):
++    """Raised when target-bound staging already exists and may still be live."""
++
++
++StageObserver = Callable[[str], None]
++
++
++@dataclass(frozen=True, slots=True)
++class BackupResult:
++    encrypted_artifact_path: Path
++    receipt_path: Path
++    receipt: RecoveryReceipt
++    audit: RecoveryAuditSummary
++
++
++@dataclass(frozen=True, slots=True)
++class RestoreResult:
++    restored_database_path: Path
++    manifest: PrivateRecoveryManifest
++    audit: RecoveryAuditSummary
++
++
++def create_encrypted_backup(
++    *,
++    source_database_path: str | Path,
++    encrypted_artifact_path: str | Path,
++    receipt_path: str | Path,
++    repository_revision: str,
++    age_tool: VerifiedAgeTool,
++    recipients: Sequence[str],
++    created_at_ms: int | None = None,
++    _stage_observer: StageObserver | None = None,
++) -> BackupResult:
++    source = Path(source_database_path).expanduser().resolve(strict=True)
++    artifact = Path(encrypted_artifact_path).expanduser().resolve()
++    receipt_target = Path(receipt_path).expanduser().resolve()
++    _require_distinct_nonexistent_outputs(source, artifact, receipt_target)
++    stage = _new_stage_directory(artifact, "backup")
++    snapshot = stage / "home.sqlite3"
++    envelope = stage / "recovery-envelope.zip"
++    ciphertext = stage / "recovery-envelope.age"
++    receipt_staged = stage / "receipt.json"
++    try:
++        _notify(_stage_observer, "backup_stage_created")
++        backup_database(source, snapshot)
++        _restrict_file(snapshot)
++        _notify(_stage_observer, "snapshot_created")
++        audit = audit_database(snapshot)
++        _notify(_stage_observer, "snapshot_verified")
++        database_size, database_digest = sha256_file(snapshot)
++        timestamp = int(time.time() * 1_000) if created_at_ms is None else created_at_ms
++        manifest = PrivateRecoveryManifest.create(
++            backup_id=str(uuid.uuid4()),
++            created_at_ms=timestamp,
++            repository_revision=repository_revision,
++            database_size_bytes=database_size,
++            database_sha256=database_digest,
++            migrations=audit.migrations,
++            recovery_counts=audit.counts,
++        )
++        create_recovery_envelope(
++            database_path=snapshot,
++            manifest=manifest,
++            output_path=envelope,
++        )
++        _restrict_file(envelope)
++        encrypt_with_age(
++            age_tool=age_tool,
++            recipients=recipients,
++            plaintext_path=envelope,
++            ciphertext_path=ciphertext,
++        )
++        _restrict_file(ciphertext)
++        _notify(_stage_observer, "ciphertext_created")
++        encrypted_size, encrypted_digest = sha256_file(ciphertext)
++        receipt = RecoveryReceipt.create(
++            backup_id=manifest.backup_id,
++            created_at_ms=manifest.created_at_ms,
++            repository_revision=manifest.repository_revision,
++            encrypted_size_bytes=encrypted_size,
++            encrypted_sha256=encrypted_digest,
++            age_tool_evidence=age_tool.receipt_evidence(),
++        )
++        receipt_staged.write_bytes(receipt.to_bytes())
++        _restrict_file(receipt_staged)
++        _publish_no_replace(ciphertext, artifact)
++        _notify(_stage_observer, "backup_artifact_published")
++        _publish_no_replace(receipt_staged, receipt_target)
++        return BackupResult(artifact, receipt_target, receipt, audit)
++    except Exception:
++        raise
++    finally:
++        shutil.rmtree(stage, ignore_errors=True)
++
++
++def restore_encrypted_backup(
++    *,
++    encrypted_artifact_path: str | Path,
++    receipt_path: str | Path,
++    identity_path: str | Path,
++    target_database_path: str | Path,
++    repository_revision: str,
++    age_tool: VerifiedAgeTool,
++    _stage_observer: StageObserver | None = None,
++) -> RestoreResult:
++    artifact = Path(encrypted_artifact_path).expanduser().resolve(strict=True)
++    receipt_source = Path(receipt_path).expanduser().resolve(strict=True)
++    identity = Path(identity_path).expanduser().resolve(strict=True)
++    target = Path(target_database_path).expanduser().resolve()
++    if target.exists():
++        raise FileExistsError("Restore target already exists; overwrite is forbidden.")
++    if artifact in (receipt_source, identity) or receipt_source == identity:
++        raise RecoveryServiceError("Recovery inputs must be distinct files.")
++    receipt = RecoveryReceipt.parse(receipt_source.read_bytes())
++    encrypted_size, encrypted_digest = sha256_file(artifact)
++    if (
++        encrypted_size != receipt.encrypted_size_bytes
++        or encrypted_digest != receipt.encrypted_sha256
++    ):
++        raise RecoveryServiceError("Encrypted artifact does not match its receipt.")
++    if receipt.repository_revision != repository_revision:
++        raise RecoveryServiceError("Recovery artifact targets a different repository revision.")
++
++    stage = _new_stage_directory(target, "restore")
++    decrypted_envelope = stage / "recovery-envelope.zip"
++    extraction_directory = stage / "extracted"
++    try:
++        _notify(_stage_observer, "restore_stage_created")
++        decrypt_with_age(
++            age_tool=age_tool,
++            identity_path=identity,
++            ciphertext_path=artifact,
++            plaintext_path=decrypted_envelope,
++        )
++        _restrict_file(decrypted_envelope)
++        _notify(_stage_observer, "ciphertext_decrypted_and_integrity_verified")
++        extracted = extract_recovery_envelope(
++            envelope_path=decrypted_envelope,
++            destination_directory=extraction_directory,
++        )
++        _notify(_stage_observer, "database_extracted")
++        manifest = extracted.manifest
++        if (
++            manifest.backup_id != receipt.backup_id
++            or manifest.created_at_ms != receipt.created_at_ms
++            or manifest.repository_revision != repository_revision
++        ):
++            raise RecoveryServiceError("Private manifest does not match the recovery receipt.")
++        audit = audit_database(extracted.database_path)
++        if (
++            audit.migrations != manifest.migrations
++            or audit.recovery_counts != manifest.recovery_counts
++        ):
++            raise RecoveryAuditError("Restored recovery set does not match its private manifest.")
++        _restrict_file(extracted.database_path)
++        _notify(_stage_observer, "restore_verified")
++        target.parent.mkdir(parents=True, exist_ok=True)
++        result = RestoreResult(target, manifest, audit)
++        _publish_no_replace(extracted.database_path, target)
++        return result
++    finally:
++        shutil.rmtree(stage, ignore_errors=True)
++
++
++def cleanup_stale_staging(target_path: str | Path, *, operation: str) -> int:
++    target = Path(target_path).expanduser().resolve()
++    parent = target.parent
++    if operation not in ("backup", "restore"):
++        raise ValueError("Unsupported recovery staging operation.")
++    candidate = parent / _stage_name(target, operation)
++    if not candidate.exists() or candidate.is_symlink() or not candidate.is_dir():
++        return 0
++    marker_path = candidate / _STAGING_MARKER_NAME
++    if (
++        not marker_path.is_file()
++        or marker_path.is_symlink()
++        or marker_path.stat().st_size > 4_096
++    ):
++        return 0
++    try:
++        marker = RecoveryStagingMarker.parse(marker_path.read_bytes())
++    except (OSError, RecoveryContractError):
++        return 0
++    if (
++        marker.operation != operation
++        or marker.target_fingerprint != _target_fingerprint(target)
++    ):
++        return 0
++    shutil.rmtree(candidate)
++    return 1
++
++
++def _new_stage_directory(target: Path, operation: str) -> Path:
++    target.parent.mkdir(parents=True, exist_ok=True)
++    stage = target.parent / _stage_name(target, operation)
++    operation_id = str(uuid.uuid4())
++    try:
++        stage.mkdir(mode=0o700, parents=False, exist_ok=False)
++    except FileExistsError as error:
++        raise RecoveryStagingConflictError(
++            "Target-bound recovery staging already exists; explicit inspection "
++            "and cleanup are required."
++        ) from error
++    try:
++        marker = RecoveryStagingMarker.create(
++            operation=operation,
++            target_fingerprint=_target_fingerprint(target),
++            operation_id=operation_id,
++        )
++        marker_path = stage / _STAGING_MARKER_NAME
++        marker_path.write_bytes(marker.to_bytes())
++        restrict_private_path(marker_path, directory=False)
++        restrict_private_path(stage, directory=True)
++    except Exception:
++        shutil.rmtree(stage, ignore_errors=True)
++        raise RecoveryServiceError("Recovery staging permissions could not be restricted.")
++    return stage
++
++
++_STAGING_MARKER_NAME = ".recovery-staging-owner.json"
++
++
++def _stage_name(target: Path, operation: str) -> str:
++    return f".mori-silas-{operation}-{_target_fingerprint(target)[:16]}.staging"
++
++
++def _target_fingerprint(target: Path) -> str:
++    canonical = os.path.normcase(str(target.resolve()))
++    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
++
++
++def _publish_no_replace(source: Path, target: Path) -> None:
++    try:
++        target.hardlink_to(source)
++    except FileExistsError:
++        raise FileExistsError("Recovery output already exists; overwrite is forbidden.")
++    except OSError as error:
++        raise RecoveryServiceError(
++            "Atomic no-overwrite publication is unavailable on this filesystem."
++        ) from error
++    try:
++        source.unlink()
++    except OSError:
++        # The hard link already published the complete file. Staging cleanup
++        # may remove the remaining name without changing the published inode.
++        pass
++
++
++def _require_distinct_nonexistent_outputs(source: Path, artifact: Path, receipt: Path) -> None:
++    if artifact == receipt or source in (artifact, receipt):
++        raise RecoveryServiceError("Backup source and outputs must be distinct.")
++    for path in (artifact, receipt):
++        if path.exists():
++            raise FileExistsError("Backup output already exists; overwrite is forbidden.")
++
++
++def _restrict_file(path: Path) -> None:
++    restrict_private_path(path, directory=False)
++
++
++def _notify(observer: StageObserver | None, stage: str) -> None:
++    if observer is not None:
++        observer(stage)
+diff --git a/backend/app/whole_mind/evidence_admission_repository.py b/backend/app/whole_mind/evidence_admission_repository.py
+index 127cb4f5e4004826296f449b56c2ebf104fe2093..7dae66e520e286c6de3185ceb9824fdd1278de83 100644
+--- a/backend/app/whole_mind/evidence_admission_repository.py
++++ b/backend/app/whole_mind/evidence_admission_repository.py
+@@ -93,6 +93,108 @@ class EvidenceAdmissionRepository:
+         self.connection = connection
+         self._home_reader = HomeAcceptedTurnSourceReader(connection)
+ 
++    def audit_recovery_state(
++        self,
++    ) -> tuple[tuple[AdmissionEpochRecord, ...], tuple[AdmissionObligationRecord, ...]]:
++        """Validate all canonical admission authority and settlement history."""
++        epoch_rows = self.connection.execute(
++            """
++            SELECT * FROM mind_evidence_admission_epochs
++            ORDER BY created_at_ms ASC, id ASC
++            """
++        ).fetchall()
++        epochs = tuple(self._epoch_from_row(row) for row in epoch_rows)
++        by_id = {epoch.id: epoch for epoch in epochs}
++        current_bindings: set[tuple[SubjectId, AdmissionSourceScope, HomeSessionId]] = set()
++        for epoch in epochs:
++            self._require_epoch_subject_authority(epoch)
++            binding = (
++                epoch.subject_id,
++                epoch.source_scope,
++                epoch.covered_session_id,
++            )
++            if epoch.lifecycle is AdmissionEpochLifecycle.CURRENT:
++                if binding in current_bindings:
++                    raise EvidenceAdmissionInvariantError(
++                        "Multiple current epochs claim one admission scope."
++                    )
++                current_bindings.add(binding)
++            else:
++                successor = by_id.get(epoch.superseded_by_epoch_id)
++                if successor is None or (
++                    successor.subject_id,
++                    successor.source_scope,
++                    successor.covered_session_id,
++                ) != binding:
++                    raise EvidenceAdmissionInvariantError(
++                        "Admission epoch successor binding is invalid."
++                    )
++
++        obligation_rows = self.connection.execute(
++            """
++            SELECT * FROM mind_evidence_admission_obligations
++            ORDER BY created_at_ms ASC, id ASC
++            """
++        ).fetchall()
++        obligations: list[AdmissionObligationRecord] = []
++        evidence_owner = RawEvidenceRepository(self.connection)
++        for row in obligation_rows:
++            obligation = self._obligation_from_row(row)
++            epoch = by_id.get(obligation.epoch_id)
++            if epoch is None:
++                raise EvidenceAdmissionInvariantError(
++                    "Admission obligation owner epoch is missing."
++                )
++            self._require_obligation_epoch_binding(obligation, epoch)
++            self._require_epoch_subject_authority(epoch)
++            result = self._home_reader.resolve(obligation, epoch)
++            if obligation.state is AdmissionObligationState.SETTLED:
++                if (
++                    result.classification
++                    is not HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
++                    or result.batch is None
++                ):
++                    raise EvidenceAdmissionInvariantError(
++                        "Settled admission no longer has a provable Home batch."
++                    )
++                evidence_records = tuple(
++                    evidence_owner.get_by_source(
++                        obligation.subject_id,
++                        source.reference,
++                    )
++                    for source in result.batch.sources
++                )
++                material = self._settlement_material(
++                    obligation,
++                    result.batch,
++                    evidence_records,
++                )
++                self._require_matching_settlement(obligation, material)
++            else:
++                classification = result.classification
++                allowed = {
++                    HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
++                    HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH,
++                }
++                if epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED:
++                    allowed = {
++                        HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
++                        HomeReconciliationClassification.STALE_EPOCH_UNRESOLVED_HISTORY,
++                    }
++                    if (
++                        classification
++                        is HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
++                    ):
++                        classification = (
++                            HomeReconciliationClassification.STALE_EPOCH_UNRESOLVED_HISTORY
++                        )
++                if classification not in allowed:
++                    raise EvidenceAdmissionInvariantError(
++                        "Prepared admission reconciliation state is inconsistent."
++                    )
++            obligations.append(obligation)
++        return epochs, tuple(obligations)
++
+     def get_epoch(self, epoch_id: AdmissionEpochId) -> AdmissionEpochRecord:
+         if type(epoch_id) is not AdmissionEpochId:
+             raise TypeError("get_epoch requires AdmissionEpochId.")
+diff --git a/backend/app/whole_mind/identity.py b/backend/app/whole_mind/identity.py
+index 15c4f42b11dde335ba2add509d00ba7a9ff638f4..af19c0ca52a2d3a7623b858deaaf1d5fc44d36bb 100644
+--- a/backend/app/whole_mind/identity.py
++++ b/backend/app/whole_mind/identity.py
+@@ -134,3 +134,16 @@ class SubjectIdentityRepository:
+                 "Canonical Silas SubjectId does not match its subject key."
+             )
+         return subject
++
++    def audit_recovery_state(self) -> tuple[SubjectRecord, ...]:
++        """Validate the complete current Subject registry without repairing it."""
++        rows = self.connection.execute(
++            "SELECT id, subject_key, created_at_ms FROM mind_subjects ORDER BY id"
++        ).fetchall()
++        records = tuple(_subject_from_row(row) for row in rows)
++        canonical = self.resolve_silas()
++        if len(records) != 1 or records[0] != canonical:
++            raise SubjectIdentityInvariantError(
++                "The v1 recovery set requires exactly one canonical Silas Subject."
++            )
++        return records
+diff --git a/backend/app/whole_mind/raw_evidence_repository.py b/backend/app/whole_mind/raw_evidence_repository.py
+index 75e389daee2ad6a93b93d77ef961a98d3d61961e..d1e88dc3330346668db194074448a9974b471774 100644
+--- a/backend/app/whole_mind/raw_evidence_repository.py
++++ b/backend/app/whole_mind/raw_evidence_repository.py
+@@ -365,6 +365,29 @@ class RawEvidenceRepository:
+         self.connection = connection
+         self._source_reader = HomeTurnMoriMessageSourceReader(connection)
+ 
++    def audit_recovery_state(
++        self,
++    ) -> tuple[tuple[RawEvidenceRecord, ...], tuple[ValidityEventRecord, ...]]:
++        """Validate all canonical Evidence records and append-only histories."""
++        rows = self.connection.execute(
++            "SELECT * FROM mind_raw_evidence ORDER BY ingested_at_ms ASC, id ASC"
++        ).fetchall()
++        records: list[RawEvidenceRecord] = []
++        events: list[ValidityEventRecord] = []
++        for row in rows:
++            record = _evidence_from_row(row)
++            self._validate_head(record)
++            records.append(record)
++            events.extend(self.validity_events(record.id))
++        stored_event_count = self.connection.execute(
++            "SELECT COUNT(*) FROM mind_raw_evidence_validity_events"
++        ).fetchone()[0]
++        if stored_event_count != len(events):
++            raise RawEvidenceHeadInvariantError(
++                "Validity event inventory is not owned by canonical Evidence history."
++            )
++        return tuple(records), tuple(events)
++
+     def get_by_id(self, evidence_id: RawEvidenceId) -> RawEvidenceRecord:
+         if type(evidence_id) is not RawEvidenceId:
+             raise TypeError("get_by_id requires RawEvidenceId.")
+diff --git a/backend/recovery-tools.lock.json b/backend/recovery-tools.lock.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..3bfc4bd55b7631df9e2267a9f3077fd6f641d437
+--- /dev/null
++++ b/backend/recovery-tools.lock.json
+@@ -0,0 +1 @@
++{"artifacts":[{"name":"age-v1.3.2-linux-amd64.tar.gz","platform":"linux-amd64","proof_sha256":"98402fa59b4e433426156b4a7e74a32e44902e0434c61158f7de18ffc84f1f97","sha256":"cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"},{"name":"age-v1.3.2-linux-arm64.tar.gz","platform":"linux-arm64","proof_sha256":"a174de2bf22a72efedd1a779cbee8b7d5605b41a25fae085807003b4abf5688e","sha256":"6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4"},{"name":"age-v1.3.2-windows-amd64.zip","platform":"windows-amd64","proof_sha256":"00ae35a24a47b9bace52ec62f06d402f38f6ecba4ca099d060a137e82ef0bc1d","sha256":"f48d8f8f9ebe903ab5027ed067652f2cc1db94bc206976430133b905dcd8e8c7"},{"name":"age-v1.3.2-windows-arm64.zip","platform":"windows-arm64","proof_sha256":"62af308da80e3bac3e0d019922cba5011c3025a0293a95530d70a235490f014f","sha256":"fae351336c8d5f30f93cc3ccdec16d1ed7851d68cdd6656d41955cc31a447c9d"}],"contract_version":"mori-silas-home-recovery-tools-lock-v1","tool":"age","version":"1.3.2"}
+diff --git a/backend/tests/recovery_test_support.py b/backend/tests/recovery_test_support.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0ed1465c4d9795382a3cf726ec17df27592577e
+--- /dev/null
++++ b/backend/tests/recovery_test_support.py
+@@ -0,0 +1,199 @@
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import subprocess
++import time
++import uuid
++from dataclasses import dataclass
++from pathlib import Path
++
++from app.api.models import TurnCreateRequest
++from app.db.connection import connect_database, immediate_transaction
++from app.db.message_authority import MoriMessageInput, TurnRepository
++from app.db.migrator import initialize_database
++from app.db.repositories import DEFAULT_SESSION_ID
++from app.whole_mind.evidence_admission import (
++    AdmissionEpochAuthorization,
++    AdmissionSettlementAuthority,
++    AdmissionSourceScope,
++    CANONICAL_DEFAULT_HOME_SESSION_ID,
++    RuntimeConfigurationGenerationRef,
++)
++from app.whole_mind.evidence_admission_repository import EvidenceAdmissionRepository
++from app.whole_mind.identity import SubjectIdentityRepository
++from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
++from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
++from app.recovery.age_tool import VerifiedAgeTool, verify_age_tool_installation
++
++
++REPOSITORY_REVISION = "07c5e5979fee636d14c1e049135b467e08415484"
++
++
++def request_hash(payload: TurnCreateRequest) -> str:
++    return hashlib.sha256(
++        json.dumps(
++            payload.model_dump(mode="json"),
++            ensure_ascii=False,
++            allow_nan=False,
++            separators=(",", ":"),
++            sort_keys=True,
++        ).encode("utf-8")
++    ).hexdigest()
++
++
++def payload(client_turn_id: uuid.UUID, content: str) -> TurnCreateRequest:
++    return TurnCreateRequest.model_validate(
++        {
++            "client_turn_id": str(client_turn_id),
++            "kind": "submit",
++            "mori_messages": [
++                {
++                    "client_id": f"client-{client_turn_id}",
++                    "type": "text",
++                    "content": content,
++                    "reply_to_id": None,
++                    "group_id": None,
++                    "metadata": {"recovery": True},
++                }
++            ],
++        }
++    )
++
++
++def create_authoritative_recovery_database(path: Path) -> dict[str, str]:
++    initialize_database(path)
++    connection = connect_database(path)
++    try:
++        base_time = int(time.time() * 1_000) + 10
++        subject = SubjectIdentityRepository(connection).resolve_silas()
++        admissions = EvidenceAdmissionRepository(connection)
++        epoch = admissions.create_or_replay_epoch(
++            authorization=AdmissionEpochAuthorization(
++                subject.id,
++                AdmissionSourceScope.HOME_TURN_SUBMIT_ACCEPTED_MORI_MESSAGE_V1,
++                CANONICAL_DEFAULT_HOME_SESSION_ID,
++                RuntimeConfigurationGenerationRef("recovery-test-generation"),
++            ),
++            admission_epoch_key="recovery-test-epoch",
++            created_at_ms=base_time,
++        )
++        accepted_payload = payload(
++            uuid.UUID("11111111-1111-4111-8111-111111111111"),
++            "controlled recovery evidence",
++        )
++        accepted_hash = request_hash(accepted_payload)
++        settled_obligation = admissions.create_or_replay_obligation(
++            epoch_fence=epoch.fence(),
++            client_turn_id=accepted_payload.client_turn_id,
++            request_hash=accepted_hash,
++            expected_mori_message_count=1,
++            created_at_ms=base_time + 10,
++        ).record
++        turn = TurnRepository(connection).begin(
++            session_id=DEFAULT_SESSION_ID,
++            client_turn_id=str(accepted_payload.client_turn_id),
++            kind="submit",
++            request_hash=accepted_hash,
++            mori_messages=(
++                MoriMessageInput(
++                    client_id=accepted_payload.mori_messages[0].client_id,
++                    type="text",
++                    content=accepted_payload.mori_messages[0].content,
++                    reply_to_id=None,
++                    group_id=None,
++                    metadata={"recovery": True},
++                ),
++            ),
++            regenerate_from_message_id=None,
++            expected_message_version=None,
++            now_ms=base_time + 20,
++        )
++        with immediate_transaction(connection):
++            prepared = admissions.require_current_prepared_continuation(
++                settled_obligation.id,
++                AdmissionSettlementAuthority(epoch.fence()),
++            )
++            message = turn.snapshot.mori_messages[0]
++            evidence = RawEvidenceRepository(connection).admit_home_turn_message(
++                subject_id=subject.id,
++                source_ref=HomeTurnSubmitMoriMessageSourceRef.from_database(message.id),
++                ingested_at_ms=base_time + 30,
++            )
++            admissions.settle_prepared(
++                prepared,
++                authority=AdmissionSettlementAuthority(epoch.fence()),
++                evidence_records=(evidence,),
++                settled_at_ms=base_time + 40,
++            )
++        prepared_client_turn_id = uuid.UUID("22222222-2222-4222-8222-222222222222")
++        prepared_obligation = admissions.create_or_replay_obligation(
++            epoch_fence=epoch.fence(),
++            client_turn_id=prepared_client_turn_id,
++            request_hash="a" * 64,
++            expected_mori_message_count=1,
++            created_at_ms=base_time + 50,
++        ).record
++        return {
++            "subject_id": subject.id.to_database(),
++            "message_id": turn.snapshot.mori_messages[0].id,
++            "evidence_id": evidence.id.to_database(),
++            "epoch_id": epoch.id.to_database(),
++            "settled_obligation_id": settled_obligation.id.to_database(),
++            "prepared_obligation_id": prepared_obligation.id.to_database(),
++        }
++    finally:
++        connection.close()
++
++
++@dataclass(frozen=True, slots=True)
++class ConfiguredAgeTools:
++    verified: VerifiedAgeTool
++    keygen: Path
++    lock: Path
++    platform: str
++    archive: Path
++    proof: Path
++
++
++def configured_age_tools() -> ConfiguredAgeTools | None:
++    directory = os.getenv("HOME_RECOVERY_AGE_DIR")
++    if not directory:
++        return None
++    root = Path(directory)
++    age = root / ("age.exe" if os.name == "nt" else "age")
++    keygen = root / ("age-keygen.exe" if os.name == "nt" else "age-keygen")
++    platform = "windows-amd64" if os.name == "nt" else "linux-amd64"
++    suffix = "zip" if os.name == "nt" else "tar.gz"
++    archive = root.parent.parent / f"age-v1.3.2-{platform}.{suffix}"
++    proof = Path(f"{archive}.proof")
++    lock = Path(__file__).resolve().parents[1] / "recovery-tools.lock.json"
++    if not all(path.is_file() for path in (age, keygen, archive, proof, lock)):
++        return None
++    verified = verify_age_tool_installation(
++        lock_path=lock,
++        platform=platform,
++        artifact_path=archive,
++        proof_path=proof,
++        age_binary=age,
++    )
++    return ConfiguredAgeTools(verified, keygen, lock, platform, archive, proof)
++
++
++def generate_pq_identity(keygen: Path, destination: Path) -> str:
++    subprocess.run(
++        (str(keygen), "-pq", "-o", str(destination)),
++        check=True,
++        capture_output=True,
++        text=True,
++        timeout=30,
++    )
++    result = subprocess.run(
++        (str(keygen), "-y", str(destination)),
++        check=True,
++        capture_output=True,
++        text=True,
++        timeout=30,
++    )
++    return result.stdout.strip()
+diff --git a/backend/tests/test_recovery_age.py b/backend/tests/test_recovery_age.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..edbe572fe3c979ffafe0236c66dd1d30b52d5c7a
+--- /dev/null
++++ b/backend/tests/test_recovery_age.py
+@@ -0,0 +1,157 @@
++from __future__ import annotations
++
++import tempfile
++import unittest
++import subprocess
++from pathlib import Path
++from unittest.mock import patch
++
++from app.recovery.age_tool import (
++    AgeToolError,
++    decrypt_with_age,
++    encrypt_with_age,
++    validate_public_recipients,
++    verify_age_tool_installation,
++)
++from app.recovery.contracts import RecoveryContractError
++from recovery_test_support import configured_age_tools, generate_pq_identity
++
++
++class RecoveryAgeTests(unittest.TestCase):
++    def test_identity_and_classic_recipient_are_rejected_from_backup_api(self) -> None:
++        invalid = (
++            "AGE-SECRET-KEY-PQ-1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
++            "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
++            "-i identity.txt",
++            "",
++        )
++        for value in invalid:
++            with self.subTest(value=value):
++                with self.assertRaises(RecoveryContractError):
++                    validate_public_recipients((value,))
++
++    def test_real_pinned_age_pq_round_trip_and_wrong_identity_failure(self) -> None:
++        tools = configured_age_tools()
++        if tools is None:
++            self.skipTest("HOME_RECOVERY_AGE_DIR does not name the pinned age tools.")
++        age_tool = tools.verified
++        keygen = tools.keygen
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            identity = root / "identity.txt"
++            wrong_identity = root / "wrong-identity.txt"
++            recipient = generate_pq_identity(keygen, identity)
++            generate_pq_identity(keygen, wrong_identity)
++            self.assertEqual(validate_public_recipients((recipient,)), (recipient,))
++            plaintext = root / "plain"
++            ciphertext = root / "cipher.age"
++            restored = root / "restored"
++            plaintext.write_bytes(b"authenticated recovery material")
++            encrypt_with_age(
++                age_tool=age_tool,
++                recipients=(recipient,),
++                plaintext_path=plaintext,
++                ciphertext_path=ciphertext,
++            )
++            decrypt_with_age(
++                age_tool=age_tool,
++                identity_path=identity,
++                ciphertext_path=ciphertext,
++                plaintext_path=restored,
++            )
++            self.assertEqual(restored.read_bytes(), plaintext.read_bytes())
++            with self.assertRaises(AgeToolError):
++                decrypt_with_age(
++                    age_tool=age_tool,
++                    identity_path=wrong_identity,
++                    ciphertext_path=ciphertext,
++                    plaintext_path=root / "wrong-output",
++                )
++
++    def test_tool_verification_rejects_wrong_platform_proof_version_and_runtime_bytes(self) -> None:
++        tools = configured_age_tools()
++        if tools is None:
++            self.skipTest("HOME_RECOVERY_AGE_DIR does not name verified age evidence.")
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            bad_artifact = root / tools.archive.name
++            bad_artifact.write_bytes(b"wrong")
++            with self.assertRaises(AgeToolError):
++                verify_age_tool_installation(
++                    lock_path=tools.lock,
++                    platform=tools.platform,
++                    artifact_path=bad_artifact,
++                    proof_path=tools.proof,
++                    age_binary=tools.verified.binary_path,
++                )
++            bad_proof = root / tools.proof.name
++            bad_proof.write_bytes(b"wrong")
++            with self.assertRaises(AgeToolError):
++                verify_age_tool_installation(
++                    lock_path=tools.lock,
++                    platform=tools.platform,
++                    artifact_path=tools.archive,
++                    proof_path=bad_proof,
++                    age_binary=tools.verified.binary_path,
++                )
++            with self.assertRaises(AgeToolError):
++                verify_age_tool_installation(
++                    lock_path=tools.lock,
++                    platform="linux-arm64",
++                    artifact_path=tools.archive,
++                    proof_path=tools.proof,
++                    age_binary=tools.verified.binary_path,
++                )
++            with patch(
++                "app.recovery.age_tool._run",
++                return_value=subprocess.CompletedProcess((), 0, "v0.0.0\n", ""),
++            ):
++                with self.assertRaises(AgeToolError):
++                    verify_age_tool_installation(
++                        lock_path=tools.lock,
++                        platform=tools.platform,
++                        artifact_path=tools.archive,
++                        proof_path=tools.proof,
++                        age_binary=tools.verified.binary_path,
++                    )
++
++            copied_binary = root / tools.verified.binary_path.name
++            copied_binary.write_bytes(tools.verified.binary_path.read_bytes())
++            copied = verify_age_tool_installation(
++                lock_path=tools.lock,
++                platform=tools.platform,
++                artifact_path=tools.archive,
++                proof_path=tools.proof,
++                age_binary=copied_binary,
++            )
++            copied_binary.write_bytes(copied_binary.read_bytes() + b"tampered")
++            plaintext = root / "plain"
++            plaintext.write_bytes(b"data")
++            with self.assertRaises(AgeToolError):
++                encrypt_with_age(
++                    age_tool=copied,
++                    recipients=(generate_pq_identity(tools.keygen, root / "identity"),),
++                    plaintext_path=plaintext,
++                    ciphertext_path=root / "cipher",
++                )
++
++    def test_unverified_executable_path_is_not_accepted_as_tool_evidence(self) -> None:
++        tools = configured_age_tools()
++        if tools is None:
++            self.skipTest("HOME_RECOVERY_AGE_DIR does not name verified age evidence.")
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            plaintext = root / "plain"
++            plaintext.write_bytes(b"data")
++            recipient = generate_pq_identity(tools.keygen, root / "identity")
++            with self.assertRaises(TypeError):
++                encrypt_with_age(
++                    age_tool=tools.verified.binary_path,  # type: ignore[arg-type]
++                    recipients=(recipient,),
++                    plaintext_path=plaintext,
++                    ciphertext_path=root / "cipher",
++                )
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/backend/tests/test_recovery_archive.py b/backend/tests/test_recovery_archive.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..4ff0f20b8f2275085fee3bc1744b43727005b736
+--- /dev/null
++++ b/backend/tests/test_recovery_archive.py
+@@ -0,0 +1,178 @@
++from __future__ import annotations
++
++import hashlib
++import stat
++import tempfile
++import unittest
++import uuid
++import warnings
++import zipfile
++from pathlib import Path
++from unittest.mock import patch
++
++from app.recovery.archive import (
++    RecoveryArchiveError,
++    create_recovery_envelope,
++    extract_recovery_envelope,
++)
++from app.recovery.audit import audit_database
++from app.recovery.contracts import PrivateRecoveryManifest
++from recovery_test_support import REPOSITORY_REVISION, create_authoritative_recovery_database
++
++
++class RecoveryArchiveTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.database = self.root / "source.sqlite3"
++        create_authoritative_recovery_database(self.database)
++        audit = audit_database(self.database)
++        raw = self.database.read_bytes()
++        self.manifest = PrivateRecoveryManifest.create(
++            backup_id=str(uuid.uuid4()),
++            created_at_ms=123,
++            repository_revision=REPOSITORY_REVISION,
++            database_size_bytes=len(raw),
++            database_sha256=hashlib.sha256(raw).hexdigest(),
++            migrations=audit.migrations,
++            recovery_counts=audit.counts,
++        )
++
++    def test_exact_envelope_round_trip(self) -> None:
++        envelope = self.root / "envelope.zip"
++        create_recovery_envelope(
++            database_path=self.database,
++            manifest=self.manifest,
++            output_path=envelope,
++        )
++        extracted = extract_recovery_envelope(
++            envelope_path=envelope,
++            destination_directory=self.root / "extracted",
++        )
++        self.assertEqual(extracted.manifest, self.manifest)
++        self.assertEqual(extracted.database_path.read_bytes(), self.database.read_bytes())
++
++    def test_rejects_extra_traversal_absolute_drive_and_nul_names(self) -> None:
++        unsafe_names = (
++            "extra",
++            "../home.sqlite3",
++            "/home.sqlite3",
++            "C:home.sqlite3",
++            "bad\x00name",
++            "..\\home.sqlite3",
++            "\\\\server\\manifest.json",
++            "MANIFEST.JSON",
++            "HOME.SQLITE3",
++            "ｍanifest.json",
++            "manifeśt.json",
++            "manifes\u0301t.json",
++            "manifest.json/../home.sqlite3",
++        )
++        for index, name in enumerate(unsafe_names):
++            with self.subTest(name=name):
++                envelope = self.root / f"unsafe-{index}.zip"
++                with zipfile.ZipFile(envelope, "w") as archive:
++                    archive.writestr("manifest.json", self.manifest.to_bytes())
++                    archive.writestr("home.sqlite3", self.database.read_bytes())
++                    try:
++                        archive.writestr(name, b"bad")
++                    except ValueError:
++                        continue
++                with self.assertRaises(RecoveryArchiveError):
++                    extract_recovery_envelope(
++                        envelope_path=envelope,
++                        destination_directory=self.root / f"unsafe-out-{index}",
++                    )
++
++    def test_rejects_duplicate_symlink_compressed_and_tampered_members(self) -> None:
++        cases: list[tuple[str, callable]] = []
++
++        def duplicate(archive: zipfile.ZipFile) -> None:
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            archive.writestr("home.sqlite3", self.database.read_bytes())
++
++        def symlink(archive: zipfile.ZipFile) -> None:
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            info = zipfile.ZipInfo("home.sqlite3")
++            info.create_system = 3
++            info.external_attr = (stat.S_IFLNK | 0o777) << 16
++            archive.writestr(info, b"target")
++
++        def compressed(archive: zipfile.ZipFile) -> None:
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            archive.writestr(
++                "home.sqlite3",
++                self.database.read_bytes(),
++                compress_type=zipfile.ZIP_DEFLATED,
++            )
++
++        def tampered(archive: zipfile.ZipFile) -> None:
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            archive.writestr("home.sqlite3", b"not the declared database")
++
++        cases.extend((
++            ("duplicate", duplicate),
++            ("symlink", symlink),
++            ("compressed", compressed),
++            ("tampered", tampered),
++        ))
++        for index, (name, build) in enumerate(cases):
++            with self.subTest(name=name):
++                envelope = self.root / f"hostile-{index}.zip"
++                with warnings.catch_warnings():
++                    warnings.simplefilter("ignore", UserWarning)
++                    with zipfile.ZipFile(envelope, "w", compression=zipfile.ZIP_STORED) as archive:
++                        build(archive)
++                output = self.root / f"hostile-out-{index}"
++                with self.assertRaises(RecoveryArchiveError):
++                    extract_recovery_envelope(
++                        envelope_path=envelope,
++                        destination_directory=output,
++                    )
++                self.assertFalse(output.exists())
++
++    def test_rejects_explicit_unix_fifo_devices_and_socket(self) -> None:
++        special_types = (
++            stat.S_IFIFO,
++            stat.S_IFBLK,
++            stat.S_IFCHR,
++            stat.S_IFSOCK,
++        )
++        for index, file_type in enumerate(special_types):
++            with self.subTest(file_type=file_type):
++                envelope = self.root / f"special-{index}.zip"
++                with zipfile.ZipFile(envelope, "w") as archive:
++                    archive.writestr("manifest.json", self.manifest.to_bytes())
++                    info = zipfile.ZipInfo("home.sqlite3")
++                    info.create_system = 3
++                    info.external_attr = (file_type | 0o600) << 16
++                    archive.writestr(info, self.database.read_bytes())
++                with self.assertRaises(RecoveryArchiveError):
++                    extract_recovery_envelope(
++                        envelope_path=envelope,
++                        destination_directory=self.root / f"special-out-{index}",
++                    )
++
++    def test_inventory_rejects_oversized_manifest_and_total_size_overflow(self) -> None:
++        envelope = self.root / "bounded.zip"
++        with zipfile.ZipFile(envelope, "w") as archive:
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            archive.writestr("home.sqlite3", self.database.read_bytes())
++        with patch("app.recovery.archive.MAX_PRIVATE_MANIFEST_BYTES", 8):
++            with self.assertRaises(RecoveryArchiveError):
++                extract_recovery_envelope(
++                    envelope_path=envelope,
++                    destination_directory=self.root / "manifest-oversized",
++                )
++        with patch("app.recovery.archive.MAX_TOTAL_UNCOMPRESSED_BYTES", 8):
++            with self.assertRaises(RecoveryArchiveError):
++                extract_recovery_envelope(
++                    envelope_path=envelope,
++                    destination_directory=self.root / "total-oversized",
++                )
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/backend/tests/test_recovery_audit.py b/backend/tests/test_recovery_audit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02a081ed15
+--- /dev/null
++++ b/backend/tests/test_recovery_audit.py
+@@ -0,0 +1,86 @@
++from __future__ import annotations
++
++import sqlite3
++import tempfile
++import unittest
++from pathlib import Path
++
++from app.db.connection import connect_database
++from app.recovery.audit import RecoveryAuditError, audit_database
++from recovery_test_support import create_authoritative_recovery_database
++
++
++class RecoveryAuditTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.database = self.root / "home.sqlite3"
++        self.identities = create_authoritative_recovery_database(self.database)
++
++    def test_full_current_recovery_set_passes_with_prepared_and_settled_state(self) -> None:
++        audit = audit_database(self.database)
++        self.assertEqual(audit.counts["whole_mind_raw_evidence"], 1)
++        self.assertEqual(audit.counts["whole_mind_validity_events"], 1)
++        self.assertEqual(audit.counts["whole_mind_admission_epochs"], 1)
++        self.assertEqual(audit.counts["whole_mind_admission_obligations"], 2)
++
++    def test_migration_checksum_mismatch_fails_closed(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            connection.execute(
++                "UPDATE schema_migrations SET checksum = ? WHERE version = 6",
++                ("0" * 64,),
++            )
++        finally:
++            connection.close()
++        with self.assertRaises(RecoveryAuditError):
++            audit_database(self.database)
++
++    def test_foreign_key_violation_fails_closed(self) -> None:
++        connection = sqlite3.connect(self.database)
++        try:
++            connection.execute("PRAGMA foreign_keys = OFF")
++            connection.execute(
++                "UPDATE messages SET session_id = 'missing-session' WHERE id = ?",
++                (self.identities["message_id"],),
++            )
++            connection.commit()
++        finally:
++            connection.close()
++        with self.assertRaises(RecoveryAuditError):
++            audit_database(self.database)
++
++    def test_raw_evidence_head_corruption_fails_owner_readback(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            connection.execute("PRAGMA ignore_check_constraints = ON")
++            connection.execute(
++                "UPDATE mind_raw_evidence SET current_head_version = 9 WHERE id = ?",
++                (self.identities["evidence_id"],),
++            )
++        finally:
++            connection.close()
++        with self.assertRaises(RecoveryAuditError):
++            audit_database(self.database)
++
++    def test_obligation_manifest_corruption_fails_owner_readback(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            connection.execute("PRAGMA ignore_check_constraints = ON")
++            connection.execute(
++                """
++                UPDATE mind_evidence_admission_obligations
++                SET settlement_manifest_digest = ?
++                WHERE id = ?
++                """,
++                ("f" * 64, self.identities["settled_obligation_id"]),
++            )
++        finally:
++            connection.close()
++        with self.assertRaises(RecoveryAuditError):
++            audit_database(self.database)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/backend/tests/test_recovery_contracts.py b/backend/tests/test_recovery_contracts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6633a1df9f9c3cc115bb65ee76a0c244da42b765
+--- /dev/null
++++ b/backend/tests/test_recovery_contracts.py
+@@ -0,0 +1,91 @@
++from __future__ import annotations
++
++import json
++import tempfile
++import unittest
++import uuid
++from pathlib import Path
++
++from app.recovery.age_tool import load_tool_lock
++from app.recovery.contracts import (
++    PrivateRecoveryManifest,
++    RecoveryContractError,
++    RecoveryReceipt,
++)
++from app.recovery.audit import audit_database
++from recovery_test_support import REPOSITORY_REVISION, create_authoritative_recovery_database
++
++
++class RecoveryContractTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.database = self.root / "home.sqlite3"
++        create_authoritative_recovery_database(self.database)
++        self.audit = audit_database(self.database)
++
++    def manifest(self) -> PrivateRecoveryManifest:
++        return PrivateRecoveryManifest.create(
++            backup_id=str(uuid.uuid4()),
++            created_at_ms=123,
++            repository_revision=REPOSITORY_REVISION,
++            database_size_bytes=self.database.stat().st_size,
++            database_sha256="a" * 64,
++            migrations=self.audit.migrations,
++            recovery_counts=self.audit.counts,
++        )
++
++    def test_private_manifest_and_sanitized_receipt_round_trip(self) -> None:
++        manifest = self.manifest()
++        self.assertEqual(PrivateRecoveryManifest.parse(manifest.to_bytes()), manifest)
++        receipt = RecoveryReceipt.create(
++            backup_id=manifest.backup_id,
++            created_at_ms=manifest.created_at_ms,
++            repository_revision=manifest.repository_revision,
++            encrypted_size_bytes=10,
++            encrypted_sha256="b" * 64,
++            age_tool_evidence={
++                "artifact_name": "age-v1.3.2-windows-amd64.zip",
++                "artifact_sha256": "c" * 64,
++                "contract_version": "mori-silas-home-age-tool-verification-v1",
++                "executable_sha256": "d" * 64,
++                "platform": "windows-amd64",
++                "proof_sha256": "e" * 64,
++                "tool": "age",
++                "version": "1.3.2",
++            },
++        )
++        self.assertEqual(RecoveryReceipt.parse(receipt.to_bytes()), receipt)
++        receipt_text = receipt.to_bytes().decode("utf-8")
++        self.assertNotIn("subject", receipt_text)
++        self.assertNotIn("message", receipt_text)
++        self.assertNotIn("database_sha256", receipt_text)
++
++    def test_manifest_rejects_unknown_fields_noncanonical_json_and_oversize(self) -> None:
++        value = self.manifest().as_value()
++        value["unexpected"] = True
++        with self.assertRaises(RecoveryContractError):
++            PrivateRecoveryManifest.parse(
++                json.dumps(value, ensure_ascii=False).encode("utf-8")
++            )
++        with self.assertRaises(RecoveryContractError):
++            PrivateRecoveryManifest.parse(b"{" + b" " * 70_000 + b"}")
++
++    def test_pinned_tool_lock_is_canonical_and_contains_verification_evidence(self) -> None:
++        lock_path = Path(__file__).resolve().parents[1] / "recovery-tools.lock.json"
++        lock = load_tool_lock(lock_path)
++        self.assertEqual(lock.version, "1.3.2")
++        self.assertEqual(len(lock.artifacts), 4)
++        self.assertEqual(
++            {artifact.platform for artifact in lock.artifacts},
++            {"linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"},
++        )
++        for artifact in lock.artifacts:
++            self.assertEqual(len(artifact.sha256), 64)
++            self.assertEqual(len(artifact.proof_sha256), 64)
++            self.assertNotEqual(artifact.sha256, artifact.proof_sha256)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/backend/tests/test_recovery_process_crash.py b/backend/tests/test_recovery_process_crash.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd76a2623b
+--- /dev/null
++++ b/backend/tests/test_recovery_process_crash.py
+@@ -0,0 +1,224 @@
++from __future__ import annotations
++
++import os
++import subprocess
++import sys
++import tempfile
++import textwrap
++import unittest
++from pathlib import Path
++
++from app.recovery.service import (
++    RecoveryStagingConflictError,
++    cleanup_stale_staging,
++    create_encrypted_backup,
++    restore_encrypted_backup,
++)
++from recovery_test_support import (
++    REPOSITORY_REVISION,
++    configured_age_tools,
++    create_authoritative_recovery_database,
++    generate_pq_identity,
++)
++
++
++class RecoveryProcessCrashTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        tools = configured_age_tools()
++        if tools is None:
++            raise unittest.SkipTest(
++                "HOME_RECOVERY_AGE_DIR does not name the pinned age tools."
++            )
++        cls.age_tools = tools
++        cls.age_tool = tools.verified
++        cls.keygen = tools.keygen
++
++    def setUp(self) -> None:
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.database = self.root / "source.sqlite3"
++        create_authoritative_recovery_database(self.database)
++        self.identity = self.root / "identity.txt"
++        self.recipient = generate_pq_identity(self.keygen, self.identity)
++        self.artifact = self.root / "backup.age"
++        self.receipt = self.root / "backup.receipt.json"
++        create_encrypted_backup(
++            source_database_path=self.database,
++            encrypted_artifact_path=self.artifact,
++            receipt_path=self.receipt,
++            repository_revision=REPOSITORY_REVISION,
++            age_tool=self.age_tool,
++            recipients=(self.recipient,),
++        )
++
++    def test_real_process_exit_never_publishes_unverified_restore_and_retry_converges(self) -> None:
++        script = textwrap.dedent(
++            """
++            import os
++            import sys
++            from pathlib import Path
++            from app.recovery.age_tool import verify_age_tool_installation
++            from app.recovery.service import restore_encrypted_backup
++
++            crash_at = sys.argv[1]
++            def observer(stage):
++                if stage == crash_at:
++                    os._exit(23)
++
++            age_tool = verify_age_tool_installation(
++                lock_path=Path(sys.argv[7]),
++                platform=sys.argv[8],
++                artifact_path=Path(sys.argv[9]),
++                proof_path=Path(sys.argv[10]),
++                age_binary=Path(sys.argv[11]),
++            )
++            restore_encrypted_backup(
++                encrypted_artifact_path=Path(sys.argv[2]),
++                receipt_path=Path(sys.argv[3]),
++                identity_path=Path(sys.argv[4]),
++                target_database_path=Path(sys.argv[5]),
++                repository_revision=sys.argv[6],
++                age_tool=age_tool,
++                _stage_observer=observer,
++            )
++            """
++        )
++        for stage in ("database_extracted", "restore_verified"):
++            with self.subTest(stage=stage):
++                target = self.root / f"{stage}.sqlite3"
++                environment = dict(os.environ)
++                environment["PYTHONDONTWRITEBYTECODE"] = "1"
++                result = subprocess.run(
++                    (
++                        sys.executable,
++                        "-c",
++                        script,
++                        stage,
++                        str(self.artifact),
++                        str(self.receipt),
++                        str(self.identity),
++                        str(target),
++                        REPOSITORY_REVISION,
++                        str(self.age_tools.lock),
++                        self.age_tools.platform,
++                        str(self.age_tools.archive),
++                        str(self.age_tools.proof),
++                        str(self.age_tool.binary_path),
++                    ),
++                    cwd=Path(__file__).resolve().parents[1],
++                    env=environment,
++                    capture_output=True,
++                    text=True,
++                    check=False,
++                    timeout=60,
++                )
++                self.assertEqual(
++                    result.returncode,
++                    23,
++                    msg=f"stdout={result.stdout!r} stderr={result.stderr!r}",
++                )
++                self.assertFalse(target.exists())
++                stale = tuple(self.root.glob(".mori-silas-restore-*.staging"))
++                self.assertTrue(stale)
++
++                with self.assertRaises(RecoveryStagingConflictError):
++                    restore_encrypted_backup(
++                        encrypted_artifact_path=self.artifact,
++                        receipt_path=self.receipt,
++                        identity_path=self.identity,
++                        target_database_path=target,
++                        repository_revision=REPOSITORY_REVISION,
++                        age_tool=self.age_tool,
++                    )
++                self.assertEqual(cleanup_stale_staging(target, operation="restore"), 1)
++                restored = restore_encrypted_backup(
++                    encrypted_artifact_path=self.artifact,
++                    receipt_path=self.receipt,
++                    identity_path=self.identity,
++                    target_database_path=target,
++                    repository_revision=REPOSITORY_REVISION,
++                    age_tool=self.age_tool,
++                )
++                self.assertTrue(restored.restored_database_path.is_file())
++                self.assertFalse(tuple(self.root.glob(".mori-silas-restore-*.staging")))
++
++    def test_process_exit_between_artifact_and_receipt_leaves_uncommitted_pair(self) -> None:
++        artifact = self.root / "interrupted.age"
++        receipt = self.root / "interrupted.receipt.json"
++        script = textwrap.dedent(
++            """
++            import os
++            import sys
++            from pathlib import Path
++            from app.recovery.age_tool import verify_age_tool_installation
++            from app.recovery.service import create_encrypted_backup
++
++            age_tool = verify_age_tool_installation(
++                lock_path=Path(sys.argv[1]), platform=sys.argv[2],
++                artifact_path=Path(sys.argv[3]), proof_path=Path(sys.argv[4]),
++                age_binary=Path(sys.argv[5]),
++            )
++            def observer(stage):
++                if stage == "backup_artifact_published":
++                    os._exit(23)
++            create_encrypted_backup(
++                source_database_path=Path(sys.argv[6]),
++                encrypted_artifact_path=Path(sys.argv[7]),
++                receipt_path=Path(sys.argv[8]),
++                repository_revision=sys.argv[9],
++                age_tool=age_tool,
++                recipients=(sys.argv[10],),
++                _stage_observer=observer,
++            )
++            """
++        )
++        environment = dict(os.environ)
++        environment["PYTHONDONTWRITEBYTECODE"] = "1"
++        result = subprocess.run(
++            (
++                sys.executable,
++                "-c",
++                script,
++                str(self.age_tools.lock),
++                self.age_tools.platform,
++                str(self.age_tools.archive),
++                str(self.age_tools.proof),
++                str(self.age_tool.binary_path),
++                str(self.database),
++                str(artifact),
++                str(receipt),
++                REPOSITORY_REVISION,
++                self.recipient,
++            ),
++            cwd=Path(__file__).resolve().parents[1],
++            env=environment,
++            capture_output=True,
++            text=True,
++            check=False,
++            timeout=60,
++        )
++        self.assertEqual(
++            result.returncode,
++            23,
++            msg=f"stdout={result.stdout!r} stderr={result.stderr!r}",
++        )
++        self.assertTrue(artifact.is_file())
++        self.assertFalse(receipt.exists())
++        with self.assertRaises(FileNotFoundError):
++            restore_encrypted_backup(
++                encrypted_artifact_path=artifact,
++                receipt_path=receipt,
++                identity_path=self.identity,
++                target_database_path=self.root / "not-accepted.sqlite3",
++                repository_revision=REPOSITORY_REVISION,
++                age_tool=self.age_tool,
++            )
++        self.assertEqual(cleanup_stale_staging(artifact, operation="backup"), 1)
++        self.assertTrue(artifact.is_file())
++        self.assertFalse(receipt.exists())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/backend/tests/test_recovery_service.py b/backend/tests/test_recovery_service.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7be54a6fc3
+--- /dev/null
++++ b/backend/tests/test_recovery_service.py
+@@ -0,0 +1,390 @@
++from __future__ import annotations
++
++import tempfile
++import threading
++import time
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++from app.main import create_app
++from app.db.connection import connect_database
++from app.db.repositories import DEFAULT_SESSION_ID, MessageRepository
++from app.recovery.age_tool import AgeToolError
++from app.recovery.audit import audit_database
++from app.recovery.contracts import RecoveryReceipt, RecoveryStagingMarker, sha256_file
++from app.recovery.service import (
++    RecoveryServiceError,
++    RecoveryStagingConflictError,
++    _stage_name,
++    _target_fingerprint,
++    cleanup_stale_staging,
++    create_encrypted_backup,
++    restore_encrypted_backup,
++)
++from recovery_test_support import (
++    REPOSITORY_REVISION,
++    configured_age_tools,
++    create_authoritative_recovery_database,
++    generate_pq_identity,
++)
++
++
++class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        tools = configured_age_tools()
++        if tools is None:
++            raise unittest.SkipTest(
++                "HOME_RECOVERY_AGE_DIR does not name the pinned age tools."
++            )
++        cls.age_tools = tools
++        cls.age_tool = tools.verified
++        cls.keygen = tools.keygen
++
++    def setUp(self) -> None:
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.database = self.root / "source.sqlite3"
++        create_authoritative_recovery_database(self.database)
++        self.identity = self.root / "identity.txt"
++        self.recipient = generate_pq_identity(self.keygen, self.identity)
++        self.artifact = self.root / "backup.age"
++        self.receipt = self.root / "backup.receipt.json"
++
++    def backup(self):
++        return create_encrypted_backup(
++            source_database_path=self.database,
++            encrypted_artifact_path=self.artifact,
++            receipt_path=self.receipt,
++            repository_revision=REPOSITORY_REVISION,
++            age_tool=self.age_tool,
++            recipients=(self.recipient,),
++            created_at_ms=1_000,
++        )
++
++    def restore(self, target: Path, *, identity: Path | None = None):
++        return restore_encrypted_backup(
++            encrypted_artifact_path=self.artifact,
++            receipt_path=self.receipt,
++            identity_path=self.identity if identity is None else identity,
++            target_database_path=target,
++            repository_revision=REPOSITORY_REVISION,
++            age_tool=self.age_tool,
++        )
++
++    def test_real_encrypted_backup_restore_and_authoritative_readback(self) -> None:
++        before = audit_database(self.database)
++        source_before = self.database.read_bytes()
++        backup = self.backup()
++        target = self.root / "restored.sqlite3"
++        restored = self.restore(target)
++        self.assertEqual(restored.audit, before)
++        self.assertEqual(backup.audit, before)
++        self.assertEqual(audit_database(target), before)
++        self.assertEqual(self.database.read_bytes(), source_before)
++        self.assertTrue(self.artifact.is_file())
++        self.assertTrue(self.receipt.is_file())
++        self.assertNotIn(b"controlled recovery evidence", self.artifact.read_bytes())
++
++    async def test_restored_database_passes_real_application_lifespan_startup(self) -> None:
++        self.backup()
++        target = self.root / "startup.sqlite3"
++        self.restore(target)
++        application = create_app(target)
++        async with application.router.lifespan_context(application):
++            self.assertEqual(application.state.database_path, target.resolve())
++
++    def test_wrong_identity_tampered_ciphertext_revision_and_existing_target_fail(self) -> None:
++        self.backup()
++        wrong_identity = self.root / "wrong.txt"
++        generate_pq_identity(self.keygen, wrong_identity)
++        with self.assertRaises(AgeToolError):
++            self.restore(self.root / "wrong.sqlite3", identity=wrong_identity)
++
++        original = self.artifact.read_bytes()
++        self.artifact.write_bytes(original[:-1] + bytes((original[-1] ^ 1,)))
++        tampered_size, tampered_digest = sha256_file(self.artifact)
++        old_receipt = RecoveryReceipt.parse(self.receipt.read_bytes())
++        self.receipt.write_bytes(
++            RecoveryReceipt.create(
++                backup_id=old_receipt.backup_id,
++                created_at_ms=old_receipt.created_at_ms,
++                repository_revision=old_receipt.repository_revision,
++                encrypted_size_bytes=tampered_size,
++                encrypted_sha256=tampered_digest,
++                age_tool_evidence=dict(old_receipt.age_tool_evidence),
++            ).to_bytes()
++        )
++        with self.assertRaises(AgeToolError):
++            self.restore(self.root / "tampered.sqlite3")
++        self.artifact.write_bytes(original)
++        self.receipt.write_bytes(old_receipt.to_bytes())
++
++        with self.assertRaises(Exception):
++            restore_encrypted_backup(
++                encrypted_artifact_path=self.artifact,
++                receipt_path=self.receipt,
++                identity_path=self.identity,
++                target_database_path=self.root / "revision.sqlite3",
++                repository_revision="0" * 40,
++                age_tool=self.age_tool,
++            )
++
++        existing = self.root / "existing.sqlite3"
++        existing.write_bytes(b"keep")
++        with self.assertRaises(FileExistsError):
++            self.restore(existing)
++        self.assertEqual(existing.read_bytes(), b"keep")
++
++    def test_failed_snapshot_audit_publishes_nothing_and_cleans_staging(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            connection.execute("PRAGMA ignore_check_constraints = ON")
++            connection.execute(
++                "UPDATE mind_raw_evidence SET current_head_version = 99"
++            )
++        finally:
++            connection.close()
++        with self.assertRaises(Exception):
++            self.backup()
++        self.assertFalse(self.artifact.exists())
++        self.assertFalse(self.receipt.exists())
++        self.assertFalse(tuple(self.root.glob(".mori-silas-backup-*.staging")))
++
++    def test_caught_interruption_before_encryption_cleans_private_material(self) -> None:
++        def interrupt(stage: str) -> None:
++            if stage == "snapshot_verified":
++                raise RuntimeError("interrupted")
++
++        with self.assertRaisesRegex(RuntimeError, "interrupted"):
++            create_encrypted_backup(
++                source_database_path=self.database,
++                encrypted_artifact_path=self.artifact,
++                receipt_path=self.receipt,
++                repository_revision=REPOSITORY_REVISION,
++                age_tool=self.age_tool,
++                recipients=(self.recipient,),
++                _stage_observer=interrupt,
++            )
++        self.assertFalse(self.artifact.exists())
++        self.assertFalse(self.receipt.exists())
++        self.assertFalse(tuple(self.root.glob(".mori-silas-backup-*.staging")))
++
++    def test_receipt_without_artifact_is_not_a_committed_backup_pair(self) -> None:
++        self.backup()
++        self.artifact.unlink()
++        target = self.root / "receipt-only.sqlite3"
++        with self.assertRaises(FileNotFoundError):
++            self.restore(target)
++        self.assertFalse(target.exists())
++        self.assertTrue(self.receipt.is_file())
++
++    def test_snapshot_during_online_writes_is_consistent(self) -> None:
++        started = threading.Event()
++        finished = threading.Event()
++
++        def writer() -> None:
++            connection = connect_database(self.database)
++            try:
++                repository = MessageRepository(connection)
++                base_time = int(time.time() * 1_000) + 10
++                started.set()
++                for index in range(40):
++                    repository.create(
++                        session_id=DEFAULT_SESSION_ID,
++                        role="mori",
++                        message_type="text",
++                        content=f"concurrent-{index}",
++                        client_id=f"concurrent-{index}",
++                        created_at_ms=base_time + index,
++                    )
++            finally:
++                connection.close()
++                finished.set()
++
++        thread = threading.Thread(target=writer)
++        thread.start()
++        self.assertTrue(started.wait(5))
++        self.backup()
++        self.assertTrue(finished.wait(10))
++        thread.join()
++        restored = self.restore(self.root / "online.sqlite3")
++        self.assertGreaterEqual(restored.audit.counts["home_messages"], 1)
++        audit_database(restored.restored_database_path)
++
++    def test_caught_failure_cleans_owned_stage_and_stale_cleanup_is_collision_safe(self) -> None:
++        self.backup()
++        wrong_identity = self.root / "wrong.txt"
++        generate_pq_identity(self.keygen, wrong_identity)
++        target = self.root / "failure.sqlite3"
++        unrelated = self.root / ".mori-silas-restore-not-ours"
++        unrelated.mkdir()
++        with self.assertRaises(AgeToolError):
++            self.restore(target, identity=wrong_identity)
++        self.assertFalse(target.exists())
++        self.assertTrue(unrelated.exists())
++        self.assertEqual(cleanup_stale_staging(target, operation="restore"), 0)
++
++    def test_concurrent_same_target_refuses_without_deleting_live_staging(self) -> None:
++        stage_live = threading.Event()
++        release = threading.Event()
++        failures: list[BaseException] = []
++
++        def observer(stage: str) -> None:
++            if stage == "backup_stage_created":
++                stage_live.set()
++                if not release.wait(10):
++                    raise RuntimeError("test coordination timeout")
++
++        def first_backup() -> None:
++            try:
++                create_encrypted_backup(
++                    source_database_path=self.database,
++                    encrypted_artifact_path=self.artifact,
++                    receipt_path=self.receipt,
++                    repository_revision=REPOSITORY_REVISION,
++                    age_tool=self.age_tool,
++                    recipients=(self.recipient,),
++                    _stage_observer=observer,
++                )
++            except BaseException as error:
++                failures.append(error)
++
++        thread = threading.Thread(target=first_backup)
++        thread.start()
++        self.assertTrue(stage_live.wait(10))
++        stage_path = self.root / _stage_name(self.artifact, "backup")
++        self.assertTrue(stage_path.is_dir())
++        with self.assertRaises(RecoveryStagingConflictError):
++            self.backup()
++        self.assertTrue(stage_path.is_dir())
++        release.set()
++        thread.join(20)
++        self.assertFalse(thread.is_alive())
++        self.assertEqual(failures, [])
++        self.assertTrue(self.artifact.is_file())
++        self.assertTrue(self.receipt.is_file())
++
++    def test_explicit_stale_cleanup_requires_exact_valid_ownership_marker(self) -> None:
++        def make_stage(target: Path, marker: bytes | None) -> Path:
++            stage = target.parent / _stage_name(target, "restore")
++            stage.mkdir()
++            if marker is not None:
++                (stage / ".recovery-staging-owner.json").write_bytes(marker)
++            return stage
++
++        valid_target = self.root / "valid-target.sqlite3"
++        valid_marker = RecoveryStagingMarker.create(
++            operation="restore",
++            target_fingerprint=_target_fingerprint(valid_target),
++            operation_id="11111111-1111-4111-8111-111111111111",
++        ).to_bytes()
++        valid_stage = make_stage(valid_target, valid_marker)
++        self.assertEqual(cleanup_stale_staging(valid_target, operation="restore"), 1)
++        self.assertFalse(valid_stage.exists())
++
++        unmarked_target = self.root / "unmarked.sqlite3"
++        unmarked = make_stage(unmarked_target, None)
++        self.assertEqual(cleanup_stale_staging(unmarked_target, operation="restore"), 0)
++        self.assertTrue(unmarked.exists())
++
++        wrong_target = self.root / "wrong-marker.sqlite3"
++        wrong_marker = RecoveryStagingMarker.create(
++            operation="restore",
++            target_fingerprint=_target_fingerprint(self.root / "another.sqlite3"),
++            operation_id="22222222-2222-4222-8222-222222222222",
++        ).to_bytes()
++        wrong = make_stage(wrong_target, wrong_marker)
++        self.assertEqual(cleanup_stale_staging(wrong_target, operation="restore"), 0)
++        self.assertTrue(wrong.exists())
++
++        malformed_target = self.root / "malformed.sqlite3"
++        malformed = make_stage(malformed_target, b"not-json")
++        self.assertEqual(cleanup_stale_staging(malformed_target, operation="restore"), 0)
++        self.assertTrue(malformed.exists())
++
++        final_target = self.root / "final.sqlite3"
++        final_target.write_bytes(b"legitimate")
++        final_stage = make_stage(
++            final_target,
++            RecoveryStagingMarker.create(
++                operation="restore",
++                target_fingerprint=_target_fingerprint(final_target),
++                operation_id="33333333-3333-4333-8333-333333333333",
++            ).to_bytes(),
++        )
++        self.assertEqual(cleanup_stale_staging(final_target, operation="restore"), 1)
++        self.assertFalse(final_stage.exists())
++        self.assertEqual(final_target.read_bytes(), b"legitimate")
++
++    def test_symlink_staging_is_never_followed(self) -> None:
++        target = self.root / "symlink.sqlite3"
++        outside = self.root / "outside"
++        outside.mkdir()
++        (outside / "keep").write_bytes(b"keep")
++        masquerade = self.root / _stage_name(target, "restore")
++        masquerade.mkdir()
++        original_is_symlink = Path.is_symlink
++
++        def report_masquerade_as_symlink(path: Path) -> bool:
++            return path == masquerade or original_is_symlink(path)
++
++        with patch("pathlib.Path.is_symlink", new=report_masquerade_as_symlink), patch(
++            "app.recovery.service.shutil.rmtree"
++        ) as recursive_delete:
++            self.assertEqual(cleanup_stale_staging(target, operation="restore"), 0)
++            recursive_delete.assert_not_called()
++        self.assertEqual((outside / "keep").read_bytes(), b"keep")
++
++    def test_permission_and_publication_failures_leave_no_new_target(self) -> None:
++        self.backup()
++        target = self.root / "permission.sqlite3"
++
++        import app.recovery.service as service_module
++
++        real_restrict = service_module._restrict_file
++
++        def fail_database_permission(path: Path) -> None:
++            if path.name == "home.sqlite3":
++                raise RecoveryServiceError("permission failure")
++            real_restrict(path)
++
++        with patch(
++            "app.recovery.service._restrict_file",
++            side_effect=fail_database_permission,
++        ):
++            with self.assertRaisesRegex(RecoveryServiceError, "permission failure"):
++                self.restore(target)
++        self.assertFalse(target.exists())
++
++        publish_target = self.root / "publish.sqlite3"
++        with patch(
++            "app.recovery.service._publish_no_replace",
++            side_effect=RecoveryServiceError("publication failure"),
++        ):
++            with self.assertRaisesRegex(RecoveryServiceError, "publication failure"):
++                self.restore(publish_target)
++        self.assertFalse(publish_target.exists())
++
++        observer_target = self.root / "observer.sqlite3"
++        with self.assertRaisesRegex(RuntimeError, "before publish"):
++            restore_encrypted_backup(
++                encrypted_artifact_path=self.artifact,
++                receipt_path=self.receipt,
++                identity_path=self.identity,
++                target_database_path=observer_target,
++                repository_revision=REPOSITORY_REVISION,
++                age_tool=self.age_tool,
++                _stage_observer=lambda stage: (
++                    (_ for _ in ()).throw(RuntimeError("before publish"))
++                    if stage == "restore_verified"
++                    else None
++                ),
++            )
++        self.assertFalse(observer_target.exists())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..21c53bfc9493d70abf763aa88af76f73b6f1ab84
+--- /dev/null
++++ b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
+@@ -0,0 +1,227 @@
++# Stage 2D D-1A Local Recovery Runbook
++
++Status: **LOCAL RECOVERY SUBSTRATE**. This runbook does not claim that Stage
++2D is complete. Real Backblaze B2 upload/download and a clean-environment
++offsite drill remain D-1B/D-1C acceptance work.
++
++## Security and authority boundary
++
++Home SQLite remains the only authoritative store. D-1A calls the existing
++`backup_database()` SQLite Online Backup API, then verifies the resulting
++snapshot before packaging it. It never copies a live database file directly,
++never migrates or repairs a restore, and never creates Raw Evidence or admission
++authority.
++
++The checked-out repository revision defines the exact accepted migration list,
++names, and checksums. Restore fails closed when the artifact revision or its
++migration history differs. Application startup validation is run against the
++restored candidate before publication; startup cannot silently upgrade it.
++
++The private recovery envelope contains exactly two uncompressed regular-file members:
++
++- `manifest.json`
++- `home.sqlite3`
++
++The manifest and database are encrypted together before leaving local staging.
++The only plaintext companion is a sanitized receipt containing an opaque backup
++UUID, creation time, repository revision, encrypted artifact size/digest, and
++sanitized evidence identifying the verified `age` release artifact and runtime
++executable digest.
++It contains no message text, Subject semantics, database plaintext digest,
++credentials, recipient, or key material. Object names and future provider
++metadata must use the opaque backup UUID and contract version only.
++
++Backup accepts only native public post-quantum `age` recipients. It has no API
++for an identity/private key. Restore accepts the independently recovered
++identity. The uploader credential, future B2 restore credential, and age
++identity are separate assets. Never place the private identity in this
++repository, an environment example, the encrypted artifact directory, B2
++metadata, or an uploader configuration.
++
++Private staging receives restrictive owner-only permissions. Every stage gets
++a strict ownership marker before private recovery payload is written. The
++marker binds its contract version, operation, exact target fingerprint, and a
++unique operation UUID. Caught failures remove their own stage. Abrupt process
++termination is not claimed to erase plaintext and can leave a marked,
++target-bound stage. A normal retry refuses to run while that stage exists; it
++never guesses that another invocation is stale and never deletes it. The
++operator must inspect it and invoke the explicit cleanup command. Cleanup
++removes only a nonsymlink directory whose strict marker matches the requested
++operation and target. Missing, malformed, mismatched, or symlink markers are
++preserved for inspection.
++
++Restore establishes and verifies private permissions on the staged database
++before publication. Its final state-changing boundary is a same-filesystem,
++no-overwrite hard-link publication. It performs no expected fallible
++permission-hardening step after the target becomes visible. Existing targets
++are never replaced.
++
++Backup publishes two final names, which are not a filesystem transaction. The
++encrypted artifact is published first and the receipt last. The receipt is the
++operational commit marker for the pair: a backup is committed only when both
++files exist and the receipt's identity, size, and SHA-256 bind to that artifact.
++Artifact alone and receipt alone are incomplete, uncommitted backups. A crash
++after artifact publication deliberately leaves an orphan artifact; normal
++operation fails closed and does not delete it without separate ownership
++reconciliation. D-1B discovery/upload must accept only committed, validated
++pairs and must not interpret object existence as backup success.
++
++## Pinned tool
++
++Use `age` v1.3.2 from an official release artifact listed in
++`backend/recovery-tools.lock.json`. Version output alone is not supply-chain
++verification. Before backup or restore, the verification command checks the
++exact official archive SHA-256, the exact accompanying `.proof` artifact
++SHA-256, the runtime executable bytes against the archive member, and the
++reported version. The backup/restore API accepts only the resulting opaque
++verified-tool evidence and rechecks executable bytes and version at use time.
++D-1A does not download, extract, or install tools automatically.
++
++The pinned `.proof` digest makes the reviewed official proof artifact part of
++the reproducible evidence set. D-1A verifies that exact artifact's bytes; it
++does not itself perform an independent Sigstore identity/policy verification
++and does not claim that a version string or decorative proof metadata pins an
++arbitrary executable.
++
++`age` provides confidentiality and ciphertext integrity for a holder of the
++recovery identity. It does **not** authenticate the backup producer: the
++recipient is public, so another party can create a valid ciphertext. The
++plaintext receipt binds a discovered pair and detects transport substitution,
++but it is not a signature and can also be regenerated by an attacker. D-1A
++therefore makes no authenticated-origin or creator-provenance claim.
++
++Generate the recovery identity on a controlled machine:
++
++```text
++age-keygen -pq -o recovery-identity.txt
++age-keygen -y recovery-identity.txt > recovery-recipients.txt
++```
++
++Keep at least two independently controlled recovery copies of the private
++identity. A recipient file is public and may be present on the backup machine;
++the identity must not be.
++
++## Commands
++
++Run from `backend` with the repository's pinned Python environment.
++
++First bind the installed executable to reviewed release evidence:
++
++```text
++python -m app.recovery verify-tool \
++  --age-platform windows-amd64 \
++  --age-artifact PATH_TO_OFFICIAL_AGE_ARCHIVE \
++  --age-proof PATH_TO_OFFICIAL_AGE_ARCHIVE.proof \
++  --age-binary PATH_TO_EXTRACTED_AGE
++```
++
++Create a local encrypted artifact and sanitized receipt using the same four
++tool arguments:
++
++```text
++python -m app.recovery backup \
++  --database PATH_TO_HOME_SQLITE \
++  --artifact PATH_TO_OPAQUE_BACKUP.age \
++  --receipt PATH_TO_OPAQUE_BACKUP.receipt.json \
++  --repository-revision FULL_40_CHARACTER_COMMIT_SHA \
++  --age-platform windows-amd64 \
++  --age-artifact PATH_TO_OFFICIAL_AGE_ARCHIVE \
++  --age-proof PATH_TO_OFFICIAL_AGE_ARCHIVE.proof \
++  --age-binary PATH_TO_PINNED_AGE \
++  --recipient PUBLIC_AGE_PQ_RECIPIENT
++```
++
++Audit an existing authoritative database without writing it:
++
++```text
++python -m app.recovery verify --database PATH_TO_HOME_SQLITE
++```
++
++Restore into a path that does not exist:
++
++```text
++python -m app.recovery restore \
++  --artifact DOWNLOADED_BACKUP.age \
++  --receipt DOWNLOADED_BACKUP.receipt.json \
++  --identity INDEPENDENTLY_RECOVERED_IDENTITY.txt \
++  --target NEW_HOME_SQLITE_PATH \
++  --repository-revision FULL_40_CHARACTER_COMMIT_SHA \
++  --age-platform windows-amd64 \
++  --age-artifact PATH_TO_OFFICIAL_AGE_ARCHIVE \
++  --age-proof PATH_TO_OFFICIAL_AGE_ARCHIVE.proof \
++  --age-binary PATH_TO_PINNED_AGE
++```
++
++If a marked stage remains after a process crash, normal retry will refuse it.
++After inspection, clean only the exact target-bound owned stage:
++
++```text
++python -m app.recovery cleanup-staging \
++  --operation restore \
++  --target NEW_HOME_SQLITE_PATH
++```
++
++For an interrupted backup, use `--operation backup` and pass the encrypted
++artifact path as `--target`. A false result means the candidate was absent or
++could not be proven owned; inspect it manually rather than deleting it.
++
++Successful restore proves ciphertext decryption and integrity verification,
++receipt/artifact pair binding, exact envelope membership,
++member size/digest, SQLite integrity and foreign keys, exact migration history,
++ordinary Home readiness, canonical default Session, canonical Silas Subject,
++Home Session/Message/Setting/Turn authority, A1 Evidence/validity history, and
++A2 epoch/obligation/fence/settlement history. The receipt and command outcome
++are evidence; do not record secrets, message content, local identity paths, or
++unencrypted database material in a report.
++
++## Clean-environment drill still required
++
++D-1C must use a clean checkout at the recorded revision, a fresh runtime data
++directory, a real B2 retrieval, and independently recovered age identity and
++runtime secrets. It must exclude the original database, WAL/SHM, local backup,
++cached identity, and original data directory. A controlled authoritative test
++dataset is sufficient; real private Mori conversation data is not required.
++
++The drill must exercise backup, age encryption, real B2 upload, B2 retrieval,
++clean environment, independent key recovery, decryption, restore, application
++startup, and authoritative readback. Later durable authority classes must join
++the recovery-set contract before their Active use.
++
++## Donor decision record
++
++No donor-owned state or schema is present. All direct code is Home-native and
++was rewritten for Home contracts.
++
++| Source | Pinned commit / license | Primitive reviewed | Decision and Home target | Authority difference and tests |
++| --- | --- | --- | --- | --- |
++| Mori0112/mori-silas-home | `07c5e5979fee636d14c1e049135b467e08415484`; project license | `backend/app/db/connection.py::backup_database` | **Adopt** unchanged as snapshot boundary | Home remains authoritative; existing and D-1A online-write tests verify consistent SQLite backup. |
++| P0luz/Ombre-Brain | `115d831d979bf67efc7150f976e2cb34c333c935`; MIT | `src/ombrebrain/storage/backup_archive.py`; archive member normalization, allowlist, bounds, duplicate/symlink rejection, digest verification, cleanup | **Adapt** in `app/recovery/archive.py` | Ombre Markdown/Sources/embedding ownership rejected. Tests were rewritten for exact Home manifest/database members plus Windows paths, traversal, compression, duplicates, links, tamper, and cleanup. |
++| P0luz/Ombre-Brain | same | `tests/test_backup_archive.py` hostile fixtures | **Adapt tests**, not code | Home tests enforce its smaller exact envelope and owner audit. |
++| death34018-hue/AionsHome | `7e32cb8d0c329a5807e7a08d2434a74f5f7c2ccc`; MIT | `aion-chat/scripts/recover_recycle_theater.py`; freeze, evidence hash, pre-mutation snapshot, conflict refusal | **Adapt discipline** in recovery service/runbook | Incident-specific tables, paths, and merge behavior rejected. Home never mutates the source or merges partial data. |
++| death34018-hue/AionsHome | same | `aion-chat/scripts/restore_required_data_from_backup.py`; allowlist, no overwrite, temporary verification, atomic publish, counts/FK/readback | **Adapt discipline** in archive/audit/service | Home restores one complete authoritative database and validates every current owner. Tests cover no-overwrite, owner corruption, FK, counts, and publication boundary. |
++| death34018-hue/AionsHome | same | `aion-chat/monthly_chat_archive.py`; sanitized evidence and hash verification | **Adapt concept** in private manifest/plain receipt split | No chat archive or domain-specific export was copied. |
++| WrenWen | reviewed contract donor; no code transplant | snapshot, dry-run/apply, readback | **Adapt contract only** | D-1A separates backup, verify, and restore commands and requires readback. |
++| LMC-5 | reviewed contract donor; no AGPL transplant | active/warm/cold recovery and pre-mutation snapshot | **Adapt vocabulary/discipline only** | No source transplant; D-1A is local substrate, B2 is later offsite tier. |
++| Folio | reviewed contract donor | preview, snapshot, scheduling/verification mindset | **Adapt contract only** | Git-repository backup design rejected; scheduling remains separate. |
++| Connie | reviewed product/acceptance donor | backup, restore, observability, acceptance | **Adapt requirements only** | No source transplant or donor authority. |
++| Haven Ombre, Nocturne, AstrBot Desire System 2.0, Non/Nest, Tidal Memory, Memory Recall Rerank, Dayflow, WakeTrace, Xinchao·Nian | reviewed negative set | unrelated state snapshots or inherited lineage | **Reject** | No disaster-recovery primitive with independent authority evidence. Dayflow snapshot is Current Context; Xinchao is lineage evidence, not an independent donor. |
++
++The code and tests preserve provenance through this runbook. They do not create
++a donor registry or a second recovery truth center.
++
++## D-1B and D-1C remaining acceptance
++
++D-1B must establish a dedicated private Backblaze B2 bucket, minimally scoped
++uploader credentials without delete or account administration, separate restore
++credentials, unique opaque object names, and reviewed retention/Object Lock
++policy. Its security review must also define the offsite provenance trust
++boundary against forged replacement objects, compromised uploader credentials,
++object/version substitution, and receipt replacement. B2 versions, Object Lock,
++and credential separation can constrain deletion or replacement history; they
++do not cryptographically prove who created ciphertext. If independent producer
++authentication is required, D-1B must design it separately with a standard
++mechanism and an independently recoverable signing-key contract rather than add
++custom cryptography or casually reuse the age identity. D-1C must perform and
++record the real clean-environment drill. Until
++both pass, Stage 2D remains incomplete and production Active private Raw
++Evidence admission remains blocked.
