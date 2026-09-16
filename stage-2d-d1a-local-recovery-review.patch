@@ -1,3 +1,10 @@
+diff --git a/.gitattributes b/.gitattributes
+new file mode 100644
+index 0000000000000000000000000000000000000000..15ea6ef57175e40b060287bce8e65c57f3e1ed96
+--- /dev/null
++++ b/.gitattributes
+@@ -0,0 +1 @@
++backend/recovery-tools.lock.json text eol=lf
 diff --git a/.gitignore b/.gitignore
 index 2a0e77f030b88feda6a5b9ffda7f1299efc91093..a7952ebf5e6423a872f5c372ee894d7a6d6286b5 100644
 --- a/.gitignore
@@ -166,7 +173,7 @@ index 941d8d7fc9a31e11c72e80ebb834e94022cb02ea..a0e0095d19021917411305a64e4f5c87
          return self.connection.execute(
              """
 diff --git a/backend/app/db/repositories.py b/backend/app/db/repositories.py
-index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d546b741f4 100644
+index 6b33ad9196ec3014301e98998ba34fdca5e22d57..1094e6431e8cc604b2d363ca6ea23ee7f705de44 100644
 --- a/backend/app/db/repositories.py
 +++ b/backend/app/db/repositories.py
 @@ -56,6 +56,10 @@ class MessageStateNotActionableError(ValueError):
@@ -180,7 +187,7 @@ index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d5
  @dataclass(frozen=True)
  class SessionRecord:
      id: str
-@@ -274,11 +278,82 @@ class SessionRepository:
+@@ -274,11 +278,78 @@ class SessionRepository:
          ).fetchall()
          return tuple(_session_from_row(row) for row in rows)
  
@@ -201,11 +208,7 @@ index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d5
 +                or type(record.created_at_ms) is not int
 +                or type(record.updated_at_ms) is not int
 +                or record.created_at_ms < 0
-+                or record.updated_at_ms < record.created_at_ms
-+                or (
-+                    record.last_message_at_ms is not None
-+                    and record.updated_at_ms < record.last_message_at_ms
-+                )
++                or record.updated_at_ms < 0
 +                or (
 +                    record.last_message_at_ms is not None
 +                    and (
@@ -217,7 +220,7 @@ index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d5
 +                    record.archived_at_ms is not None
 +                    and (
 +                        type(record.archived_at_ms) is not int
-+                        or record.archived_at_ms < record.created_at_ms
++                        or record.archived_at_ms < 0
 +                    )
 +                )
 +            ):
@@ -263,7 +266,7 @@ index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d5
      def list_for_session(self, session_id: str) -> tuple[SettingRecord, ...]:
          placeholders = ", ".join("?" for _ in SETTING_KEYS)
          rows = self.connection.execute(
-@@ -407,6 +482,87 @@ class MessageRepository:
+@@ -407,6 +478,87 @@ class MessageRepository:
      def __init__(self, connection: sqlite3.Connection) -> None:
          self.connection = connection
  
@@ -353,7 +356,7 @@ index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d5
          *,
 diff --git a/backend/app/recovery/__init__.py b/backend/app/recovery/__init__.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..1cb308b1b15319b8e440ed565c5194eb2a02d4c7
+index 0000000000000000000000000000000000000000..00ed4af8110f59ea64090c02ab096bf727749670
 --- /dev/null
 +++ b/backend/app/recovery/__init__.py
 @@ -0,0 +1,23 @@
@@ -367,7 +370,7 @@ index 0000000000000000000000000000000000000000..1cb308b1b15319b8e440ed565c5194eb
 +    create_encrypted_backup,
 +    restore_encrypted_backup,
 +)
-+from .revision import VerifiedRepositoryRevision, verify_repository_checkout
++from .revision import VerifiedRepositoryRevision, verify_runtime_repository_checkout
 +
 +__all__ = [
 +    "BackupResult",
@@ -378,7 +381,7 @@ index 0000000000000000000000000000000000000000..1cb308b1b15319b8e440ed565c5194eb
 +    "cleanup_stale_staging",
 +    "create_encrypted_backup",
 +    "restore_encrypted_backup",
-+    "verify_repository_checkout",
++    "verify_runtime_repository_checkout",
 +]
 diff --git a/backend/app/recovery/__main__.py b/backend/app/recovery/__main__.py
 new file mode 100644
@@ -776,15 +779,16 @@ index 0000000000000000000000000000000000000000..a947f891f3316bbb6c09ce7be505fe52
 +    return value
 diff --git a/backend/app/recovery/archive.py b/backend/app/recovery/archive.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792f81b3c54
+index 0000000000000000000000000000000000000000..0b5210a76cde280478e26b10bced2c270110e0bb
 --- /dev/null
 +++ b/backend/app/recovery/archive.py
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,315 @@
 +from __future__ import annotations
 +
 +import hashlib
 +import shutil
 +import stat
++import struct
 +import zipfile
 +from dataclasses import dataclass
 +from pathlib import Path, PurePosixPath
@@ -803,7 +807,12 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +
 +MAX_TOTAL_UNCOMPRESSED_BYTES = MAX_DATABASE_BYTES + MAX_PRIVATE_MANIFEST_BYTES
 +MAX_COMPRESSION_RATIO = 20
++MAX_CENTRAL_DIRECTORY_BYTES = 4_096
++MAX_ZIP64_EOCD_BYTES = 1_024
 +_EXPECTED_MEMBERS = frozenset((MANIFEST_MEMBER_NAME, DATABASE_MEMBER_NAME))
++_EOCD_SIGNATURE = b"PK\x05\x06"
++_ZIP64_EOCD_SIGNATURE = b"PK\x06\x06"
++_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 +
 +
 +class RecoveryArchiveError(RuntimeError):
@@ -839,6 +848,7 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +
 +def inspect_recovery_envelope(envelope_path: Path) -> PrivateRecoveryManifest:
 +    _require_bounded_envelope(envelope_path)
++    _preflight_zip_inventory(envelope_path)
 +    try:
 +        with zipfile.ZipFile(envelope_path, "r") as archive:
 +            members = _validated_members(archive)
@@ -866,6 +876,7 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +    destination_directory: Path,
 +) -> ExtractedRecoveryEnvelope:
 +    _require_bounded_envelope(envelope_path)
++    _preflight_zip_inventory(envelope_path)
 +    destination_directory.mkdir(parents=False, exist_ok=False)
 +    database_path = destination_directory / DATABASE_MEMBER_NAME
 +    try:
@@ -927,7 +938,7 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +    total_size = 0
 +    for member in archive.infolist():
 +        name = member.filename
-+        _validate_member_name(name)
++        _validate_member_name(member)
 +        if name in members:
 +            raise RecoveryArchiveError("Recovery envelope contains duplicate members.")
 +        if _is_symlink(member) or member.is_dir():
@@ -960,8 +971,10 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +    return members
 +
 +
-+def _validate_member_name(name: str) -> None:
-+    if not name or "\x00" in name or "\\" in name:
++def _validate_member_name(member: zipfile.ZipInfo) -> None:
++    name = member.filename
++    original = getattr(member, "orig_filename", name)
++    if original != name or not name or "\x00" in original or "\\" in name:
 +        raise RecoveryArchiveError("Recovery envelope member path is unsafe.")
 +    path = PurePosixPath(name)
 +    if (
@@ -972,6 +985,88 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +        or name not in _EXPECTED_MEMBERS
 +    ):
 +        raise RecoveryArchiveError("Recovery envelope member path is unsafe.")
++
++
++def _preflight_zip_inventory(envelope_path: Path) -> None:
++    """Bound the tiny Home ZIP inventory before zipfile parses it."""
++    size = envelope_path.stat().st_size
++    tail_size = min(size, 22 + 65_535 + 20)
++    with envelope_path.open("rb") as source:
++        source.seek(size - tail_size)
++        tail = source.read(tail_size)
++        tail_start = size - tail_size
++        relative_eocd = tail.rfind(_EOCD_SIGNATURE)
++        if relative_eocd < 0:
++            raise RecoveryArchiveError("Recovery envelope has no valid ZIP terminator.")
++        eocd_offset = tail_start + relative_eocd
++        if len(tail) - relative_eocd < 22:
++            raise RecoveryArchiveError("Recovery envelope ZIP terminator is truncated.")
++        (
++            _signature,
++            disk_number,
++            central_disk,
++            entries_on_disk,
++            entry_count,
++            central_size,
++            central_offset,
++            comment_length,
++        ) = struct.unpack_from("<4s4H2IH", tail, relative_eocd)
++        if eocd_offset + 22 + comment_length != size:
++            raise RecoveryArchiveError("Recovery envelope ZIP terminator is inconsistent.")
++        if disk_number or central_disk or entries_on_disk != entry_count:
++            raise RecoveryArchiveError("Multi-disk recovery envelopes are unsupported.")
++
++        sentinel = (
++            entry_count == 0xFFFF
++            or entries_on_disk == 0xFFFF
++            or central_size == 0xFFFFFFFF
++            or central_offset == 0xFFFFFFFF
++        )
++        directory_end = eocd_offset
++        if sentinel:
++            locator_offset = eocd_offset - 20
++            if locator_offset < 0:
++                raise RecoveryArchiveError("Recovery envelope ZIP64 locator is missing.")
++            source.seek(locator_offset)
++            locator = source.read(20)
++            if len(locator) != 20 or locator[:4] != _ZIP64_LOCATOR_SIGNATURE:
++                raise RecoveryArchiveError("Recovery envelope ZIP64 locator is invalid.")
++            _, zip64_disk, zip64_offset, total_disks = struct.unpack("<4sIQI", locator)
++            if zip64_disk != 0 or total_disks != 1 or zip64_offset >= locator_offset:
++                raise RecoveryArchiveError("Recovery envelope ZIP64 layout is invalid.")
++            source.seek(zip64_offset)
++            header = source.read(56)
++            if len(header) != 56 or header[:4] != _ZIP64_EOCD_SIGNATURE:
++                raise RecoveryArchiveError("Recovery envelope ZIP64 record is invalid.")
++            record_size = struct.unpack_from("<Q", header, 4)[0]
++            if record_size < 44 or record_size + 12 > MAX_ZIP64_EOCD_BYTES:
++                raise RecoveryArchiveError("Recovery envelope ZIP64 record is oversized.")
++            if zip64_offset + 12 + record_size != locator_offset:
++                raise RecoveryArchiveError("Recovery envelope ZIP64 record is inconsistent.")
++            (
++                _sig,
++                _record_size,
++                _made_by,
++                _needed,
++                disk_number,
++                central_disk,
++                entries_on_disk,
++                entry_count,
++                central_size,
++                central_offset,
++            ) = struct.unpack("<4sQ2H2I4Q", header)
++            if disk_number or central_disk or entries_on_disk != entry_count:
++                raise RecoveryArchiveError("Multi-disk recovery envelopes are unsupported.")
++            directory_end = zip64_offset
++
++        if entry_count > len(_EXPECTED_MEMBERS):
++            raise RecoveryArchiveError("Recovery envelope contains too many members.")
++        if central_size > MAX_CENTRAL_DIRECTORY_BYTES:
++            raise RecoveryArchiveError("Recovery envelope central directory is oversized.")
++        if central_offset > size or central_size > size - central_offset:
++            raise RecoveryArchiveError("Recovery envelope central directory is out of bounds.")
++        if central_offset + central_size != directory_end:
++            raise RecoveryArchiveError("Recovery envelope central directory layout is invalid.")
 +
 +
 +def _is_symlink(member: zipfile.ZipInfo) -> bool:
@@ -1005,10 +1100,10 @@ index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792
 +            target.write(chunk)
 diff --git a/backend/app/recovery/audit.py b/backend/app/recovery/audit.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e4967462f30
+index 0000000000000000000000000000000000000000..134f8690c2ce1080cac7aa3003c10e74efc5e85f
 --- /dev/null
 +++ b/backend/app/recovery/audit.py
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,96 @@
 +from __future__ import annotations
 +
 +import sqlite3
@@ -1024,6 +1119,8 @@ index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e49
 +from ..whole_mind.identity import SubjectIdentityRepository
 +from ..whole_mind.raw_evidence_repository import RawEvidenceRepository
 +from .contracts import MigrationManifestEntry, RECOVERY_CLASS_NAMES
++from .revision import VerifiedRepositoryRevision, require_verified_revision
++from .schema import RecoverySchemaError, attest_canonical_schema
 +
 +
 +class RecoveryAuditError(RuntimeError):
@@ -1040,9 +1137,14 @@ index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e49
 +        return dict(self.recovery_counts)
 +
 +
-+def audit_database(database_path: str | Path) -> RecoveryAuditSummary:
++def audit_database(
++    database_path: str | Path,
++    *,
++    repository_revision: VerifiedRepositoryRevision,
++) -> RecoveryAuditSummary:
 +    path = Path(database_path)
 +    try:
++        revision = require_verified_revision(repository_revision)
 +        validate_database(path)
 +        connection = connect_existing_database(path, read_only=True)
 +        try:
@@ -1052,6 +1154,8 @@ index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e49
 +            foreign_key_rows = connection.execute("PRAGMA foreign_key_check").fetchall()
 +            if foreign_key_rows:
 +                raise RecoveryAuditError("SQLite foreign_key_check did not pass.")
++
++            attest_canonical_schema(connection, revision)
 +
 +            sessions = SessionRepository(connection).audit_recovery_state()
 +            messages = MessageRepository(connection).audit_recovery_state()
@@ -1069,7 +1173,13 @@ index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e49
 +        validate_datastore(path)
 +    except RecoveryAuditError:
 +        raise
-+    except (FileNotFoundError, ValueError, RuntimeError, sqlite3.DatabaseError) as error:
++    except (
++        FileNotFoundError,
++        ValueError,
++        RuntimeError,
++        RecoverySchemaError,
++        sqlite3.DatabaseError,
++    ) as error:
 +        raise RecoveryAuditError("Authoritative recovery-set validation failed.") from error
 +
 +    counts = {
@@ -1092,10 +1202,10 @@ index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e49
 +    return RecoveryAuditSummary(migrations, tuple(counts.items()))
 diff --git a/backend/app/recovery/cli.py b/backend/app/recovery/cli.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912afb30f1d62
+index 0000000000000000000000000000000000000000..f65a01f27c321563b52e0c32d904078acb196ad9
 --- /dev/null
 +++ b/backend/app/recovery/cli.py
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,123 @@
 +from __future__ import annotations
 +
 +import argparse
@@ -1106,10 +1216,7 @@ index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912af
 +from .age_tool import verify_age_tool_installation
 +from .audit import audit_database
 +from .service import cleanup_stale_staging, create_encrypted_backup, restore_encrypted_backup
-+from .revision import verify_repository_checkout
-+
-+
-+_SOURCE_CHECKOUT_ROOT = Path(__file__).resolve().parents[3]
++from .revision import verify_runtime_repository_checkout
 +
 +
 +def build_parser() -> argparse.ArgumentParser:
@@ -1134,6 +1241,7 @@ index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912af
 +
 +    verify = subparsers.add_parser("verify", help="Audit an existing authoritative database.")
 +    verify.add_argument("--database", type=Path, required=True)
++    verify.add_argument("--repository-revision", required=True)
 +    verify_tool = subparsers.add_parser(
 +        "verify-tool",
 +        help="Bind a runtime age executable to its locked official release evidence.",
@@ -1163,8 +1271,7 @@ index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912af
 +        print(json.dumps(age_tool.receipt_evidence(), sort_keys=True))
 +        return 0
 +    if args.command == "backup":
-+        revision_evidence = verify_repository_checkout(
-+            repository_root=_SOURCE_CHECKOUT_ROOT,
++        revision_evidence = verify_runtime_repository_checkout(
 +            requested_revision=args.repository_revision,
 +        )
 +        result = create_encrypted_backup(
@@ -1178,8 +1285,7 @@ index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912af
 +        print(result.receipt.to_bytes().decode("utf-8"))
 +        return 0
 +    if args.command == "restore":
-+        revision_evidence = verify_repository_checkout(
-+            repository_root=_SOURCE_CHECKOUT_ROOT,
++        revision_evidence = verify_runtime_repository_checkout(
 +            requested_revision=args.repository_revision,
 +        )
 +        result = restore_encrypted_backup(
@@ -1193,7 +1299,13 @@ index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912af
 +        print(json.dumps({"restored": True, "backup_id": result.manifest.backup_id}))
 +        return 0
 +    if args.command == "verify":
-+        result = audit_database(args.database)
++        revision_evidence = verify_runtime_repository_checkout(
++            requested_revision=args.repository_revision,
++        )
++        result = audit_database(
++            args.database,
++            repository_revision=revision_evidence,
++        )
 +        print(json.dumps({"verified": True, "counts": result.counts}, sort_keys=True))
 +        return 0
 +    if args.command == "cleanup-staging":
@@ -1896,10 +2008,10 @@ index 0000000000000000000000000000000000000000..f4ae1f63f1fb9490883569b69f716d98
 +        raise RecoveryPermissionError("Recovery Windows ACL restriction failed.") from error
 diff --git a/backend/app/recovery/revision.py b/backend/app/recovery/revision.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85f8f2c8ec
+index 0000000000000000000000000000000000000000..8559dfa16e5dead2fa4ec5f117a34ca72464b7d0
 --- /dev/null
 +++ b/backend/app/recovery/revision.py
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,140 @@
 +from __future__ import annotations
 +
 +import re
@@ -1908,8 +2020,9 @@ index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85
 +from pathlib import Path
 +
 +
-+REVISION_EVIDENCE_CONTRACT_VERSION = "home-git-head-clean-tracked-v1"
++REVISION_EVIDENCE_CONTRACT_VERSION = "home-runtime-checkout-revision-v2"
 +_FULL_REVISION = re.compile(r"^[0-9a-f]{40}$")
++_RUNTIME_SOURCE_ROOT = Path(__file__).resolve().parents[3]
 +
 +
 +class RevisionEvidenceError(RuntimeError):
@@ -1937,12 +2050,20 @@ index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85
 +        return instance
 +
 +
-+def verify_repository_checkout(
-+    *,
-+    repository_root: str | Path,
-+    requested_revision: str,
++def verify_runtime_repository_checkout(
++    *, requested_revision: str
 +) -> VerifiedRepositoryRevision:
-+    """Bind a requested revision to the actual HEAD and tracked checkout state."""
++    """Bind recovery execution to the checkout containing this package."""
++
++    return _verify_repository_checkout(
++        repository_root=_RUNTIME_SOURCE_ROOT,
++        requested_revision=requested_revision,
++    )
++
++
++def _verify_repository_checkout(
++    *, repository_root: str | Path, requested_revision: str
++) -> VerifiedRepositoryRevision:
 +
 +    if type(requested_revision) is not str or not _FULL_REVISION.fullmatch(
 +        requested_revision
@@ -1962,8 +2083,6 @@ index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85
 +        raise RevisionEvidenceError("Git HEAD is not a full lowercase commit SHA.")
 +    if head != requested_revision:
 +        raise RevisionEvidenceError("Requested revision does not match Git HEAD.")
-+    # Intentionally ignores untracked paths: runtime/private data is outside
-+    # source provenance and must not be inspected or named by this check.
 +    tracked_status = _git(
 +        root,
 +        "status",
@@ -1973,6 +2092,27 @@ index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85
 +    if tracked_status:
 +        raise RevisionEvidenceError(
 +            "Tracked source changes prevent clean Git HEAD provenance."
++        )
++    untracked_application_source = _git(
++        root,
++        "ls-files",
++        "--others",
++        "--exclude-standard",
++        "--",
++        "backend/app",
++    )
++    if untracked_application_source:
++        raise RevisionEvidenceError(
++            "Untracked application source prevents clean Git HEAD provenance."
++        )
++    expected_migrations = root / "backend" / "app" / "db" / "migrations"
++    runtime_migrations = Path(__file__).resolve().parents[1] / "db" / "migrations"
++    if (
++        not expected_migrations.is_dir()
++        or runtime_migrations.resolve(strict=True) != expected_migrations.resolve(strict=True)
++    ):
++        raise RevisionEvidenceError(
++            "Recovery migrations do not belong to the executing checkout."
 +        )
 +    return VerifiedRepositoryRevision._from_verification(head, root)
 +
@@ -1988,8 +2128,11 @@ index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85
 +        or not evidence.repository_root.is_absolute()
 +    ):
 +        raise RevisionEvidenceError("Repository revision evidence is malformed.")
-+    current = verify_repository_checkout(
-+        repository_root=evidence.repository_root,
++    if evidence.repository_root.resolve(strict=True) != _RUNTIME_SOURCE_ROOT:
++        raise RevisionEvidenceError(
++            "Revision evidence belongs to a foreign repository checkout."
++        )
++    current = verify_runtime_repository_checkout(
 +        requested_revision=evidence.revision,
 +    )
 +    if current != evidence:
@@ -2009,12 +2152,124 @@ index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85
 +    except (OSError, subprocess.SubprocessError) as error:
 +        raise RevisionEvidenceError("Git revision evidence could not be verified.") from error
 +    return result.stdout.strip()
+diff --git a/backend/app/recovery/schema.py b/backend/app/recovery/schema.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5b93fe642c8b9cc5ff0bc81d56e2cf4ed97b7b0
+--- /dev/null
++++ b/backend/app/recovery/schema.py
+@@ -0,0 +1,106 @@
++from __future__ import annotations
++
++import json
++import sqlite3
++import tempfile
++from pathlib import Path
++
++from ..db.connection import connect_existing_database
++from ..db.migrator import initialize_database
++from .revision import VerifiedRepositoryRevision, require_verified_revision
++
++
++class RecoverySchemaError(RuntimeError):
++    """Raised when a candidate schema differs from canonical migrations."""
++
++
++def attest_canonical_schema(
++    candidate: sqlite3.Connection,
++    revision: VerifiedRepositoryRevision,
++) -> None:
++    evidence = require_verified_revision(revision)
++    migrations = evidence.repository_root / "backend" / "app" / "db" / "migrations"
++    with tempfile.TemporaryDirectory(prefix="home-recovery-schema-") as temporary:
++        reference_path = Path(temporary) / "reference.sqlite3"
++        initialize_database(reference_path, migrations_dir=migrations)
++        reference = connect_existing_database(reference_path, read_only=True)
++        try:
++            expected = _schema_inventory(reference)
++        finally:
++            reference.close()
++    actual = _schema_inventory(candidate)
++    if actual != expected:
++        raise RecoverySchemaError("Recovery database schema is not canonical.")
++
++
++def _schema_inventory(connection: sqlite3.Connection) -> bytes:
++    objects = []
++    rows = connection.execute(
++        """
++        SELECT type, name, tbl_name, sql
++        FROM sqlite_schema
++        WHERE type IN ('table', 'index', 'trigger', 'view')
++          AND name NOT LIKE 'sqlite_%'
++        ORDER BY type, name
++        """
++    ).fetchall()
++    for row in rows:
++        objects.append(
++            {
++                "type": row["type"],
++                "name": row["name"],
++                "table": row["tbl_name"],
++                "sql": row["sql"],
++            }
++        )
++
++    tables = []
++    for row in connection.execute(
++        """
++        SELECT name FROM sqlite_schema
++        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
++        ORDER BY name
++        """
++    ).fetchall():
++        name = row["name"]
++        quoted = name.replace('"', '""')
++        columns = [dict(item) for item in connection.execute(
++            f'PRAGMA table_xinfo("{quoted}")'
++        ).fetchall()]
++        foreign_keys = [dict(item) for item in connection.execute(
++            f'PRAGMA foreign_key_list("{quoted}")'
++        ).fetchall()]
++        indexes = []
++        for index in connection.execute(f'PRAGMA index_list("{quoted}")').fetchall():
++            index_name = index["name"]
++            index_quoted = index_name.replace('"', '""')
++            indexes.append(
++                {
++                    "name": index_name,
++                    "unique": index["unique"],
++                    "origin": index["origin"],
++                    "partial": index["partial"],
++                    "columns": [
++                        dict(item)
++                        for item in connection.execute(
++                            f'PRAGMA index_xinfo("{index_quoted}")'
++                        ).fetchall()
++                    ],
++                }
++            )
++        indexes.sort(key=lambda item: item["name"])
++        tables.append(
++            {
++                "name": name,
++                "columns": columns,
++                "foreign_keys": foreign_keys,
++                "indexes": indexes,
++            }
++        )
++    return json.dumps(
++        {"objects": objects, "tables": tables},
++        ensure_ascii=False,
++        allow_nan=False,
++        separators=(",", ":"),
++        sort_keys=True,
++    ).encode("utf-8")
 diff --git a/backend/app/recovery/service.py b/backend/app/recovery/service.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a4662ab9326
+index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93eb9cb2c5
 --- /dev/null
 +++ b/backend/app/recovery/service.py
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,433 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -2058,6 +2313,10 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +    """Raised when ordinary recovery cleanup cannot prove plaintext removal."""
 +
 +
++class RecoveryTargetNamespaceError(RecoveryServiceError):
++    """Raised when a restore target or SQLite sidecar is already present."""
++
++
 +StageObserver = Callable[[str], None]
 +
 +
@@ -2074,6 +2333,13 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +    restored_database_path: Path
 +    manifest: PrivateRecoveryManifest
 +    audit: RecoveryAuditSummary
++
++
++@dataclass(frozen=True, slots=True)
++class _PublishedFileIdentity:
++    device: int
++    inode: int
++    size: int
 +
 +
 +def create_encrypted_backup(
@@ -2102,7 +2368,7 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +        backup_database(source, snapshot)
 +        _restrict_file(snapshot)
 +        _notify(_stage_observer, "snapshot_created")
-+        audit = audit_database(snapshot)
++        audit = audit_database(snapshot, repository_revision=repository_revision)
 +        _notify(_stage_observer, "snapshot_verified")
 +        database_size, database_digest = sha256_file(snapshot)
 +        timestamp = int(time.time() * 1_000) if created_at_ms is None else created_at_ms
@@ -2169,8 +2435,7 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +    receipt_source = Path(receipt_path).expanduser().resolve(strict=True)
 +    identity = Path(identity_path).expanduser().resolve(strict=True)
 +    target = Path(target_database_path).expanduser().resolve()
-+    if target.exists():
-+        raise FileExistsError("Restore target already exists; overwrite is forbidden.")
++    _require_unused_sqlite_namespace(target)
 +    if artifact in (receipt_source, identity) or receipt_source == identity:
 +        raise RecoveryServiceError("Recovery inputs must be distinct files.")
 +    receipt = RecoveryReceipt.parse(
@@ -2220,7 +2485,10 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +            or manifest.repository_revision != revision
 +        ):
 +            raise RecoveryServiceError("Private manifest does not match the recovery receipt.")
-+        audit = audit_database(extracted.database_path)
++        audit = audit_database(
++            extracted.database_path,
++            repository_revision=repository_revision,
++        )
 +        if (
 +            audit.migrations != manifest.migrations
 +            or audit.recovery_counts != manifest.recovery_counts
@@ -2230,7 +2498,27 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +        _notify(_stage_observer, "restore_verified")
 +        target.parent.mkdir(parents=True, exist_ok=True)
 +        result = RestoreResult(target, manifest, audit)
-+        _publish_no_replace(extracted.database_path, target)
++        _require_unused_sqlite_namespace(target)
++        published = _publish_no_replace(extracted.database_path, target)
++        _notify(_stage_observer, "restore_target_published")
++        foreign_sidecars = tuple(
++            path for path in _sqlite_sidecars(target) if os.path.lexists(path)
++        )
++        if foreign_sidecars:
++            if _matches_published_identity(target, published):
++                try:
++                    target.unlink()
++                except OSError as error:
++                    raise RecoveryCleanupError(
++                        "Contaminated restore target requires explicit reconciliation."
++                    ) from error
++                if os.path.lexists(target):
++                    raise RecoveryCleanupError(
++                        "Contaminated restore target could not be withdrawn safely."
++                    )
++            raise RecoveryTargetNamespaceError(
++                "A foreign SQLite sidecar appeared during restore publication."
++            )
 +        return result
 +    finally:
 +        _cleanup_owned_stage(stage)
@@ -2314,7 +2602,8 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 +
 +
-+def _publish_no_replace(source: Path, target: Path) -> None:
++def _publish_no_replace(source: Path, target: Path) -> _PublishedFileIdentity:
++    source_stat = source.stat()
 +    try:
 +        target.hardlink_to(source)
 +    except FileExistsError:
@@ -2329,6 +2618,46 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +        # The hard link already published the complete file. Staging cleanup
 +        # may remove the remaining name without changing the published inode.
 +        pass
++    target_stat = target.stat()
++    if not os.path.samestat(source_stat, target_stat):
++        raise RecoveryServiceError("Published recovery file identity changed unexpectedly.")
++    return _PublishedFileIdentity(
++        device=target_stat.st_dev,
++        inode=target_stat.st_ino,
++        size=target_stat.st_size,
++    )
++
++
++def _sqlite_sidecars(target: Path) -> tuple[Path, Path, Path]:
++    return (
++        Path(f"{target}-wal"),
++        Path(f"{target}-shm"),
++        Path(f"{target}-journal"),
++    )
++
++
++def _require_unused_sqlite_namespace(target: Path) -> None:
++    if os.path.lexists(target):
++        raise FileExistsError("Restore target already exists; overwrite is forbidden.")
++    if any(os.path.lexists(path) for path in _sqlite_sidecars(target)):
++        raise RecoveryTargetNamespaceError(
++            "Restore target SQLite namespace is already occupied."
++        )
++
++
++def _matches_published_identity(
++    target: Path, identity: _PublishedFileIdentity
++) -> bool:
++    try:
++        current = target.stat()
++    except OSError:
++        return False
++    return (
++        current.st_dev == identity.device
++        and current.st_ino == identity.inode
++        and current.st_size == identity.size
++        and not target.is_symlink()
++    )
 +
 +
 +def _remove_sensitive_file(path: Path) -> None:
@@ -2375,10 +2704,10 @@ index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a46
 +    if observer is not None:
 +        observer(stage)
 diff --git a/backend/app/whole_mind/evidence_admission_repository.py b/backend/app/whole_mind/evidence_admission_repository.py
-index 127cb4f5e4004826296f449b56c2ebf104fe2093..7dae66e520e286c6de3185ceb9824fdd1278de83 100644
+index 127cb4f5e4004826296f449b56c2ebf104fe2093..1477fefa56ca9151c612c812118817ecbb7cf4fe 100644
 --- a/backend/app/whole_mind/evidence_admission_repository.py
 +++ b/backend/app/whole_mind/evidence_admission_repository.py
-@@ -93,6 +93,108 @@ class EvidenceAdmissionRepository:
+@@ -93,6 +93,116 @@ class EvidenceAdmissionRepository:
          self.connection = connection
          self._home_reader = HomeAcceptedTurnSourceReader(connection)
  
@@ -2464,11 +2793,19 @@ index 127cb4f5e4004826296f449b56c2ebf104fe2093..7dae66e520e286c6de3185ceb9824fdd
 +                allowed = {
 +                    HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
 +                    HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH,
++                    HomeReconciliationClassification.PRE_EPOCH_HISTORICAL_OCCURRENCE,
++                    HomeReconciliationClassification.UNOBLIGATED_EXISTING_OCCURRENCE,
++                    HomeReconciliationClassification.REQUEST_HASH_CONFLICT,
++                    HomeReconciliationClassification.WRONG_TURN_KIND,
 +                }
 +                if epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED:
 +                    allowed = {
 +                        HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
 +                        HomeReconciliationClassification.STALE_EPOCH_UNRESOLVED_HISTORY,
++                        HomeReconciliationClassification.PRE_EPOCH_HISTORICAL_OCCURRENCE,
++                        HomeReconciliationClassification.UNOBLIGATED_EXISTING_OCCURRENCE,
++                        HomeReconciliationClassification.REQUEST_HASH_CONFLICT,
++                        HomeReconciliationClassification.WRONG_TURN_KIND,
 +                    }
 +                    if (
 +                        classification
@@ -2551,10 +2888,10 @@ index 0000000000000000000000000000000000000000..3bfc4bd55b7631df9e2267a9f3077fd6
 +{"artifacts":[{"name":"age-v1.3.2-linux-amd64.tar.gz","platform":"linux-amd64","proof_sha256":"98402fa59b4e433426156b4a7e74a32e44902e0434c61158f7de18ffc84f1f97","sha256":"cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"},{"name":"age-v1.3.2-linux-arm64.tar.gz","platform":"linux-arm64","proof_sha256":"a174de2bf22a72efedd1a779cbee8b7d5605b41a25fae085807003b4abf5688e","sha256":"6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4"},{"name":"age-v1.3.2-windows-amd64.zip","platform":"windows-amd64","proof_sha256":"00ae35a24a47b9bace52ec62f06d402f38f6ecba4ca099d060a137e82ef0bc1d","sha256":"f48d8f8f9ebe903ab5027ed067652f2cc1db94bc206976430133b905dcd8e8c7"},{"name":"age-v1.3.2-windows-arm64.zip","platform":"windows-arm64","proof_sha256":"62af308da80e3bac3e0d019922cba5011c3025a0293a95530d70a235490f014f","sha256":"fae351336c8d5f30f93cc3ccdec16d1ed7851d68cdd6656d41955cc31a447c9d"}],"contract_version":"mori-silas-home-recovery-tools-lock-v1","tool":"age","version":"1.3.2"}
 diff --git a/backend/tests/recovery_test_support.py b/backend/tests/recovery_test_support.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a66154e6afcd82134b52a668e799371050edf306
+index 0000000000000000000000000000000000000000..4493dfbee716255e409bf825a901e06b007a6f5f
 --- /dev/null
 +++ b/backend/tests/recovery_test_support.py
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,218 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -2583,55 +2920,26 @@ index 0000000000000000000000000000000000000000..a66154e6afcd82134b52a668e7993710
 +from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
 +from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
 +from app.recovery.age_tool import VerifiedAgeTool, verify_age_tool_installation
-+from app.recovery.revision import VerifiedRepositoryRevision, verify_repository_checkout
++from app.recovery.revision import (
++    VerifiedRepositoryRevision,
++    verify_runtime_repository_checkout,
++)
 +
 +
-+REPOSITORY_REVISION = "07c5e5979fee636d14c1e049135b467e08415484"
++RUNTIME_REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
++REPOSITORY_REVISION = subprocess.run(
++    ("git", "-C", str(RUNTIME_REPOSITORY_ROOT), "rev-parse", "HEAD"),
++    check=True,
++    capture_output=True,
++    text=True,
++    timeout=30,
++).stdout.strip()
 +
 +
 +def create_clean_test_checkout(root: Path) -> tuple[Path, VerifiedRepositoryRevision]:
-+    checkout = root / "revision-checkout"
-+    checkout.mkdir()
-+    subprocess.run(("git", "init", "-q", str(checkout)), check=True, timeout=30)
-+    subprocess.run(
-+        ("git", "-C", str(checkout), "config", "user.email", "recovery@test.invalid"),
-+        check=True,
-+        timeout=30,
-+    )
-+    subprocess.run(
-+        ("git", "-C", str(checkout), "config", "user.name", "Recovery Test"),
-+        check=True,
-+        timeout=30,
-+    )
-+    (checkout / "source.txt").write_text("controlled source\n", encoding="utf-8")
-+    subprocess.run(
-+        ("git", "-C", str(checkout), "add", "source.txt"), check=True, timeout=30
-+    )
-+    subprocess.run(
-+        (
-+            "git",
-+            "-C",
-+            str(checkout),
-+            "-c",
-+            "commit.gpgsign=false",
-+            "commit",
-+            "-q",
-+            "-m",
-+            "test revision",
-+        ),
-+        check=True,
-+        timeout=30,
-+    )
-+    revision = subprocess.run(
-+        ("git", "-C", str(checkout), "rev-parse", "HEAD"),
-+        check=True,
-+        capture_output=True,
-+        text=True,
-+        timeout=30,
-+    ).stdout.strip()
-+    return checkout, verify_repository_checkout(
-+        repository_root=checkout,
-+        requested_revision=revision,
++    del root
++    return RUNTIME_REPOSITORY_ROOT, verify_runtime_repository_checkout(
++        requested_revision=REPOSITORY_REVISION,
 +    )
 +
 +
@@ -2746,6 +3054,7 @@ index 0000000000000000000000000000000000000000..a66154e6afcd82134b52a668e7993710
 +            "epoch_id": epoch.id.to_database(),
 +            "settled_obligation_id": settled_obligation.id.to_database(),
 +            "prepared_obligation_id": prepared_obligation.id.to_database(),
++            "prepared_client_turn_id": str(prepared_client_turn_id),
 +        }
 +    finally:
 +        connection.close()
@@ -2803,15 +3112,16 @@ index 0000000000000000000000000000000000000000..a66154e6afcd82134b52a668e7993710
 +    return result.stdout.strip()
 diff --git a/backend/tests/test_recovery_age.py b/backend/tests/test_recovery_age.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d76db3ca2f72c160542172dc92f87a18a73be4f7
+index 0000000000000000000000000000000000000000..6e561a881689dec545de74a3e7f146611dd7f612
 --- /dev/null
 +++ b/backend/tests/test_recovery_age.py
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,188 @@
 +from __future__ import annotations
 +
 +import tempfile
 +import unittest
 +import subprocess
++import shutil
 +from pathlib import Path
 +from unittest.mock import patch
 +
@@ -2955,7 +3265,7 @@ index 0000000000000000000000000000000000000000..d76db3ca2f72c160542172dc92f87a18
 +                    )
 +
 +            copied_binary = root / tools.verified.binary_path.name
-+            copied_binary.write_bytes(tools.verified.binary_path.read_bytes())
++            shutil.copy2(tools.verified.binary_path, copied_binary)
 +            copied = verify_age_tool_installation(
 +                lock_path=tools.lock,
 +                platform=tools.platform,
@@ -2996,14 +3306,15 @@ index 0000000000000000000000000000000000000000..d76db3ca2f72c160542172dc92f87a18
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_archive.py b/backend/tests/test_recovery_archive.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ff0f20b8f2275085fee3bc1744b43727005b736
+index 0000000000000000000000000000000000000000..667393d539edee56cfadea7afed2fe187dd63569
 --- /dev/null
 +++ b/backend/tests/test_recovery_archive.py
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,265 @@
 +from __future__ import annotations
 +
 +import hashlib
 +import stat
++import struct
 +import tempfile
 +import unittest
 +import uuid
@@ -3019,7 +3330,11 @@ index 0000000000000000000000000000000000000000..4ff0f20b8f2275085fee3bc1744b4372
 +)
 +from app.recovery.audit import audit_database
 +from app.recovery.contracts import PrivateRecoveryManifest
-+from recovery_test_support import REPOSITORY_REVISION, create_authoritative_recovery_database
++from recovery_test_support import (
++    REPOSITORY_REVISION,
++    create_authoritative_recovery_database,
++    create_clean_test_checkout,
++)
 +
 +
 +class RecoveryArchiveTests(unittest.TestCase):
@@ -3029,7 +3344,10 @@ index 0000000000000000000000000000000000000000..4ff0f20b8f2275085fee3bc1744b4372
 +        self.root = Path(self.temporary.name)
 +        self.database = self.root / "source.sqlite3"
 +        create_authoritative_recovery_database(self.database)
-+        audit = audit_database(self.database)
++        _, self.revision_evidence = create_clean_test_checkout(self.root)
++        audit = audit_database(
++            self.database, repository_revision=self.revision_evidence
++        )
 +        raw = self.database.read_bytes()
 +        self.manifest = PrivateRecoveryManifest.create(
 +            backup_id=str(uuid.uuid4()),
@@ -3175,25 +3493,110 @@ index 0000000000000000000000000000000000000000..4ff0f20b8f2275085fee3bc1744b4372
 +                    destination_directory=self.root / "total-oversized",
 +                )
 +
++    def test_inventory_preflight_rejects_excess_entries_before_zipfile(self) -> None:
++        envelope = self.root / "too-many.zip"
++        with zipfile.ZipFile(envelope, "w") as archive:
++            archive.writestr("manifest.json", self.manifest.to_bytes())
++            archive.writestr("home.sqlite3", self.database.read_bytes())
++            archive.writestr("extra", b"x")
++        with patch("app.recovery.archive.zipfile.ZipFile") as zip_parser:
++            with self.assertRaises(RecoveryArchiveError):
++                extract_recovery_envelope(
++                    envelope_path=envelope,
++                    destination_directory=self.root / "too-many-output",
++                )
++            zip_parser.assert_not_called()
++
++    def test_inventory_preflight_rejects_oversized_directory_before_zipfile(self) -> None:
++        envelope = self.root / "oversized-central.zip"
++        create_recovery_envelope(
++            database_path=self.database,
++            manifest=self.manifest,
++            output_path=envelope,
++        )
++        raw = bytearray(envelope.read_bytes())
++        eocd = raw.rfind(b"PK\x05\x06")
++        struct.pack_into("<I", raw, eocd + 12, 4_097)
++        envelope.write_bytes(raw)
++        with patch("app.recovery.archive.zipfile.ZipFile") as zip_parser:
++            with self.assertRaises(RecoveryArchiveError):
++                extract_recovery_envelope(
++                    envelope_path=envelope,
++                    destination_directory=self.root / "oversized-central-output",
++                )
++            zip_parser.assert_not_called()
++
++    def test_zip64_inventory_metadata_for_exact_envelope_is_supported(self) -> None:
++        envelope = self.root / "zip64.zip"
++        create_recovery_envelope(
++            database_path=self.database,
++            manifest=self.manifest,
++            output_path=envelope,
++        )
++        raw = envelope.read_bytes()
++        eocd = raw.rfind(b"PK\x05\x06")
++        fields = struct.unpack_from("<4s4H2IH", raw, eocd)
++        central_size = fields[5]
++        central_offset = fields[6]
++        zip64 = struct.pack(
++            "<4sQ2H2I4Q",
++            b"PK\x06\x06", 44, 45, 45, 0, 0, 2, 2,
++            central_size, central_offset,
++        )
++        locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, eocd, 1)
++        sentinel = struct.pack(
++            "<4s4H2IH",
++            b"PK\x05\x06", 0, 0, 0xFFFF, 0xFFFF,
++            0xFFFFFFFF, 0xFFFFFFFF, 0,
++        )
++        envelope.write_bytes(raw[:eocd] + zip64 + locator + sentinel)
++        extracted = extract_recovery_envelope(
++            envelope_path=envelope,
++            destination_directory=self.root / "zip64-output",
++        )
++        self.assertEqual(extracted.manifest, self.manifest)
++
++    def test_raw_nul_member_name_is_rejected(self) -> None:
++        envelope = self.root / "nul-name.zip"
++        create_recovery_envelope(
++            database_path=self.database,
++            manifest=self.manifest,
++            output_path=envelope,
++        )
++        raw = envelope.read_bytes()
++        self.assertEqual(raw.count(b"manifest.json"), 2)
++        envelope.write_bytes(raw.replace(b"manifest.json", b"manifest\x00json"))
++        with self.assertRaises(RecoveryArchiveError):
++            extract_recovery_envelope(
++                envelope_path=envelope,
++                destination_directory=self.root / "nul-output",
++            )
++
 +
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_audit.py b/backend/tests/test_recovery_audit.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02a081ed15
+index 0000000000000000000000000000000000000000..2ccb253f33c52384aa60ee36859315f953f891dc
 --- /dev/null
 +++ b/backend/tests/test_recovery_audit.py
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,212 @@
 +from __future__ import annotations
 +
 +import sqlite3
 +import tempfile
 +import unittest
 +from pathlib import Path
++from unittest.mock import patch
 +
 +from app.db.connection import connect_database
++from app.db.message_authority import MoriMessageInput, TurnRepository
++from app.db.repositories import DEFAULT_SESSION_ID, MessageRepository
 +from app.recovery.audit import RecoveryAuditError, audit_database
-+from recovery_test_support import create_authoritative_recovery_database
++from recovery_test_support import (
++    create_authoritative_recovery_database,
++    create_clean_test_checkout,
++)
 +
 +
 +class RecoveryAuditTests(unittest.TestCase):
@@ -3203,9 +3606,15 @@ index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02
 +        self.root = Path(self.temporary.name)
 +        self.database = self.root / "home.sqlite3"
 +        self.identities = create_authoritative_recovery_database(self.database)
++        _, self.revision_evidence = create_clean_test_checkout(self.root)
++
++    def audit(self):
++        return audit_database(
++            self.database, repository_revision=self.revision_evidence
++        )
 +
 +    def test_full_current_recovery_set_passes_with_prepared_and_settled_state(self) -> None:
-+        audit = audit_database(self.database)
++        audit = self.audit()
 +        self.assertEqual(audit.counts["whole_mind_raw_evidence"], 1)
 +        self.assertEqual(audit.counts["whole_mind_validity_events"], 1)
 +        self.assertEqual(audit.counts["whole_mind_admission_epochs"], 1)
@@ -3221,7 +3630,7 @@ index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02
 +        finally:
 +            connection.close()
 +        with self.assertRaises(RecoveryAuditError):
-+            audit_database(self.database)
++            self.audit()
 +
 +    def test_foreign_key_violation_fails_closed(self) -> None:
 +        connection = sqlite3.connect(self.database)
@@ -3235,7 +3644,7 @@ index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02
 +        finally:
 +            connection.close()
 +        with self.assertRaises(RecoveryAuditError):
-+            audit_database(self.database)
++            self.audit()
 +
 +    def test_raw_evidence_head_corruption_fails_owner_readback(self) -> None:
 +        connection = connect_database(self.database)
@@ -3248,7 +3657,7 @@ index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02
 +        finally:
 +            connection.close()
 +        with self.assertRaises(RecoveryAuditError):
-+            audit_database(self.database)
++            self.audit()
 +
 +    def test_obligation_manifest_corruption_fails_owner_readback(self) -> None:
 +        connection = connect_database(self.database)
@@ -3265,17 +3674,131 @@ index 0000000000000000000000000000000000000000..6978654172a08eeedda96457b3076f02
 +        finally:
 +            connection.close()
 +        with self.assertRaises(RecoveryAuditError):
-+            audit_database(self.database)
++            self.audit()
++
++    def test_schema_attestation_rejects_extra_trigger_index_and_view(self) -> None:
++        statements = (
++            "CREATE TRIGGER hostile_trigger AFTER INSERT ON sessions BEGIN UPDATE sessions SET title = 'x' WHERE id = NEW.id; END",
++            "CREATE INDEX hostile_index ON sessions(title)",
++            "CREATE VIEW hostile_view AS SELECT id FROM sessions",
++        )
++        for index, statement in enumerate(statements):
++            with self.subTest(statement=statement):
++                database = self.root / f"schema-extra-{index}.sqlite3"
++                create_authoritative_recovery_database(database)
++                connection = connect_database(database)
++                try:
++                    connection.execute(statement)
++                finally:
++                    connection.close()
++                with self.assertRaises(RecoveryAuditError):
++                    audit_database(
++                        database, repository_revision=self.revision_evidence
++                    )
++
++    def test_schema_attestation_runs_before_owner_readback(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            connection.execute("CREATE VIEW hostile_early_view AS SELECT 1")
++        finally:
++            connection.close()
++        with patch(
++            "app.recovery.audit.SessionRepository.audit_recovery_state",
++            side_effect=AssertionError("owner readback must not run"),
++        ):
++            with self.assertRaises(RecoveryAuditError):
++                self.audit()
++
++    def test_schema_attestation_rejects_removed_index_and_altered_constraint(self) -> None:
++        removed = self.root / "schema-missing-index.sqlite3"
++        create_authoritative_recovery_database(removed)
++        connection = connect_database(removed)
++        try:
++            connection.execute("DROP INDEX messages_session_client_id_unique")
++        finally:
++            connection.close()
++        with self.assertRaises(RecoveryAuditError):
++            audit_database(removed, repository_revision=self.revision_evidence)
++
++        altered = self.root / "schema-altered.sqlite3"
++        create_authoritative_recovery_database(altered)
++        connection = sqlite3.connect(altered)
++        try:
++            connection.execute("PRAGMA writable_schema = ON")
++            connection.execute(
++                """
++                UPDATE sqlite_schema
++                SET sql = replace(sql, "'system'", "'system2'")
++                WHERE type = 'table' AND name = 'messages'
++                """
++            )
++            connection.commit()
++        finally:
++            connection.close()
++        with self.assertRaises(RecoveryAuditError):
++            audit_database(altered, repository_revision=self.revision_evidence)
++
++    def test_owner_produced_out_of_order_session_timestamp_is_recoverable(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            messages = MessageRepository(connection)
++            session_created_at = connection.execute(
++                "SELECT created_at_ms FROM sessions WHERE id = ?",
++                (DEFAULT_SESSION_ID,),
++            ).fetchone()[0]
++            messages.create(
++                session_id=DEFAULT_SESSION_ID,
++                role="mori",
++                message_type="text",
++                content="later",
++                created_at_ms=session_created_at + 100,
++            )
++            messages.create(
++                session_id=DEFAULT_SESSION_ID,
++                role="mori",
++                message_type="text",
++                content="older owner write",
++                created_at_ms=max(0, session_created_at - 1),
++            )
++        finally:
++            connection.close()
++        self.audit()
++
++    def test_prepared_request_hash_conflict_remains_recoverable_history(self) -> None:
++        connection = connect_database(self.database)
++        try:
++            TurnRepository(connection).begin(
++                session_id=DEFAULT_SESSION_ID,
++                client_turn_id=self.identities["prepared_client_turn_id"],
++                kind="submit",
++                request_hash="b" * 64,
++                mori_messages=(
++                    MoriMessageInput(
++                        client_id="conflicting-recovery-request",
++                        type="text",
++                        content="conflict remains unresolved history",
++                        reply_to_id=None,
++                        group_id=None,
++                        metadata={},
++                    ),
++                ),
++                regenerate_from_message_id=None,
++                expected_message_version=None,
++                now_ms=9_100_000_000_000,
++            )
++        finally:
++            connection.close()
++        self.audit()
 +
 +
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_contracts.py b/backend/tests/test_recovery_contracts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6633a1df9f9c3cc115bb65ee76a0c244da42b765
+index 0000000000000000000000000000000000000000..680b2142aead966a8689f979da8dd5ac6c39ba24
 --- /dev/null
 +++ b/backend/tests/test_recovery_contracts.py
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,98 @@
 +from __future__ import annotations
 +
 +import json
@@ -3291,7 +3814,11 @@ index 0000000000000000000000000000000000000000..6633a1df9f9c3cc115bb65ee76a0c244
 +    RecoveryReceipt,
 +)
 +from app.recovery.audit import audit_database
-+from recovery_test_support import REPOSITORY_REVISION, create_authoritative_recovery_database
++from recovery_test_support import (
++    REPOSITORY_REVISION,
++    create_authoritative_recovery_database,
++    create_clean_test_checkout,
++)
 +
 +
 +class RecoveryContractTests(unittest.TestCase):
@@ -3301,7 +3828,10 @@ index 0000000000000000000000000000000000000000..6633a1df9f9c3cc115bb65ee76a0c244
 +        self.root = Path(self.temporary.name)
 +        self.database = self.root / "home.sqlite3"
 +        create_authoritative_recovery_database(self.database)
-+        self.audit = audit_database(self.database)
++        _, self.revision_evidence = create_clean_test_checkout(self.root)
++        self.audit = audit_database(
++            self.database, repository_revision=self.revision_evidence
++        )
 +
 +    def manifest(self) -> PrivateRecoveryManifest:
 +        return PrivateRecoveryManifest.create(
@@ -3369,10 +3899,10 @@ index 0000000000000000000000000000000000000000..6633a1df9f9c3cc115bb65ee76a0c244
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_process_crash.py b/backend/tests/test_recovery_process_crash.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d2267585f
+index 0000000000000000000000000000000000000000..8ffe94426bbc7bf0afcccf54200d09768e6d6434
 --- /dev/null
 +++ b/backend/tests/test_recovery_process_crash.py
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,235 @@
 +from __future__ import annotations
 +
 +import os
@@ -3436,7 +3966,7 @@ index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d
 +            import sys
 +            from pathlib import Path
 +            from app.recovery.age_tool import verify_age_tool_installation
-+            from app.recovery.revision import verify_repository_checkout
++            from app.recovery.revision import verify_runtime_repository_checkout
 +            from app.recovery.service import restore_encrypted_backup
 +
 +            crash_at = sys.argv[1]
@@ -3451,8 +3981,7 @@ index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d
 +                proof_path=Path(sys.argv[10]),
 +                age_binary=Path(sys.argv[11]),
 +            )
-+            revision = verify_repository_checkout(
-+                repository_root=Path(sys.argv[12]),
++            revision = verify_runtime_repository_checkout(
 +                requested_revision=sys.argv[6],
 +            )
 +            restore_encrypted_backup(
@@ -3535,7 +4064,7 @@ index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d
 +            import sys
 +            from pathlib import Path
 +            from app.recovery.age_tool import verify_age_tool_installation
-+            from app.recovery.revision import verify_repository_checkout
++            from app.recovery.revision import verify_runtime_repository_checkout
 +            from app.recovery.service import create_encrypted_backup
 +
 +            age_tool = verify_age_tool_installation(
@@ -3546,8 +4075,7 @@ index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d
 +            def observer(stage):
 +                if stage == "backup_artifact_published":
 +                    os._exit(23)
-+            revision = verify_repository_checkout(
-+                repository_root=Path(sys.argv[11]),
++            revision = verify_runtime_repository_checkout(
 +                requested_revision=sys.argv[9],
 +            )
 +            create_encrypted_backup(
@@ -3612,10 +4140,10 @@ index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_revision.py b/backend/tests/test_recovery_revision.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..663c37ea9f26aa21e018e69e1c95b2e7343438ae
+index 0000000000000000000000000000000000000000..2a121857c7b19dc394d5c24bb1324735485ef571
 --- /dev/null
 +++ b/backend/tests/test_recovery_revision.py
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,107 @@
 +from __future__ import annotations
 +
 +import subprocess
@@ -3623,12 +4151,14 @@ index 0000000000000000000000000000000000000000..663c37ea9f26aa21e018e69e1c95b2e7
 +import unittest
 +from pathlib import Path
 +
++from app.recovery.age_tool import load_tool_lock
 +from app.recovery.revision import (
 +    RevisionEvidenceError,
++    VerifiedRepositoryRevision,
 +    require_verified_revision,
-+    verify_repository_checkout,
++    verify_runtime_repository_checkout,
 +)
-+from recovery_test_support import create_clean_test_checkout
++from recovery_test_support import REPOSITORY_REVISION, RUNTIME_REPOSITORY_ROOT
 +
 +
 +class RecoveryRevisionEvidenceTests(unittest.TestCase):
@@ -3636,46 +4166,67 @@ index 0000000000000000000000000000000000000000..663c37ea9f26aa21e018e69e1c95b2e7
 +        self.temporary = tempfile.TemporaryDirectory()
 +        self.addCleanup(self.temporary.cleanup)
 +        self.root = Path(self.temporary.name)
-+        self.checkout, self.evidence = create_clean_test_checkout(self.root)
 +
-+    def test_verified_revision_binds_actual_clean_head(self) -> None:
-+        replay = verify_repository_checkout(
-+            repository_root=self.checkout,
-+            requested_revision=self.evidence.revision,
-+        )
-+        self.assertEqual(replay, self.evidence)
++    def test_verified_revision_binds_exact_executing_checkout(self) -> None:
++        evidence = verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
++        self.assertEqual(evidence.repository_root, RUNTIME_REPOSITORY_ROOT)
++        self.assertEqual(require_verified_revision(evidence), evidence)
 +        with self.assertRaisesRegex(RevisionEvidenceError, "does not match Git HEAD"):
-+            verify_repository_checkout(
-+                repository_root=self.checkout,
-+                requested_revision="0" * 40,
-+            )
++            verify_runtime_repository_checkout(requested_revision="0" * 40)
 +
-+    def test_tracked_dirtiness_rejected_but_untracked_runtime_path_not_inspected(self) -> None:
-+        (self.checkout / "source.txt").write_text("dirty\n", encoding="utf-8")
-+        with self.assertRaisesRegex(RevisionEvidenceError, "Tracked source changes"):
-+            verify_repository_checkout(
-+                repository_root=self.checkout,
-+                requested_revision=self.evidence.revision,
-+            )
-+        with self.assertRaisesRegex(RevisionEvidenceError, "Tracked source changes"):
-+            require_verified_revision(self.evidence)
++    def test_foreign_clean_checkout_evidence_is_rejected(self) -> None:
++        foreign = self.root / "foreign"
++        foreign.mkdir()
++        evidence = VerifiedRepositoryRevision._from_verification(
++            REPOSITORY_REVISION, foreign.resolve()
++        )
++        with self.assertRaisesRegex(RevisionEvidenceError, "foreign repository"):
++            require_verified_revision(evidence)
 +
++    def test_tracked_dirty_and_untracked_loadable_source_are_rejected(self) -> None:
++        tracked = RUNTIME_REPOSITORY_ROOT / "README.md"
++        original = tracked.read_bytes()
++        try:
++            tracked.write_bytes(original + b"\n")
++            with self.assertRaisesRegex(RevisionEvidenceError, "Tracked source changes"):
++                verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
++        finally:
++            tracked.write_bytes(original)
++
++        untracked = RUNTIME_REPOSITORY_ROOT / "backend" / "app" / "recovery_probe.py"
++        try:
++            untracked.write_text("LOADABLE = True\n", encoding="utf-8")
++            with self.assertRaisesRegex(RevisionEvidenceError, "Untracked application source"):
++                verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
++        finally:
++            untracked.unlink(missing_ok=True)
++
++    def test_ignored_private_runtime_data_does_not_invalidate_revision(self) -> None:
++        private = RUNTIME_REPOSITORY_ROOT / "backend" / "data" / "private.sqlite3"
++        private.parent.mkdir(parents=True, exist_ok=True)
++        try:
++            private.write_bytes(b"private")
++            evidence = verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
++            self.assertEqual(evidence.revision, REPOSITORY_REVISION)
++        finally:
++            private.unlink(missing_ok=True)
++
++    def test_autocrlf_checkout_preserves_tool_lock_canonical_bytes(self) -> None:
++        clone = self.root / "autocrlf"
 +        subprocess.run(
-+            ("git", "-C", str(self.checkout), "restore", "source.txt"),
-+            check=True,
-+            timeout=30,
-+        )
-+        (self.checkout / "private-runtime.sqlite3").write_bytes(b"private")
-+        self.assertEqual(
-+            verify_repository_checkout(
-+                repository_root=self.checkout,
-+                requested_revision=self.evidence.revision,
++            (
++                "git", "-c", "core.autocrlf=true", "clone", "--no-local", "-q",
++                str(RUNTIME_REPOSITORY_ROOT), str(clone),
 +            ),
-+            self.evidence,
++            check=True,
++            timeout=60,
 +        )
++        lock = clone / "backend" / "recovery-tools.lock.json"
++        raw = lock.read_bytes()
++        self.assertNotIn(b"\r\n", raw)
++        self.assertTrue(load_tool_lock(lock))
 +
 +    def test_gitignore_defense_is_narrow(self) -> None:
-+        repository = Path(__file__).resolve().parents[2]
 +        ignored = (
 +            ".mori-silas-backup-deadbeef.staging/private",
 +            ".mori-silas-restore-deadbeef.staging/private",
@@ -3684,30 +4235,14 @@ index 0000000000000000000000000000000000000000..663c37ea9f26aa21e018e69e1c95b2e7
 +        )
 +        for candidate in ignored:
 +            result = subprocess.run(
-+                (
-+                    "git",
-+                    "-C",
-+                    str(repository),
-+                    "check-ignore",
-+                    "--no-index",
-+                    "-q",
-+                    candidate,
-+                ),
++                ("git", "-C", str(RUNTIME_REPOSITORY_ROOT), "check-ignore", "--no-index", "-q", candidate),
 +                check=False,
 +                timeout=30,
 +            )
 +            self.assertEqual(result.returncode, 0, candidate)
 +        for candidate in ("ordinary.zip", "ordinary.txt"):
 +            result = subprocess.run(
-+                (
-+                    "git",
-+                    "-C",
-+                    str(repository),
-+                    "check-ignore",
-+                    "--no-index",
-+                    "-q",
-+                    candidate,
-+                ),
++                ("git", "-C", str(RUNTIME_REPOSITORY_ROOT), "check-ignore", "--no-index", "-q", candidate),
 +                check=False,
 +                timeout=30,
 +            )
@@ -3718,16 +4253,18 @@ index 0000000000000000000000000000000000000000..663c37ea9f26aa21e018e69e1c95b2e7
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_service.py b/backend/tests/test_recovery_service.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d19545cc71d7
+index 0000000000000000000000000000000000000000..3672127d5968f9059d6af5c25a767a77dd228931
 --- /dev/null
 +++ b/backend/tests/test_recovery_service.py
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,639 @@
 +from __future__ import annotations
 +
 +import tempfile
 +import threading
 +import time
 +import unittest
++import shutil
++import sqlite3
 +from pathlib import Path
 +from unittest.mock import patch
 +
@@ -3749,12 +4286,14 @@ index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d195
 +    RecoveryCleanupError,
 +    RecoveryServiceError,
 +    RecoveryStagingConflictError,
++    RecoveryTargetNamespaceError,
 +    _stage_name,
 +    _target_fingerprint,
 +    cleanup_stale_staging,
 +    create_encrypted_backup,
 +    restore_encrypted_backup,
 +)
++from app.recovery.revision import RevisionEvidenceError, VerifiedRepositoryRevision
 +from recovery_test_support import (
 +    configured_age_tools,
 +    create_authoritative_recovery_database,
@@ -3809,14 +4348,18 @@ index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d195
 +        )
 +
 +    def test_real_encrypted_backup_restore_and_authoritative_readback(self) -> None:
-+        before = audit_database(self.database)
++        before = audit_database(
++            self.database, repository_revision=self.revision_evidence
++        )
 +        source_before = self.database.read_bytes()
 +        backup = self.backup()
 +        target = self.root / "restored.sqlite3"
 +        restored = self.restore(target)
 +        self.assertEqual(restored.audit, before)
 +        self.assertEqual(backup.audit, before)
-+        self.assertEqual(audit_database(target), before)
++        self.assertEqual(
++            audit_database(target, repository_revision=self.revision_evidence), before
++        )
 +        self.assertEqual(self.database.read_bytes(), source_before)
 +        self.assertTrue(self.artifact.is_file())
 +        self.assertTrue(self.receipt.is_file())
@@ -3887,6 +4430,26 @@ index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d195
 +        self.assertFalse(self.receipt.exists())
 +        self.assertFalse(tuple(self.root.glob(".mori-silas-backup-*.staging")))
 +
++    def test_foreign_revision_evidence_cannot_label_service_output(self) -> None:
++        foreign = self.root / "foreign-checkout"
++        foreign.mkdir()
++        evidence = VerifiedRepositoryRevision._from_verification(
++            self.revision_evidence.revision,
++            foreign.resolve(),
++        )
++        with self.assertRaisesRegex(RevisionEvidenceError, "foreign repository"):
++            create_encrypted_backup(
++                source_database_path=self.database,
++                encrypted_artifact_path=self.artifact,
++                receipt_path=self.receipt,
++                repository_revision=evidence,
++                age_tool=self.age_tool,
++                recipients=(self.recipient,),
++            )
++        self.assertFalse(self.artifact.exists())
++        self.assertFalse(self.receipt.exists())
++        self.assertFalse(tuple(self.root.glob(".mori-silas-backup-*.staging")))
++
 +    def test_caught_interruption_before_encryption_cleans_private_material(self) -> None:
 +        def interrupt(stage: str) -> None:
 +            if stage == "snapshot_verified":
@@ -3946,7 +4509,10 @@ index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d195
 +        thread.join()
 +        restored = self.restore(self.root / "online.sqlite3")
 +        self.assertGreaterEqual(restored.audit.counts["home_messages"], 1)
-+        audit_database(restored.restored_database_path)
++        audit_database(
++            restored.restored_database_path,
++            repository_revision=self.revision_evidence,
++        )
 +
 +    def test_caught_failure_cleans_owned_stage_and_stale_cleanup_is_collision_safe(self) -> None:
 +        self.backup()
@@ -4181,6 +4747,80 @@ index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d195
 +            with self.assertRaisesRegex(Exception, "encoded size limit"):
 +                self.restore(target)
 +        self.assertFalse(target.exists())
++
++    def test_restore_rejects_every_preexisting_sqlite_sidecar(self) -> None:
++        self.backup()
++        for suffix in ("-wal", "-shm", "-journal"):
++            with self.subTest(suffix=suffix):
++                target = self.root / f"occupied-{suffix[1:]}.sqlite3"
++                sidecar = Path(f"{target}{suffix}")
++                sidecar.write_bytes(b"foreign evidence")
++                with self.assertRaises(RecoveryTargetNamespaceError):
++                    self.restore(target)
++                self.assertFalse(target.exists())
++                self.assertEqual(sidecar.read_bytes(), b"foreign evidence")
++
++    def test_real_residual_wal_is_preserved_and_blocks_restore(self) -> None:
++        self.backup()
++        seed = self.root / "wal-seed.sqlite3"
++        connection = sqlite3.connect(seed)
++        try:
++            connection.execute("PRAGMA journal_mode = WAL")
++            connection.execute("PRAGMA wal_autocheckpoint = 0")
++            connection.execute("CREATE TABLE evidence(value TEXT)")
++            connection.execute("INSERT INTO evidence VALUES ('baseline')")
++            connection.commit()
++            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
++            connection.execute("INSERT INTO evidence VALUES ('residual')")
++            connection.commit()
++
++            target = self.root / "wal-contaminated.sqlite3"
++            sidecar = Path(f"{target}-wal")
++            saved_main = self.root / "saved-main.sqlite3"
++            shutil.copyfile(seed, saved_main)
++            shutil.copyfile(Path(f"{seed}-wal"), sidecar)
++
++            control = self.root / "wal-control.sqlite3"
++            shutil.copyfile(saved_main, control)
++            shutil.copyfile(sidecar, Path(f"{control}-wal"))
++            control_connection = sqlite3.connect(control)
++            try:
++                count = control_connection.execute(
++                    "SELECT COUNT(*) FROM evidence"
++                ).fetchone()[0]
++            finally:
++                control_connection.close()
++            self.assertEqual(count, 2)
++
++            original_wal = sidecar.read_bytes()
++            with self.assertRaises(RecoveryTargetNamespaceError):
++                self.restore(target)
++            self.assertFalse(target.exists())
++            self.assertEqual(sidecar.read_bytes(), original_wal)
++        finally:
++            connection.close()
++
++    def test_sidecar_race_after_publication_withdraws_only_owned_target(self) -> None:
++        self.backup()
++        target = self.root / "publication-race.sqlite3"
++        sidecar = Path(f"{target}-wal")
++
++        def observer(stage: str) -> None:
++            if stage == "restore_target_published":
++                sidecar.write_bytes(b"foreign race evidence")
++
++        with self.assertRaises(RecoveryTargetNamespaceError):
++            restore_encrypted_backup(
++                encrypted_artifact_path=self.artifact,
++                receipt_path=self.receipt,
++                identity_path=self.identity,
++                target_database_path=target,
++                repository_revision=self.revision_evidence,
++                age_tool=self.age_tool,
++                _stage_observer=observer,
++            )
++        self.assertFalse(target.exists())
++        self.assertEqual(sidecar.read_bytes(), b"foreign race evidence")
 +        self.assertFalse(tuple(self.root.glob(".mori-silas-restore-*.staging")))
 +
 +    def test_plaintext_cleanup_is_prepublication_and_failures_are_observable(self) -> None:
@@ -4258,10 +4898,10 @@ index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d195
 +    unittest.main()
 diff --git a/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d374f114ada
+index 0000000000000000000000000000000000000000..d6e3a61c21c0aeb2a3e4298db2ce052ce1f8067e
 --- /dev/null
 +++ b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,286 @@
 +# Stage 2D D-1A Local Recovery Runbook
 +
 +Status: **LOCAL RECOVERY SUBSTRATE**. This runbook does not claim that Stage
@@ -4277,17 +4917,21 @@ index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d37
 +authority.
 +
 +The checked-out repository revision defines the exact accepted migration list,
-+names, and checksums. Backup and restore bind the requested revision to the
-+actual Git `HEAD` of the checkout and reject staged or unstaged changes to
-+tracked source files. Untracked paths are deliberately not inspected because
-+runtime/private data is outside source provenance. A future packaged deployment
-+will need separately reviewed baked revision evidence; D-1A does not weaken the
-+checkout contract in anticipation of it. Restore fails closed when the artifact
-+revision or its migration history differs.
++names, checksums, and canonical schema. Backup, audit, and restore bind the
++requested revision to the actual Git `HEAD` of the same checkout containing the
++executing recovery package and migration directory. They reject staged or
++unstaged tracked changes and untracked loadable source below `backend/app`.
++Ignored runtime/private data is not inspected. Evidence from another repository
++or worktree cannot label an artifact. A future packaged deployment will need
++separately reviewed signed or baked revision evidence; D-1A does not weaken the
++source-checkout contract in anticipation of it.
 +
 +Before publication, restore performs SQLite integrity/foreign-key checks,
-+migration validation, datastore readiness checks, and authoritative owner
-+audit. This is not FastAPI lifespan startup. Real lifespan startup is tested
++migration validation, exact schema attestation against a temporary reference
++database built by those migrations, datastore readiness checks, and
++authoritative owner audit. Extra or missing tables, indexes, triggers, views,
++constraints, or foreign-key structure fail closed without repair. This is not
++FastAPI lifespan startup. Real lifespan startup is tested
 +separately after local restore; D-1C must repeat startup and authoritative
 +readback in the real clean environment. Startup cannot silently upgrade a stale
 +database.
@@ -4305,6 +4949,11 @@ index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d37
 +bounded before the next expensive processing step. These limits protect local
 +I/O and staging even when a valid ciphertext was created by an untrusted party;
 +they do not imply producer authentication.
++
++Before Python's ZIP parser is allowed to build its inventory, a format-specific
++preflight validates the EOCD/ZIP64 records, rejects multi-disk or impossible
++offsets, and bounds the entry count and encoded central directory. The regular
++ZIP validation then enforces the exact two-member contract.
 +
 +The manifest and database are encrypted together before leaving local staging.
 +The only plaintext companion is a sanitized receipt containing an opaque backup
@@ -4351,7 +5000,12 @@ index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d37
 +before publication. Its final state-changing boundary is a same-filesystem,
 +no-overwrite hard-link publication. It performs no expected fallible
 +permission-hardening step after the target becomes visible. Existing targets
-+are never replaced.
++are never replaced. The target namespace consists of the main database plus
++the sibling `-wal`, `-shm`, and `-journal` names. All four must be absent before
++staging and immediately before publication. A foreign sidecar detected across
++publication is preserved as evidence; the newly published main file is
++withdrawn only when its exact filesystem identity is still provable. Restore
++never opens, checkpoints, repairs, or deletes a foreign sidecar.
 +
 +Backup publishes two final names, which are not a filesystem transaction. The
 +encrypted artifact is published first and the receipt last. The receipt is the
@@ -4434,7 +5088,9 @@ index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d37
 +Audit an existing authoritative database without writing it:
 +
 +```text
-+python -m app.recovery verify --database PATH_TO_HOME_SQLITE
++python -m app.recovery verify \
++  --database PATH_TO_HOME_SQLITE \
++  --repository-revision FULL_40_CHARACTER_COMMIT_SHA
 +```
 +
 +Restore into a path that does not exist:
@@ -4467,12 +5123,19 @@ index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d37
 +
 +Successful restore proves ciphertext decryption and integrity verification,
 +receipt/artifact pair binding, exact envelope membership,
-+member size/digest, SQLite integrity and foreign keys, exact migration history,
++member size/digest, SQLite integrity and foreign keys, exact migration history
++and schema inventory,
 +ordinary Home readiness, canonical default Session, canonical Silas Subject,
 +Home Session/Message/Setting/Turn authority, A1 Evidence/validity history, and
 +A2 epoch/obligation/fence/settlement history. The receipt and command outcome
 +are evidence; do not record secrets, message content, local identity paths, or
 +unencrypted database material in a report.
++
++A canonical PREPARED A2 obligation may remain unresolved after a crash or may
++reconcile to a request conflict or other legal historical classification. The
++recovery audit preserves that history without treating it as settlement
++authority. SETTLED obligations remain strict and must still prove their exact
++Home batch, Evidence correspondence, and canonical settlement manifest.
 +
 +## Clean-environment drill still required
 +
