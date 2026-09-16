@@ -779,10 +779,10 @@ index 0000000000000000000000000000000000000000..a947f891f3316bbb6c09ce7be505fe52
 +    return value
 diff --git a/backend/app/recovery/archive.py b/backend/app/recovery/archive.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b5210a76cde280478e26b10bced2c270110e0bb
+index 0000000000000000000000000000000000000000..3603048e7ebc9e0498a21bc6d1091e2cbc292541
 --- /dev/null
 +++ b/backend/app/recovery/archive.py
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,341 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -1013,24 +1013,24 @@ index 0000000000000000000000000000000000000000..0b5210a76cde280478e26b10bced2c27
 +        ) = struct.unpack_from("<4s4H2IH", tail, relative_eocd)
 +        if eocd_offset + 22 + comment_length != size:
 +            raise RecoveryArchiveError("Recovery envelope ZIP terminator is inconsistent.")
-+        if disk_number or central_disk or entries_on_disk != entry_count:
-+            raise RecoveryArchiveError("Multi-disk recovery envelopes are unsupported.")
-+
 +        sentinel = (
-+            entry_count == 0xFFFF
++            disk_number == 0xFFFF
++            or central_disk == 0xFFFF
++            or entry_count == 0xFFFF
 +            or entries_on_disk == 0xFFFF
 +            or central_size == 0xFFFFFFFF
 +            or central_offset == 0xFFFFFFFF
 +        )
-+        directory_end = eocd_offset
-+        if sentinel:
-+            locator_offset = eocd_offset - 20
-+            if locator_offset < 0:
-+                raise RecoveryArchiveError("Recovery envelope ZIP64 locator is missing.")
++        locator_offset = eocd_offset - 20
++        locator = b""
++        if locator_offset >= 0:
 +            source.seek(locator_offset)
 +            locator = source.read(20)
-+            if len(locator) != 20 or locator[:4] != _ZIP64_LOCATOR_SIGNATURE:
-+                raise RecoveryArchiveError("Recovery envelope ZIP64 locator is invalid.")
++        has_zip64_locator = (
++            len(locator) == 20 and locator[:4] == _ZIP64_LOCATOR_SIGNATURE
++        )
++        directory_end = eocd_offset
++        if has_zip64_locator:
 +            _, zip64_disk, zip64_offset, total_disks = struct.unpack("<4sIQI", locator)
 +            if zip64_disk != 0 or total_disks != 1 or zip64_offset >= locator_offset:
 +                raise RecoveryArchiveError("Recovery envelope ZIP64 layout is invalid.")
@@ -1048,16 +1048,42 @@ index 0000000000000000000000000000000000000000..0b5210a76cde280478e26b10bced2c27
 +                _record_size,
 +                _made_by,
 +                _needed,
-+                disk_number,
-+                central_disk,
-+                entries_on_disk,
-+                entry_count,
-+                central_size,
-+                central_offset,
++                zip64_disk_number,
++                zip64_central_disk,
++                zip64_entries_on_disk,
++                zip64_entry_count,
++                zip64_central_size,
++                zip64_central_offset,
 +            ) = struct.unpack("<4sQ2H2I4Q", header)
-+            if disk_number or central_disk or entries_on_disk != entry_count:
++            if (
++                zip64_disk_number
++                or zip64_central_disk
++                or zip64_entries_on_disk != zip64_entry_count
++            ):
 +                raise RecoveryArchiveError("Multi-disk recovery envelopes are unsupported.")
++            classic_zip64_pairs = (
++                (disk_number, 0xFFFF, zip64_disk_number),
++                (central_disk, 0xFFFF, zip64_central_disk),
++                (entries_on_disk, 0xFFFF, zip64_entries_on_disk),
++                (entry_count, 0xFFFF, zip64_entry_count),
++                (central_size, 0xFFFFFFFF, zip64_central_size),
++                (central_offset, 0xFFFFFFFF, zip64_central_offset),
++            )
++            if any(
++                classic != marker and classic != effective
++                for classic, marker, effective in classic_zip64_pairs
++            ):
++                raise RecoveryArchiveError(
++                    "Recovery envelope classic and ZIP64 inventories conflict."
++                )
++            entry_count = zip64_entry_count
++            central_size = zip64_central_size
++            central_offset = zip64_central_offset
 +            directory_end = zip64_offset
++        elif sentinel:
++            raise RecoveryArchiveError("Recovery envelope ZIP64 locator is missing.")
++        elif disk_number or central_disk or entries_on_disk != entry_count:
++            raise RecoveryArchiveError("Multi-disk recovery envelopes are unsupported.")
 +
 +        if entry_count > len(_EXPECTED_MEMBERS):
 +            raise RecoveryArchiveError("Recovery envelope contains too many members.")
@@ -2154,7 +2180,7 @@ index 0000000000000000000000000000000000000000..8559dfa16e5dead2fa4ec5f117a34ca7
 +    return result.stdout.strip()
 diff --git a/backend/app/recovery/schema.py b/backend/app/recovery/schema.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5b93fe642c8b9cc5ff0bc81d56e2cf4ed97b7b0
+index 0000000000000000000000000000000000000000..9fc9d064b5b6648051cd8b602ee9799cb14e3d99
 --- /dev/null
 +++ b/backend/app/recovery/schema.py
 @@ -0,0 +1,106 @@
@@ -2200,7 +2226,7 @@ index 0000000000000000000000000000000000000000..d5b93fe642c8b9cc5ff0bc81d56e2cf4
 +        SELECT type, name, tbl_name, sql
 +        FROM sqlite_schema
 +        WHERE type IN ('table', 'index', 'trigger', 'view')
-+          AND name NOT LIKE 'sqlite_%'
++          AND name NOT GLOB 'sqlite_*'
 +        ORDER BY type, name
 +        """
 +    ).fetchall()
@@ -2218,7 +2244,7 @@ index 0000000000000000000000000000000000000000..d5b93fe642c8b9cc5ff0bc81d56e2cf4
 +    for row in connection.execute(
 +        """
 +        SELECT name FROM sqlite_schema
-+        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
++        WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
 +        ORDER BY name
 +        """
 +    ).fetchall():
@@ -2266,10 +2292,10 @@ index 0000000000000000000000000000000000000000..d5b93fe642c8b9cc5ff0bc81d56e2cf4
 +    ).encode("utf-8")
 diff --git a/backend/app/recovery/service.py b/backend/app/recovery/service.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93eb9cb2c5
+index 0000000000000000000000000000000000000000..573ea4c4d07f8c2b950d73953c0ceca76c0b2ee2
 --- /dev/null
 +++ b/backend/app/recovery/service.py
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,396 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -2333,13 +2359,6 @@ index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93
 +    restored_database_path: Path
 +    manifest: PrivateRecoveryManifest
 +    audit: RecoveryAuditSummary
-+
-+
-+@dataclass(frozen=True, slots=True)
-+class _PublishedFileIdentity:
-+    device: int
-+    inode: int
-+    size: int
 +
 +
 +def create_encrypted_backup(
@@ -2499,25 +2518,15 @@ index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93
 +        target.parent.mkdir(parents=True, exist_ok=True)
 +        result = RestoreResult(target, manifest, audit)
 +        _require_unused_sqlite_namespace(target)
-+        published = _publish_no_replace(extracted.database_path, target)
++        _publish_no_replace(extracted.database_path, target)
 +        _notify(_stage_observer, "restore_target_published")
 +        foreign_sidecars = tuple(
 +            path for path in _sqlite_sidecars(target) if os.path.lexists(path)
 +        )
 +        if foreign_sidecars:
-+            if _matches_published_identity(target, published):
-+                try:
-+                    target.unlink()
-+                except OSError as error:
-+                    raise RecoveryCleanupError(
-+                        "Contaminated restore target requires explicit reconciliation."
-+                    ) from error
-+                if os.path.lexists(target):
-+                    raise RecoveryCleanupError(
-+                        "Contaminated restore target could not be withdrawn safely."
-+                    )
 +            raise RecoveryTargetNamespaceError(
-+                "A foreign SQLite sidecar appeared during restore publication."
++                "A foreign SQLite sidecar appeared during restore publication; "
++                "the published namespace requires explicit reconciliation."
 +            )
 +        return result
 +    finally:
@@ -2602,7 +2611,7 @@ index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93
 +    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 +
 +
-+def _publish_no_replace(source: Path, target: Path) -> _PublishedFileIdentity:
++def _publish_no_replace(source: Path, target: Path) -> None:
 +    source_stat = source.stat()
 +    try:
 +        target.hardlink_to(source)
@@ -2621,11 +2630,6 @@ index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93
 +    target_stat = target.stat()
 +    if not os.path.samestat(source_stat, target_stat):
 +        raise RecoveryServiceError("Published recovery file identity changed unexpectedly.")
-+    return _PublishedFileIdentity(
-+        device=target_stat.st_dev,
-+        inode=target_stat.st_ino,
-+        size=target_stat.st_size,
-+    )
 +
 +
 +def _sqlite_sidecars(target: Path) -> tuple[Path, Path, Path]:
@@ -2643,21 +2647,6 @@ index 0000000000000000000000000000000000000000..4f2cc6b78fbd86b35d4f25f762a7ef93
 +        raise RecoveryTargetNamespaceError(
 +            "Restore target SQLite namespace is already occupied."
 +        )
-+
-+
-+def _matches_published_identity(
-+    target: Path, identity: _PublishedFileIdentity
-+) -> bool:
-+    try:
-+        current = target.stat()
-+    except OSError:
-+        return False
-+    return (
-+        current.st_dev == identity.device
-+        and current.st_ino == identity.inode
-+        and current.st_size == identity.size
-+        and not target.is_symlink()
-+    )
 +
 +
 +def _remove_sensitive_file(path: Path) -> None:
@@ -3306,10 +3295,10 @@ index 0000000000000000000000000000000000000000..6e561a881689dec545de74a3e7f14661
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_archive.py b/backend/tests/test_recovery_archive.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..667393d539edee56cfadea7afed2fe187dd63569
+index 0000000000000000000000000000000000000000..643047a34ae7b1498506317278e8b201b867e37d
 --- /dev/null
 +++ b/backend/tests/test_recovery_archive.py
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,346 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -3556,6 +3545,87 @@ index 0000000000000000000000000000000000000000..667393d539edee56cfadea7afed2fe18
 +        )
 +        self.assertEqual(extracted.manifest, self.manifest)
 +
++    def test_zip64_locator_overrides_tampered_small_classic_inventory_before_zipfile(self) -> None:
++        envelope = self.root / "zip64-large-inventory.zip"
++        with zipfile.ZipFile(envelope, "w", allowZip64=True) as archive:
++            for index in range(65_536):
++                archive.writestr(f"entry-{index}", b"")
++        raw = bytearray(envelope.read_bytes())
++        eocd = raw.rfind(b"PK\x05\x06")
++        self.assertEqual(raw[eocd - 20 : eocd - 16], b"PK\x06\x07")
++        struct.pack_into("<H", raw, eocd + 8, 2)
++        struct.pack_into("<H", raw, eocd + 10, 2)
++        struct.pack_into("<I", raw, eocd + 12, 64)
++        struct.pack_into("<I", raw, eocd + 16, 0)
++        envelope.write_bytes(raw)
++        with patch("app.recovery.archive.zipfile.ZipFile") as zip_parser:
++            with self.assertRaises(RecoveryArchiveError):
++                extract_recovery_envelope(
++                    envelope_path=envelope,
++                    destination_directory=self.root / "zip64-large-output",
++                )
++            zip_parser.assert_not_called()
++
++    def test_zip64_and_classic_inventory_contradictions_fail_preflight(self) -> None:
++        cases = (
++            ("count", 1, None, None),
++            ("size", 2, -1, None),
++            ("offset", 2, None, 1),
++        )
++        for name, classic_count, size_delta, offset_delta in cases:
++            with self.subTest(name=name):
++                envelope = self.root / f"zip64-conflict-{name}.zip"
++                create_recovery_envelope(
++                    database_path=self.database,
++                    manifest=self.manifest,
++                    output_path=envelope,
++                )
++                raw = envelope.read_bytes()
++                eocd = raw.rfind(b"PK\x05\x06")
++                fields = struct.unpack_from("<4s4H2IH", raw, eocd)
++                central_size = fields[5]
++                central_offset = fields[6]
++                zip64 = struct.pack(
++                    "<4sQ2H2I4Q",
++                    b"PK\x06\x06", 44, 45, 45, 0, 0, 2, 2,
++                    central_size, central_offset,
++                )
++                locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, eocd, 1)
++                classic = struct.pack(
++                    "<4s4H2IH",
++                    b"PK\x05\x06", 0, 0, classic_count, classic_count,
++                    central_size + (size_delta or 0),
++                    central_offset + (offset_delta or 0), 0,
++                )
++                envelope.write_bytes(raw[:eocd] + zip64 + locator + classic)
++                with patch("app.recovery.archive.zipfile.ZipFile") as zip_parser:
++                    with self.assertRaises(RecoveryArchiveError):
++                        extract_recovery_envelope(
++                            envelope_path=envelope,
++                            destination_directory=self.root / f"zip64-conflict-{name}-out",
++                        )
++                    zip_parser.assert_not_called()
++
++    def test_zip64_sentinel_without_locator_is_rejected_before_zipfile(self) -> None:
++        envelope = self.root / "zip64-missing-locator.zip"
++        create_recovery_envelope(
++            database_path=self.database,
++            manifest=self.manifest,
++            output_path=envelope,
++        )
++        raw = bytearray(envelope.read_bytes())
++        eocd = raw.rfind(b"PK\x05\x06")
++        struct.pack_into("<H", raw, eocd + 8, 0xFFFF)
++        struct.pack_into("<H", raw, eocd + 10, 0xFFFF)
++        envelope.write_bytes(raw)
++        with patch("app.recovery.archive.zipfile.ZipFile") as zip_parser:
++            with self.assertRaises(RecoveryArchiveError):
++                extract_recovery_envelope(
++                    envelope_path=envelope,
++                    destination_directory=self.root / "zip64-missing-locator-out",
++                )
++            zip_parser.assert_not_called()
++
 +    def test_raw_nul_member_name_is_rejected(self) -> None:
 +        envelope = self.root / "nul-name.zip"
 +        create_recovery_envelope(
@@ -3577,10 +3647,10 @@ index 0000000000000000000000000000000000000000..667393d539edee56cfadea7afed2fe18
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_audit.py b/backend/tests/test_recovery_audit.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ccb253f33c52384aa60ee36859315f953f891dc
+index 0000000000000000000000000000000000000000..6d4bdd5bf803d57d0db1b776424009e998f397e6
 --- /dev/null
 +++ b/backend/tests/test_recovery_audit.py
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,233 @@
 +from __future__ import annotations
 +
 +import sqlite3
@@ -3708,6 +3778,27 @@ index 0000000000000000000000000000000000000000..2ccb253f33c52384aa60ee36859315f9
 +        ):
 +            with self.assertRaises(RecoveryAuditError):
 +                self.audit()
++
++    def test_schema_attestation_does_not_hide_sqlite_foreign_names(self) -> None:
++        statements = (
++            "CREATE TRIGGER sqliteForeignTrigger AFTER INSERT ON sessions BEGIN SELECT 1; END",
++            "CREATE VIEW sqliteForeignView AS SELECT id FROM sessions",
++            "CREATE INDEX sqliteForeignIndex ON sessions(title)",
++            "CREATE TABLE sqliteForeignTable(value TEXT)",
++        )
++        for index, statement in enumerate(statements):
++            with self.subTest(statement=statement):
++                database = self.root / f"sqlite-foreign-{index}.sqlite3"
++                create_authoritative_recovery_database(database)
++                connection = connect_database(database)
++                try:
++                    connection.execute(statement)
++                finally:
++                    connection.close()
++                with self.assertRaises(RecoveryAuditError):
++                    audit_database(
++                        database, repository_revision=self.revision_evidence
++                    )
 +
 +    def test_schema_attestation_rejects_removed_index_and_altered_constraint(self) -> None:
 +        removed = self.root / "schema-missing-index.sqlite3"
@@ -4140,15 +4231,17 @@ index 0000000000000000000000000000000000000000..8ffe94426bbc7bf0afcccf54200d0976
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_revision.py b/backend/tests/test_recovery_revision.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a121857c7b19dc394d5c24bb1324735485ef571
+index 0000000000000000000000000000000000000000..bd44a745cf23bf745d96838fa813db2e9c48eb3e
 --- /dev/null
 +++ b/backend/tests/test_recovery_revision.py
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,135 @@
 +from __future__ import annotations
 +
 +import subprocess
 +import tempfile
++import threading
 +import unittest
++import uuid
 +from pathlib import Path
 +
 +from app.recovery.age_tool import load_tool_lock
@@ -4162,6 +4255,8 @@ index 0000000000000000000000000000000000000000..2a121857c7b19dc394d5c24bb1324735
 +
 +
 +class RecoveryRevisionEvidenceTests(unittest.TestCase):
++    _checkout_mutation_lock = threading.Lock()
++
 +    def setUp(self) -> None:
 +        self.temporary = tempfile.TemporaryDirectory()
 +        self.addCleanup(self.temporary.cleanup)
@@ -4184,32 +4279,56 @@ index 0000000000000000000000000000000000000000..2a121857c7b19dc394d5c24bb1324735
 +            require_verified_revision(evidence)
 +
 +    def test_tracked_dirty_and_untracked_loadable_source_are_rejected(self) -> None:
-+        tracked = RUNTIME_REPOSITORY_ROOT / "README.md"
-+        original = tracked.read_bytes()
-+        try:
-+            tracked.write_bytes(original + b"\n")
-+            with self.assertRaisesRegex(RevisionEvidenceError, "Tracked source changes"):
-+                verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
-+        finally:
-+            tracked.write_bytes(original)
++        with self._checkout_mutation_lock:
++            tracked = RUNTIME_REPOSITORY_ROOT / "README.md"
++            original = tracked.read_bytes()
++            try:
++                tracked.write_bytes(original + b"\n")
++                with self.assertRaisesRegex(
++                    RevisionEvidenceError, "Tracked source changes"
++                ):
++                    verify_runtime_repository_checkout(
++                        requested_revision=REPOSITORY_REVISION
++                    )
++            finally:
++                tracked.write_bytes(original)
 +
-+        untracked = RUNTIME_REPOSITORY_ROOT / "backend" / "app" / "recovery_probe.py"
-+        try:
-+            untracked.write_text("LOADABLE = True\n", encoding="utf-8")
-+            with self.assertRaisesRegex(RevisionEvidenceError, "Untracked application source"):
-+                verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
-+        finally:
-+            untracked.unlink(missing_ok=True)
++            untracked = (
++                RUNTIME_REPOSITORY_ROOT
++                / "backend"
++                / "app"
++                / f"recovery_probe_{uuid.uuid4().hex}.py"
++            )
++            self.assertFalse(untracked.exists())
++            try:
++                untracked.write_text("LOADABLE = True\n", encoding="utf-8")
++                with self.assertRaisesRegex(
++                    RevisionEvidenceError, "Untracked application source"
++                ):
++                    verify_runtime_repository_checkout(
++                        requested_revision=REPOSITORY_REVISION
++                    )
++            finally:
++                untracked.unlink(missing_ok=True)
 +
 +    def test_ignored_private_runtime_data_does_not_invalidate_revision(self) -> None:
-+        private = RUNTIME_REPOSITORY_ROOT / "backend" / "data" / "private.sqlite3"
-+        private.parent.mkdir(parents=True, exist_ok=True)
-+        try:
-+            private.write_bytes(b"private")
-+            evidence = verify_runtime_repository_checkout(requested_revision=REPOSITORY_REVISION)
-+            self.assertEqual(evidence.revision, REPOSITORY_REVISION)
-+        finally:
-+            private.unlink(missing_ok=True)
++        with self._checkout_mutation_lock:
++            private = (
++                RUNTIME_REPOSITORY_ROOT
++                / "backend"
++                / "data"
++                / f"recovery-private-{uuid.uuid4().hex}.sqlite3"
++            )
++            private.parent.mkdir(parents=True, exist_ok=True)
++            self.assertFalse(private.exists())
++            try:
++                private.write_bytes(b"private")
++                evidence = verify_runtime_repository_checkout(
++                    requested_revision=REPOSITORY_REVISION
++                )
++                self.assertEqual(evidence.revision, REPOSITORY_REVISION)
++            finally:
++                private.unlink(missing_ok=True)
 +
 +    def test_autocrlf_checkout_preserves_tool_lock_canonical_bytes(self) -> None:
 +        clone = self.root / "autocrlf"
@@ -4253,10 +4372,10 @@ index 0000000000000000000000000000000000000000..2a121857c7b19dc394d5c24bb1324735
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_service.py b/backend/tests/test_recovery_service.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3672127d5968f9059d6af5c25a767a77dd228931
+index 0000000000000000000000000000000000000000..9ef526ddeae341b725c2bfe2436ed51001ff6de2
 --- /dev/null
 +++ b/backend/tests/test_recovery_service.py
-@@ -0,0 +1,639 @@
+@@ -0,0 +1,664 @@
 +from __future__ import annotations
 +
 +import tempfile
@@ -4800,7 +4919,7 @@ index 0000000000000000000000000000000000000000..3672127d5968f9059d6af5c25a767a77
 +        finally:
 +            connection.close()
 +
-+    def test_sidecar_race_after_publication_withdraws_only_owned_target(self) -> None:
++    def test_sidecar_race_after_publication_preserves_reconcilable_namespace(self) -> None:
 +        self.backup()
 +        target = self.root / "publication-race.sqlite3"
 +        sidecar = Path(f"{target}-wal")
@@ -4819,9 +4938,34 @@ index 0000000000000000000000000000000000000000..3672127d5968f9059d6af5c25a767a77
 +                age_tool=self.age_tool,
 +                _stage_observer=observer,
 +            )
-+        self.assertFalse(target.exists())
++        self.assertTrue(target.is_file())
 +        self.assertEqual(sidecar.read_bytes(), b"foreign race evidence")
 +        self.assertFalse(tuple(self.root.glob(".mori-silas-restore-*.staging")))
++
++    def test_target_replacement_race_is_never_deleted_by_recovery(self) -> None:
++        self.backup()
++        target = self.root / "replacement-race.sqlite3"
++        sidecar = Path(f"{target}-wal")
++        replacement = b"foreign replacement must survive"
++
++        def observer(stage: str) -> None:
++            if stage == "restore_target_published":
++                target.unlink()
++                target.write_bytes(replacement)
++                sidecar.write_bytes(b"foreign sidecar")
++
++        with self.assertRaises(RecoveryTargetNamespaceError):
++            restore_encrypted_backup(
++                encrypted_artifact_path=self.artifact,
++                receipt_path=self.receipt,
++                identity_path=self.identity,
++                target_database_path=target,
++                repository_revision=self.revision_evidence,
++                age_tool=self.age_tool,
++                _stage_observer=observer,
++            )
++        self.assertEqual(target.read_bytes(), replacement)
++        self.assertEqual(sidecar.read_bytes(), b"foreign sidecar")
 +
 +    def test_plaintext_cleanup_is_prepublication_and_failures_are_observable(self) -> None:
 +        stage = self.root / _stage_name(self.artifact, "backup")
@@ -4898,10 +5042,10 @@ index 0000000000000000000000000000000000000000..3672127d5968f9059d6af5c25a767a77
 +    unittest.main()
 diff --git a/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6e3a61c21c0aeb2a3e4298db2ce052ce1f8067e
+index 0000000000000000000000000000000000000000..3bba48b894f4a8cd97a686095ae7f3fa011dbd21
 --- /dev/null
 +++ b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,291 @@
 +# Stage 2D D-1A Local Recovery Runbook
 +
 +Status: **LOCAL RECOVERY SUBSTRATE**. This runbook does not claim that Stage
@@ -4952,8 +5096,11 @@ index 0000000000000000000000000000000000000000..d6e3a61c21c0aeb2a3e4298db2ce052c
 +
 +Before Python's ZIP parser is allowed to build its inventory, a format-specific
 +preflight validates the EOCD/ZIP64 records, rejects multi-disk or impossible
-+offsets, and bounds the entry count and encoded central directory. The regular
-+ZIP validation then enforces the exact two-member contract.
++offsets, and bounds the entry count and encoded central directory. A physically
++present ZIP64 locator is authoritative even when classic EOCD fields are not
++sentinels; classic and ZIP64 descriptions must agree wherever both can
++represent the value. The regular ZIP validation then enforces the exact
++two-member contract.
 +
 +The manifest and database are encrypted together before leaving local staging.
 +The only plaintext companion is a sanitized receipt containing an opaque backup
@@ -5003,9 +5150,11 @@ index 0000000000000000000000000000000000000000..d6e3a61c21c0aeb2a3e4298db2ce052c
 +are never replaced. The target namespace consists of the main database plus
 +the sibling `-wal`, `-shm`, and `-journal` names. All four must be absent before
 +staging and immediately before publication. A foreign sidecar detected across
-+publication is preserved as evidence; the newly published main file is
-+withdrawn only when its exact filesystem identity is still provable. Restore
-+never opens, checkpoints, repairs, or deletes a foreign sidecar.
++publication makes the operation fail into explicit reconciliation: both the
++published target and foreign sidecar are preserved, and the target is not
++reported as a verified successful restore. Restore never attempts a
++check-then-unlink rollback and never opens, checkpoints, repairs, or deletes
++either path automatically.
 +
 +Backup publishes two final names, which are not a filesystem transaction. The
 +encrypted artifact is published first and the receipt last. The receipt is the
