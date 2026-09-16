@@ -1,3 +1,20 @@
+diff --git a/.gitignore b/.gitignore
+index 2a0e77f030b88feda6a5b9ffda7f1299efc91093..a7952ebf5e6423a872f5c372ee894d7a6d6286b5 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -6,6 +6,12 @@ backend/data/
+ backend/attachments/
+ backend/backups/
+ 
++# Stage 2D recovery private material (real identities stay outside the repo).
++**/.mori-silas-backup-*.staging/
++**/.mori-silas-restore-*.staging/
++recovery-identity*.txt
++recovery-envelope.zip
++
+ src/config/appConfig.js
+ !src/config/appConfig.example.js
+ 
 diff --git a/backend/app/db/message_authority.py b/backend/app/db/message_authority.py
 index 941d8d7fc9a31e11c72e80ebb834e94022cb02ea..a0e0095d19021917411305a64e4f5c870c7eb903 100644
 --- a/backend/app/db/message_authority.py
@@ -336,10 +353,10 @@ index 6b33ad9196ec3014301e98998ba34fdca5e22d57..585077f657a2d91f8108d1791d04b4d5
          *,
 diff --git a/backend/app/recovery/__init__.py b/backend/app/recovery/__init__.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed3f1250dd6416cf5ca425ececa0537463774a27
+index 0000000000000000000000000000000000000000..1cb308b1b15319b8e440ed565c5194eb2a02d4c7
 --- /dev/null
 +++ b/backend/app/recovery/__init__.py
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,23 @@
 +"""Home-native Stage 2D local recovery substrate."""
 +
 +from .audit import RecoveryAuditSummary, audit_database
@@ -350,15 +367,18 @@ index 0000000000000000000000000000000000000000..ed3f1250dd6416cf5ca425ececa05374
 +    create_encrypted_backup,
 +    restore_encrypted_backup,
 +)
++from .revision import VerifiedRepositoryRevision, verify_repository_checkout
 +
 +__all__ = [
 +    "BackupResult",
 +    "RecoveryAuditSummary",
 +    "RestoreResult",
++    "VerifiedRepositoryRevision",
 +    "audit_database",
 +    "cleanup_stale_staging",
 +    "create_encrypted_backup",
 +    "restore_encrypted_backup",
++    "verify_repository_checkout",
 +]
 diff --git a/backend/app/recovery/__main__.py b/backend/app/recovery/__main__.py
 new file mode 100644
@@ -372,10 +392,10 @@ index 0000000000000000000000000000000000000000..faaa63bdedf3b4bde981e3c529d07045
 +raise SystemExit(main())
 diff --git a/backend/app/recovery/age_tool.py b/backend/app/recovery/age_tool.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bcfc86de12
+index 0000000000000000000000000000000000000000..a947f891f3316bbb6c09ce7be505fe529ba3c803
 --- /dev/null
 +++ b/backend/app/recovery/age_tool.py
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,378 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -384,6 +404,7 @@ index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bc
 +import re
 +import subprocess
 +import tarfile
++import tempfile
 +import zipfile
 +from dataclasses import dataclass
 +from pathlib import Path
@@ -601,21 +622,71 @@ index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bc
 +    identity_path: Path,
 +    ciphertext_path: Path,
 +    plaintext_path: Path,
++    maximum_plaintext_bytes: int,
 +) -> None:
 +    _require_current_verified_tool(age_tool)
 +    if not identity_path.is_file() or identity_path.is_symlink():
 +        raise AgeToolError("Restore identity must be an existing regular file.")
-+    _run(
-+        (
-+            str(age_tool.binary_path),
-+            "--decrypt",
-+            "--identity",
-+            str(identity_path),
-+            "--output",
-+            str(plaintext_path),
-+            str(ciphertext_path),
-+        )
++    if maximum_plaintext_bytes < 1:
++        raise ValueError("maximum_plaintext_bytes must be positive.")
++    command = (
++        str(age_tool.binary_path),
++        "--decrypt",
++        "--identity",
++        str(identity_path),
++        str(ciphertext_path),
 +    )
++    environment = _age_environment()
++    process: subprocess.Popen[bytes] | None = None
++    completed = False
++    output_created = False
++    try:
++        with tempfile.TemporaryFile(mode="w+b") as diagnostics, plaintext_path.open(
++            "xb"
++        ) as target:
++            output_created = True
++            process = subprocess.Popen(
++                command,
++                stdout=subprocess.PIPE,
++                stderr=diagnostics,
++                env=environment,
++            )
++            assert process.stdout is not None
++            written = 0
++            while chunk := process.stdout.read(1024 * 1024):
++                written += len(chunk)
++                if written > maximum_plaintext_bytes:
++                    if process.poll() is None:
++                        process.kill()
++                    process.wait(timeout=30)
++                    raise AgeToolError(
++                        "Decrypted recovery envelope exceeds its size bound."
++                    )
++                target.write(chunk)
++            return_code = process.wait(timeout=120)
++            if return_code != 0:
++                raise AgeToolError("The verified age decryption failed.")
++            completed = True
++    except (OSError, subprocess.SubprocessError) as error:
++        if process is not None and process.poll() is None:
++            process.kill()
++            process.wait(timeout=30)
++        raise AgeToolError("The verified age decryption failed.") from error
++    except Exception:
++        if process is not None and process.poll() is None:
++            process.kill()
++            process.wait(timeout=30)
++        raise
++    finally:
++        if process is not None and process.stdout is not None:
++            process.stdout.close()
++        if output_created and not completed and plaintext_path.exists():
++            try:
++                plaintext_path.unlink()
++            except OSError as cleanup_error:
++                raise AgeToolError(
++                    "Partial decrypted recovery material could not be removed."
++                ) from cleanup_error
 +
 +
 +def _require_current_verified_tool(age_tool: VerifiedAgeTool) -> None:
@@ -674,9 +745,7 @@ index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bc
 +
 +
 +def _run(command: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
-+    environment = os.environ.copy()
-+    environment.pop("AGE_IDENTITIES", None)
-+    environment.pop("AGE_PLUGIN", None)
++    environment = _age_environment()
 +    try:
 +        return subprocess.run(
 +            command,
@@ -690,6 +759,13 @@ index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bc
 +        raise AgeToolError("The verified age operation failed.") from error
 +
 +
++def _age_environment() -> dict[str, str]:
++    environment = os.environ.copy()
++    environment.pop("AGE_IDENTITIES", None)
++    environment.pop("AGE_PLUGIN", None)
++    return environment
++
++
 +def _require_digest(value: object) -> str:
 +    if (
 +        type(value) is not str
@@ -700,10 +776,10 @@ index 0000000000000000000000000000000000000000..8a38378cbdfa0b933574845ef392b3bc
 +    return value
 diff --git a/backend/app/recovery/archive.py b/backend/app/recovery/archive.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..395ba182cb305bb821074cf13c0be03307f2dffc
+index 0000000000000000000000000000000000000000..c3c3c9fbd4ed912645dca0e0e3640792f81b3c54
 --- /dev/null
 +++ b/backend/app/recovery/archive.py
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,223 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -716,14 +792,15 @@ index 0000000000000000000000000000000000000000..395ba182cb305bb821074cf13c0be033
 +from .contracts import (
 +    DATABASE_MEMBER_NAME,
 +    MANIFEST_MEMBER_NAME,
++    MAX_DATABASE_BYTES,
 +    MAX_PRIVATE_MANIFEST_BYTES,
++    MAX_RECOVERY_ENVELOPE_BYTES,
 +    PrivateRecoveryManifest,
 +    RecoveryContractError,
 +)
 +from .permissions import restrict_private_path
 +
 +
-+MAX_DATABASE_BYTES = 8 * 1024 * 1024 * 1024
 +MAX_TOTAL_UNCOMPRESSED_BYTES = MAX_DATABASE_BYTES + MAX_PRIVATE_MANIFEST_BYTES
 +MAX_COMPRESSION_RATIO = 20
 +_EXPECTED_MEMBERS = frozenset((MANIFEST_MEMBER_NAME, DATABASE_MEMBER_NAME))
@@ -761,6 +838,7 @@ index 0000000000000000000000000000000000000000..395ba182cb305bb821074cf13c0be033
 +
 +
 +def inspect_recovery_envelope(envelope_path: Path) -> PrivateRecoveryManifest:
++    _require_bounded_envelope(envelope_path)
 +    try:
 +        with zipfile.ZipFile(envelope_path, "r") as archive:
 +            members = _validated_members(archive)
@@ -787,6 +865,7 @@ index 0000000000000000000000000000000000000000..395ba182cb305bb821074cf13c0be033
 +    envelope_path: Path,
 +    destination_directory: Path,
 +) -> ExtractedRecoveryEnvelope:
++    _require_bounded_envelope(envelope_path)
 +    destination_directory.mkdir(parents=False, exist_ok=False)
 +    database_path = destination_directory / DATABASE_MEMBER_NAME
 +    try:
@@ -824,8 +903,23 @@ index 0000000000000000000000000000000000000000..395ba182cb305bb821074cf13c0be033
 +        restrict_private_path(database_path, directory=False)
 +        return ExtractedRecoveryEnvelope(manifest, database_path)
 +    except Exception:
-+        shutil.rmtree(destination_directory, ignore_errors=True)
++        try:
++            shutil.rmtree(destination_directory)
++        except OSError as cleanup_error:
++            raise RecoveryArchiveError(
++                "Recovery extraction failed and plaintext cleanup also failed."
++            ) from cleanup_error
 +        raise
++
++
++def _require_bounded_envelope(envelope_path: Path) -> None:
++    try:
++        if not envelope_path.is_file() or envelope_path.is_symlink():
++            raise RecoveryArchiveError("Recovery envelope must be a regular file.")
++        if envelope_path.stat().st_size > MAX_RECOVERY_ENVELOPE_BYTES:
++            raise RecoveryArchiveError("Recovery envelope exceeds its encoded size limit.")
++    except OSError as error:
++        raise RecoveryArchiveError("Recovery envelope is unavailable.") from error
 +
 +
 +def _validated_members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
@@ -998,10 +1092,10 @@ index 0000000000000000000000000000000000000000..26fc322dd02cb734e9294d5382226e49
 +    return RecoveryAuditSummary(migrations, tuple(counts.items()))
 diff --git a/backend/app/recovery/cli.py b/backend/app/recovery/cli.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b5247b35d683e7ae7110eb856f6d3a961961cbb
+index 0000000000000000000000000000000000000000..868b4b4ea6e1d861947d0f9a391912afb30f1d62
 --- /dev/null
 +++ b/backend/app/recovery/cli.py
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,121 @@
 +from __future__ import annotations
 +
 +import argparse
@@ -1012,6 +1106,10 @@ index 0000000000000000000000000000000000000000..4b5247b35d683e7ae7110eb856f6d3a9
 +from .age_tool import verify_age_tool_installation
 +from .audit import audit_database
 +from .service import cleanup_stale_staging, create_encrypted_backup, restore_encrypted_backup
++from .revision import verify_repository_checkout
++
++
++_SOURCE_CHECKOUT_ROOT = Path(__file__).resolve().parents[3]
 +
 +
 +def build_parser() -> argparse.ArgumentParser:
@@ -1065,23 +1163,31 @@ index 0000000000000000000000000000000000000000..4b5247b35d683e7ae7110eb856f6d3a9
 +        print(json.dumps(age_tool.receipt_evidence(), sort_keys=True))
 +        return 0
 +    if args.command == "backup":
++        revision_evidence = verify_repository_checkout(
++            repository_root=_SOURCE_CHECKOUT_ROOT,
++            requested_revision=args.repository_revision,
++        )
 +        result = create_encrypted_backup(
 +            source_database_path=args.database,
 +            encrypted_artifact_path=args.artifact,
 +            receipt_path=args.receipt,
-+            repository_revision=args.repository_revision,
++            repository_revision=revision_evidence,
 +            age_tool=age_tool,
 +            recipients=args.recipient,
 +        )
 +        print(result.receipt.to_bytes().decode("utf-8"))
 +        return 0
 +    if args.command == "restore":
++        revision_evidence = verify_repository_checkout(
++            repository_root=_SOURCE_CHECKOUT_ROOT,
++            requested_revision=args.repository_revision,
++        )
 +        result = restore_encrypted_backup(
 +            encrypted_artifact_path=args.artifact,
 +            receipt_path=args.receipt,
 +            identity_path=args.identity,
 +            target_database_path=args.target,
-+            repository_revision=args.repository_revision,
++            repository_revision=revision_evidence,
 +            age_tool=age_tool,
 +        )
 +        print(json.dumps({"restored": True, "backup_id": result.manifest.backup_id}))
@@ -1113,10 +1219,10 @@ index 0000000000000000000000000000000000000000..4b5247b35d683e7ae7110eb856f6d3a9
 +    raise SystemExit(main())
 diff --git a/backend/app/recovery/contracts.py b/backend/app/recovery/contracts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258f44c4eba
+index 0000000000000000000000000000000000000000..0ff4f45a162c8ab168983c94a310d09925f31e5a
 --- /dev/null
 +++ b/backend/app/recovery/contracts.py
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,608 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -1139,6 +1245,16 @@ index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258
 +DATABASE_MEMBER_NAME = "home.sqlite3"
 +MANIFEST_MEMBER_NAME = "manifest.json"
 +MAX_PRIVATE_MANIFEST_BYTES = 65_536
++MAX_RECOVERY_RECEIPT_BYTES = 16_384
++MAX_DATABASE_BYTES = 8 * 1024 * 1024 * 1024
++# The envelope is ZIP_STORED and contains exactly the database and manifest.
++# One MiB is a conservative bound for ZIP/ZIP64 framing around those members.
++MAX_RECOVERY_ENVELOPE_BYTES = (
++    MAX_DATABASE_BYTES + MAX_PRIVATE_MANIFEST_BYTES + 1024 * 1024
++)
++# age framing is bounded independently from the plaintext envelope. This margin
++# is deliberately much larger than age's chunk/tag and recipient stanza overhead.
++MAX_ENCRYPTED_ARTIFACT_BYTES = MAX_RECOVERY_ENVELOPE_BYTES + 32 * 1024 * 1024
 +MAX_CONTRACT_DEPTH = 8
 +
 +RECOVERY_CLASS_NAMES = (
@@ -1242,6 +1358,54 @@ index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258
 +    return size, digest.hexdigest()
 +
 +
++def read_bounded_file(path, *, maximum_bytes: int, name: str) -> bytes:
++    """Read a regular file only after enforcing a strict encoded-size bound."""
++    try:
++        if not path.is_file() or path.is_symlink():
++            raise RecoveryContractError(f"{name} must be a regular file.")
++        declared_size = path.stat().st_size
++        if declared_size < 0 or declared_size > maximum_bytes:
++            raise RecoveryContractError(f"{name} exceeds its size bound.")
++        with path.open("rb") as source:
++            raw = source.read(maximum_bytes + 1)
++            if len(raw) > maximum_bytes or source.read(1):
++                raise RecoveryContractError(f"{name} exceeds its size bound.")
++        if len(raw) != declared_size:
++            raise RecoveryContractError(f"{name} changed while it was read.")
++        return raw
++    except OSError as error:
++        raise RecoveryContractError(f"{name} is unavailable.") from error
++
++
++def sha256_file_bounded(
++    path,
++    *,
++    maximum_bytes: int,
++    name: str,
++    chunk_size: int = 1024 * 1024,
++) -> tuple[int, str]:
++    """Hash a regular file without allowing it to cross a frozen size bound."""
++    try:
++        if not path.is_file() or path.is_symlink():
++            raise RecoveryContractError(f"{name} must be a regular file.")
++        declared_size = path.stat().st_size
++        if declared_size < 0 or declared_size > maximum_bytes:
++            raise RecoveryContractError(f"{name} exceeds its size bound.")
++        digest = hashlib.sha256()
++        size = 0
++        with path.open("rb") as source:
++            while chunk := source.read(chunk_size):
++                size += len(chunk)
++                if size > maximum_bytes:
++                    raise RecoveryContractError(f"{name} exceeds its size bound.")
++                digest.update(chunk)
++        if size != declared_size:
++            raise RecoveryContractError(f"{name} changed while it was hashed.")
++        return size, digest.hexdigest()
++    except OSError as error:
++        raise RecoveryContractError(f"{name} is unavailable.") from error
++
++
 +def _reject_constant(value: str) -> None:
 +    raise RecoveryContractError(f"Unsupported JSON constant: {value}")
 +
@@ -1303,6 +1467,18 @@ index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258
 +    if type(value) is not int or value < 0:
 +        raise RecoveryContractError(f"{name} must be a non-negative integer.")
 +    return value
++
++
++def _require_bounded_nonnegative_integer(
++    value: object,
++    name: str,
++    *,
++    maximum: int,
++) -> int:
++    integer = _require_nonnegative_integer(value, name)
++    if integer > maximum:
++        raise RecoveryContractError(f"{name} exceeds its size bound.")
++    return integer
 +
 +
 +def _require_sha256(value: object, name: str) -> str:
@@ -1564,7 +1740,11 @@ index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258
 +            _require_backup_id(backup_id),
 +            _require_nonnegative_integer(created_at_ms, "created_at_ms"),
 +            _require_revision(repository_revision),
-+            _require_nonnegative_integer(encrypted_size_bytes, "encrypted size"),
++            _require_bounded_nonnegative_integer(
++                encrypted_size_bytes,
++                "encrypted size",
++                maximum=MAX_ENCRYPTED_ARTIFACT_BYTES,
++            ),
 +            _require_sha256(encrypted_sha256, "encrypted sha256"),
 +            _validate_age_tool_evidence(age_tool_evidence),
 +        )
@@ -1572,7 +1752,7 @@ index 0000000000000000000000000000000000000000..892c0233f94646b0ed29d36b5f34f258
 +    @classmethod
 +    def parse(cls, raw: bytes) -> RecoveryReceipt:
 +        value = _require_mapping(
-+            _parse_canonical_json(raw, maximum_bytes=16_384),
++            _parse_canonical_json(raw, maximum_bytes=MAX_RECOVERY_RECEIPT_BYTES),
 +            "recovery receipt",
 +        )
 +        _require_exact_keys(
@@ -1714,12 +1894,127 @@ index 0000000000000000000000000000000000000000..f4ae1f63f1fb9490883569b69f716d98
 +        )
 +    except (OSError, subprocess.SubprocessError) as error:
 +        raise RecoveryPermissionError("Recovery Windows ACL restriction failed.") from error
+diff --git a/backend/app/recovery/revision.py b/backend/app/recovery/revision.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..289e13379cac81f4f295e96e7796ba85f8f2c8ec
+--- /dev/null
++++ b/backend/app/recovery/revision.py
+@@ -0,0 +1,109 @@
++from __future__ import annotations
++
++import re
++import subprocess
++from dataclasses import dataclass
++from pathlib import Path
++
++
++REVISION_EVIDENCE_CONTRACT_VERSION = "home-git-head-clean-tracked-v1"
++_FULL_REVISION = re.compile(r"^[0-9a-f]{40}$")
++
++
++class RevisionEvidenceError(RuntimeError):
++    """Raised when checkout provenance cannot be bound to a clean Git HEAD."""
++
++
++@dataclass(frozen=True, slots=True, init=False)
++class VerifiedRepositoryRevision:
++    """Opaque evidence issued only after inspecting a source checkout."""
++
++    revision: str
++    contract_version: str
++    repository_root: Path
++
++    @classmethod
++    def _from_verification(
++        cls, revision: str, repository_root: Path
++    ) -> VerifiedRepositoryRevision:
++        instance = object.__new__(cls)
++        object.__setattr__(instance, "revision", revision)
++        object.__setattr__(
++            instance, "contract_version", REVISION_EVIDENCE_CONTRACT_VERSION
++        )
++        object.__setattr__(instance, "repository_root", repository_root)
++        return instance
++
++
++def verify_repository_checkout(
++    *,
++    repository_root: str | Path,
++    requested_revision: str,
++) -> VerifiedRepositoryRevision:
++    """Bind a requested revision to the actual HEAD and tracked checkout state."""
++
++    if type(requested_revision) is not str or not _FULL_REVISION.fullmatch(
++        requested_revision
++    ):
++        raise RevisionEvidenceError("Requested repository revision is invalid.")
++    root = Path(repository_root).expanduser().resolve(strict=True)
++    if not root.is_dir():
++        raise RevisionEvidenceError("Repository root is not a directory.")
++    if _git(root, "rev-parse", "--is-inside-work-tree") != "true":
++        raise RevisionEvidenceError("Repository root is not a Git worktree.")
++    # Avoid round-tripping a Unicode Windows path through Git's output
++    # encoding. An empty prefix proves that cwd is the checkout root.
++    if _git(root, "rev-parse", "--show-prefix"):
++        raise RevisionEvidenceError("Revision evidence must use the checkout root.")
++    head = _git(root, "rev-parse", "--verify", "HEAD")
++    if not _FULL_REVISION.fullmatch(head):
++        raise RevisionEvidenceError("Git HEAD is not a full lowercase commit SHA.")
++    if head != requested_revision:
++        raise RevisionEvidenceError("Requested revision does not match Git HEAD.")
++    # Intentionally ignores untracked paths: runtime/private data is outside
++    # source provenance and must not be inspected or named by this check.
++    tracked_status = _git(
++        root,
++        "status",
++        "--porcelain=v1",
++        "--untracked-files=no",
++    )
++    if tracked_status:
++        raise RevisionEvidenceError(
++            "Tracked source changes prevent clean Git HEAD provenance."
++        )
++    return VerifiedRepositoryRevision._from_verification(head, root)
++
++
++def require_verified_revision(
++    evidence: VerifiedRepositoryRevision,
++) -> VerifiedRepositoryRevision:
++    if type(evidence) is not VerifiedRepositoryRevision:
++        raise TypeError("Recovery operations require verified revision evidence.")
++    if (
++        evidence.contract_version != REVISION_EVIDENCE_CONTRACT_VERSION
++        or not _FULL_REVISION.fullmatch(evidence.revision)
++        or not evidence.repository_root.is_absolute()
++    ):
++        raise RevisionEvidenceError("Repository revision evidence is malformed.")
++    current = verify_repository_checkout(
++        repository_root=evidence.repository_root,
++        requested_revision=evidence.revision,
++    )
++    if current != evidence:
++        raise RevisionEvidenceError("Repository revision evidence changed after issue.")
++    return current
++
++
++def _git(root: Path, *arguments: str) -> str:
++    try:
++        result = subprocess.run(
++            ("git", "-C", str(root), *arguments),
++            check=True,
++            capture_output=True,
++            text=True,
++            timeout=30,
++        )
++    except (OSError, subprocess.SubprocessError) as error:
++        raise RevisionEvidenceError("Git revision evidence could not be verified.") from error
++    return result.stdout.strip()
 diff --git a/backend/app/recovery/service.py b/backend/app/recovery/service.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a47b30cf2
+index 0000000000000000000000000000000000000000..8df670f881cef40d7472726730910a4662ab9326
 --- /dev/null
 +++ b/backend/app/recovery/service.py
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,359 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -1736,13 +2031,19 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +from .archive import create_recovery_envelope, extract_recovery_envelope
 +from .audit import RecoveryAuditError, RecoveryAuditSummary, audit_database
 +from .contracts import (
++    MAX_ENCRYPTED_ARTIFACT_BYTES,
++    MAX_RECOVERY_ENVELOPE_BYTES,
++    MAX_RECOVERY_RECEIPT_BYTES,
 +    PrivateRecoveryManifest,
 +    RecoveryContractError,
 +    RecoveryReceipt,
 +    RecoveryStagingMarker,
++    read_bounded_file,
 +    sha256_file,
++    sha256_file_bounded,
 +)
 +from .permissions import restrict_private_path
++from .revision import VerifiedRepositoryRevision, require_verified_revision
 +
 +
 +class RecoveryServiceError(RuntimeError):
@@ -1751,6 +2052,10 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +
 +class RecoveryStagingConflictError(RecoveryServiceError):
 +    """Raised when target-bound staging already exists and may still be live."""
++
++
++class RecoveryCleanupError(RecoveryServiceError):
++    """Raised when ordinary recovery cleanup cannot prove plaintext removal."""
 +
 +
 +StageObserver = Callable[[str], None]
@@ -1776,12 +2081,13 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +    source_database_path: str | Path,
 +    encrypted_artifact_path: str | Path,
 +    receipt_path: str | Path,
-+    repository_revision: str,
++    repository_revision: VerifiedRepositoryRevision,
 +    age_tool: VerifiedAgeTool,
 +    recipients: Sequence[str],
 +    created_at_ms: int | None = None,
 +    _stage_observer: StageObserver | None = None,
 +) -> BackupResult:
++    revision = require_verified_revision(repository_revision).revision
 +    source = Path(source_database_path).expanduser().resolve(strict=True)
 +    artifact = Path(encrypted_artifact_path).expanduser().resolve()
 +    receipt_target = Path(receipt_path).expanduser().resolve()
@@ -1803,7 +2109,7 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        manifest = PrivateRecoveryManifest.create(
 +            backup_id=str(uuid.uuid4()),
 +            created_at_ms=timestamp,
-+            repository_revision=repository_revision,
++            repository_revision=revision,
 +            database_size_bytes=database_size,
 +            database_sha256=database_digest,
 +            migrations=audit.migrations,
@@ -1823,7 +2129,11 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        )
 +        _restrict_file(ciphertext)
 +        _notify(_stage_observer, "ciphertext_created")
-+        encrypted_size, encrypted_digest = sha256_file(ciphertext)
++        encrypted_size, encrypted_digest = sha256_file_bounded(
++            ciphertext,
++            maximum_bytes=MAX_ENCRYPTED_ARTIFACT_BYTES,
++            name="Encrypted recovery artifact",
++        )
 +        receipt = RecoveryReceipt.create(
 +            backup_id=manifest.backup_id,
 +            created_at_ms=manifest.created_at_ms,
@@ -1834,14 +2144,14 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        )
 +        receipt_staged.write_bytes(receipt.to_bytes())
 +        _restrict_file(receipt_staged)
++        _remove_sensitive_file(snapshot)
++        _remove_sensitive_file(envelope)
 +        _publish_no_replace(ciphertext, artifact)
 +        _notify(_stage_observer, "backup_artifact_published")
 +        _publish_no_replace(receipt_staged, receipt_target)
 +        return BackupResult(artifact, receipt_target, receipt, audit)
-+    except Exception:
-+        raise
 +    finally:
-+        shutil.rmtree(stage, ignore_errors=True)
++        _cleanup_owned_stage(stage)
 +
 +
 +def restore_encrypted_backup(
@@ -1850,10 +2160,11 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +    receipt_path: str | Path,
 +    identity_path: str | Path,
 +    target_database_path: str | Path,
-+    repository_revision: str,
++    repository_revision: VerifiedRepositoryRevision,
 +    age_tool: VerifiedAgeTool,
 +    _stage_observer: StageObserver | None = None,
 +) -> RestoreResult:
++    revision = require_verified_revision(repository_revision).revision
 +    artifact = Path(encrypted_artifact_path).expanduser().resolve(strict=True)
 +    receipt_source = Path(receipt_path).expanduser().resolve(strict=True)
 +    identity = Path(identity_path).expanduser().resolve(strict=True)
@@ -1862,14 +2173,24 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        raise FileExistsError("Restore target already exists; overwrite is forbidden.")
 +    if artifact in (receipt_source, identity) or receipt_source == identity:
 +        raise RecoveryServiceError("Recovery inputs must be distinct files.")
-+    receipt = RecoveryReceipt.parse(receipt_source.read_bytes())
-+    encrypted_size, encrypted_digest = sha256_file(artifact)
++    receipt = RecoveryReceipt.parse(
++        read_bounded_file(
++            receipt_source,
++            maximum_bytes=MAX_RECOVERY_RECEIPT_BYTES,
++            name="Recovery receipt",
++        )
++    )
++    encrypted_size, encrypted_digest = sha256_file_bounded(
++        artifact,
++        maximum_bytes=MAX_ENCRYPTED_ARTIFACT_BYTES,
++        name="Encrypted recovery artifact",
++    )
 +    if (
 +        encrypted_size != receipt.encrypted_size_bytes
 +        or encrypted_digest != receipt.encrypted_sha256
 +    ):
 +        raise RecoveryServiceError("Encrypted artifact does not match its receipt.")
-+    if receipt.repository_revision != repository_revision:
++    if receipt.repository_revision != revision:
 +        raise RecoveryServiceError("Recovery artifact targets a different repository revision.")
 +
 +    stage = _new_stage_directory(target, "restore")
@@ -1882,6 +2203,7 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +            identity_path=identity,
 +            ciphertext_path=artifact,
 +            plaintext_path=decrypted_envelope,
++            maximum_plaintext_bytes=MAX_RECOVERY_ENVELOPE_BYTES,
 +        )
 +        _restrict_file(decrypted_envelope)
 +        _notify(_stage_observer, "ciphertext_decrypted_and_integrity_verified")
@@ -1889,12 +2211,13 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +            envelope_path=decrypted_envelope,
 +            destination_directory=extraction_directory,
 +        )
++        _remove_sensitive_file(decrypted_envelope)
 +        _notify(_stage_observer, "database_extracted")
 +        manifest = extracted.manifest
 +        if (
 +            manifest.backup_id != receipt.backup_id
 +            or manifest.created_at_ms != receipt.created_at_ms
-+            or manifest.repository_revision != repository_revision
++            or manifest.repository_revision != revision
 +        ):
 +            raise RecoveryServiceError("Private manifest does not match the recovery receipt.")
 +        audit = audit_database(extracted.database_path)
@@ -1910,7 +2233,7 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        _publish_no_replace(extracted.database_path, target)
 +        return result
 +    finally:
-+        shutil.rmtree(stage, ignore_errors=True)
++        _cleanup_owned_stage(stage)
 +
 +
 +def cleanup_stale_staging(target_path: str | Path, *, operation: str) -> int:
@@ -1929,7 +2252,13 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +    ):
 +        return 0
 +    try:
-+        marker = RecoveryStagingMarker.parse(marker_path.read_bytes())
++        marker = RecoveryStagingMarker.parse(
++            read_bounded_file(
++                marker_path,
++                maximum_bytes=4_096,
++                name="Recovery staging marker",
++            )
++        )
 +    except (OSError, RecoveryContractError):
 +        return 0
 +    if (
@@ -1963,7 +2292,12 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        restrict_private_path(marker_path, directory=False)
 +        restrict_private_path(stage, directory=True)
 +    except Exception:
-+        shutil.rmtree(stage, ignore_errors=True)
++        try:
++            _cleanup_owned_stage(stage)
++        except RecoveryCleanupError as cleanup_error:
++            raise RecoveryServiceError(
++                "Recovery staging setup and cleanup both failed."
++            ) from cleanup_error
 +        raise RecoveryServiceError("Recovery staging permissions could not be restricted.")
 +    return stage
 +
@@ -1995,6 +2329,34 @@ index 0000000000000000000000000000000000000000..e882688dcb31983284ecf0c3501a4c8a
 +        # The hard link already published the complete file. Staging cleanup
 +        # may remove the remaining name without changing the published inode.
 +        pass
++
++
++def _remove_sensitive_file(path: Path) -> None:
++    try:
++        path.unlink()
++    except OSError as error:
++        raise RecoveryCleanupError(
++            f"Sensitive recovery material could not be removed: {path.name}."
++        ) from error
++    if path.exists():
++        raise RecoveryCleanupError(
++            f"Sensitive recovery material still exists after cleanup: {path.name}."
++        )
++
++
++def _cleanup_owned_stage(stage: Path) -> None:
++    if not stage.exists():
++        return
++    try:
++        shutil.rmtree(stage)
++    except OSError as error:
++        raise RecoveryCleanupError(
++            "Recovery staging cleanup failed and requires explicit reconciliation."
++        ) from error
++    if stage.exists():
++        raise RecoveryCleanupError(
++            "Recovery staging remains after cleanup and requires explicit reconciliation."
++        )
 +
 +
 +def _require_distinct_nonexistent_outputs(source: Path, artifact: Path, receipt: Path) -> None:
@@ -2189,10 +2551,10 @@ index 0000000000000000000000000000000000000000..3bfc4bd55b7631df9e2267a9f3077fd6
 +{"artifacts":[{"name":"age-v1.3.2-linux-amd64.tar.gz","platform":"linux-amd64","proof_sha256":"98402fa59b4e433426156b4a7e74a32e44902e0434c61158f7de18ffc84f1f97","sha256":"cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"},{"name":"age-v1.3.2-linux-arm64.tar.gz","platform":"linux-arm64","proof_sha256":"a174de2bf22a72efedd1a779cbee8b7d5605b41a25fae085807003b4abf5688e","sha256":"6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4"},{"name":"age-v1.3.2-windows-amd64.zip","platform":"windows-amd64","proof_sha256":"00ae35a24a47b9bace52ec62f06d402f38f6ecba4ca099d060a137e82ef0bc1d","sha256":"f48d8f8f9ebe903ab5027ed067652f2cc1db94bc206976430133b905dcd8e8c7"},{"name":"age-v1.3.2-windows-arm64.zip","platform":"windows-arm64","proof_sha256":"62af308da80e3bac3e0d019922cba5011c3025a0293a95530d70a235490f014f","sha256":"fae351336c8d5f30f93cc3ccdec16d1ed7851d68cdd6656d41955cc31a447c9d"}],"contract_version":"mori-silas-home-recovery-tools-lock-v1","tool":"age","version":"1.3.2"}
 diff --git a/backend/tests/recovery_test_support.py b/backend/tests/recovery_test_support.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0ed1465c4d9795382a3cf726ec17df27592577e
+index 0000000000000000000000000000000000000000..a66154e6afcd82134b52a668e799371050edf306
 --- /dev/null
 +++ b/backend/tests/recovery_test_support.py
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,246 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -2221,9 +2583,56 @@ index 0000000000000000000000000000000000000000..f0ed1465c4d9795382a3cf726ec17df2
 +from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
 +from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
 +from app.recovery.age_tool import VerifiedAgeTool, verify_age_tool_installation
++from app.recovery.revision import VerifiedRepositoryRevision, verify_repository_checkout
 +
 +
 +REPOSITORY_REVISION = "07c5e5979fee636d14c1e049135b467e08415484"
++
++
++def create_clean_test_checkout(root: Path) -> tuple[Path, VerifiedRepositoryRevision]:
++    checkout = root / "revision-checkout"
++    checkout.mkdir()
++    subprocess.run(("git", "init", "-q", str(checkout)), check=True, timeout=30)
++    subprocess.run(
++        ("git", "-C", str(checkout), "config", "user.email", "recovery@test.invalid"),
++        check=True,
++        timeout=30,
++    )
++    subprocess.run(
++        ("git", "-C", str(checkout), "config", "user.name", "Recovery Test"),
++        check=True,
++        timeout=30,
++    )
++    (checkout / "source.txt").write_text("controlled source\n", encoding="utf-8")
++    subprocess.run(
++        ("git", "-C", str(checkout), "add", "source.txt"), check=True, timeout=30
++    )
++    subprocess.run(
++        (
++            "git",
++            "-C",
++            str(checkout),
++            "-c",
++            "commit.gpgsign=false",
++            "commit",
++            "-q",
++            "-m",
++            "test revision",
++        ),
++        check=True,
++        timeout=30,
++    )
++    revision = subprocess.run(
++        ("git", "-C", str(checkout), "rev-parse", "HEAD"),
++        check=True,
++        capture_output=True,
++        text=True,
++        timeout=30,
++    ).stdout.strip()
++    return checkout, verify_repository_checkout(
++        repository_root=checkout,
++        requested_revision=revision,
++    )
 +
 +
 +def request_hash(payload: TurnCreateRequest) -> str:
@@ -2394,10 +2803,10 @@ index 0000000000000000000000000000000000000000..f0ed1465c4d9795382a3cf726ec17df2
 +    return result.stdout.strip()
 diff --git a/backend/tests/test_recovery_age.py b/backend/tests/test_recovery_age.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..edbe572fe3c979ffafe0236c66dd1d30b52d5c7a
+index 0000000000000000000000000000000000000000..d76db3ca2f72c160542172dc92f87a18a73be4f7
 --- /dev/null
 +++ b/backend/tests/test_recovery_age.py
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,187 @@
 +from __future__ import annotations
 +
 +import tempfile
@@ -2458,6 +2867,7 @@ index 0000000000000000000000000000000000000000..edbe572fe3c979ffafe0236c66dd1d30
 +                identity_path=identity,
 +                ciphertext_path=ciphertext,
 +                plaintext_path=restored,
++                maximum_plaintext_bytes=1024,
 +            )
 +            self.assertEqual(restored.read_bytes(), plaintext.read_bytes())
 +            with self.assertRaises(AgeToolError):
@@ -2466,7 +2876,36 @@ index 0000000000000000000000000000000000000000..edbe572fe3c979ffafe0236c66dd1d30
 +                    identity_path=wrong_identity,
 +                    ciphertext_path=ciphertext,
 +                    plaintext_path=root / "wrong-output",
++                    maximum_plaintext_bytes=1024,
 +                )
++
++    def test_real_decryption_stops_and_removes_output_at_plaintext_bound(self) -> None:
++        tools = configured_age_tools()
++        if tools is None:
++            self.skipTest("HOME_RECOVERY_AGE_DIR does not name verified age evidence.")
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            identity = root / "identity.txt"
++            recipient = generate_pq_identity(tools.keygen, identity)
++            plaintext = root / "plain"
++            ciphertext = root / "cipher"
++            restored = root / "restored"
++            plaintext.write_bytes(b"0123456789")
++            encrypt_with_age(
++                age_tool=tools.verified,
++                recipients=(recipient,),
++                plaintext_path=plaintext,
++                ciphertext_path=ciphertext,
++            )
++            with self.assertRaisesRegex(AgeToolError, "exceeds its size bound"):
++                decrypt_with_age(
++                    age_tool=tools.verified,
++                    identity_path=identity,
++                    ciphertext_path=ciphertext,
++                    plaintext_path=restored,
++                    maximum_plaintext_bytes=9,
++                )
++            self.assertFalse(restored.exists())
 +
 +    def test_tool_verification_rejects_wrong_platform_proof_version_and_runtime_bytes(self) -> None:
 +        tools = configured_age_tools()
@@ -2930,10 +3369,10 @@ index 0000000000000000000000000000000000000000..6633a1df9f9c3cc115bb65ee76a0c244
 +    unittest.main()
 diff --git a/backend/tests/test_recovery_process_crash.py b/backend/tests/test_recovery_process_crash.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd76a2623b
+index 0000000000000000000000000000000000000000..de2dc21cd9406d2f55de7d1b5ca0da0d2267585f
 --- /dev/null
 +++ b/backend/tests/test_recovery_process_crash.py
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,237 @@
 +from __future__ import annotations
 +
 +import os
@@ -2951,9 +3390,9 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +    restore_encrypted_backup,
 +)
 +from recovery_test_support import (
-+    REPOSITORY_REVISION,
 +    configured_age_tools,
 +    create_authoritative_recovery_database,
++    create_clean_test_checkout,
 +    generate_pq_identity,
 +)
 +
@@ -2976,6 +3415,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +        self.root = Path(self.temporary.name)
 +        self.database = self.root / "source.sqlite3"
 +        create_authoritative_recovery_database(self.database)
++        self.checkout, self.revision_evidence = create_clean_test_checkout(self.root)
 +        self.identity = self.root / "identity.txt"
 +        self.recipient = generate_pq_identity(self.keygen, self.identity)
 +        self.artifact = self.root / "backup.age"
@@ -2984,7 +3424,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +            source_database_path=self.database,
 +            encrypted_artifact_path=self.artifact,
 +            receipt_path=self.receipt,
-+            repository_revision=REPOSITORY_REVISION,
++            repository_revision=self.revision_evidence,
 +            age_tool=self.age_tool,
 +            recipients=(self.recipient,),
 +        )
@@ -2996,6 +3436,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +            import sys
 +            from pathlib import Path
 +            from app.recovery.age_tool import verify_age_tool_installation
++            from app.recovery.revision import verify_repository_checkout
 +            from app.recovery.service import restore_encrypted_backup
 +
 +            crash_at = sys.argv[1]
@@ -3010,12 +3451,16 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +                proof_path=Path(sys.argv[10]),
 +                age_binary=Path(sys.argv[11]),
 +            )
++            revision = verify_repository_checkout(
++                repository_root=Path(sys.argv[12]),
++                requested_revision=sys.argv[6],
++            )
 +            restore_encrypted_backup(
 +                encrypted_artifact_path=Path(sys.argv[2]),
 +                receipt_path=Path(sys.argv[3]),
 +                identity_path=Path(sys.argv[4]),
 +                target_database_path=Path(sys.argv[5]),
-+                repository_revision=sys.argv[6],
++                repository_revision=revision,
 +                age_tool=age_tool,
 +                _stage_observer=observer,
 +            )
@@ -3036,12 +3481,13 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +                        str(self.receipt),
 +                        str(self.identity),
 +                        str(target),
-+                        REPOSITORY_REVISION,
++                        self.revision_evidence.revision,
 +                        str(self.age_tools.lock),
 +                        self.age_tools.platform,
 +                        str(self.age_tools.archive),
 +                        str(self.age_tools.proof),
 +                        str(self.age_tool.binary_path),
++                        str(self.checkout),
 +                    ),
 +                    cwd=Path(__file__).resolve().parents[1],
 +                    env=environment,
@@ -3065,7 +3511,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +                        receipt_path=self.receipt,
 +                        identity_path=self.identity,
 +                        target_database_path=target,
-+                        repository_revision=REPOSITORY_REVISION,
++                        repository_revision=self.revision_evidence,
 +                        age_tool=self.age_tool,
 +                    )
 +                self.assertEqual(cleanup_stale_staging(target, operation="restore"), 1)
@@ -3074,7 +3520,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +                    receipt_path=self.receipt,
 +                    identity_path=self.identity,
 +                    target_database_path=target,
-+                    repository_revision=REPOSITORY_REVISION,
++                    repository_revision=self.revision_evidence,
 +                    age_tool=self.age_tool,
 +                )
 +                self.assertTrue(restored.restored_database_path.is_file())
@@ -3089,6 +3535,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +            import sys
 +            from pathlib import Path
 +            from app.recovery.age_tool import verify_age_tool_installation
++            from app.recovery.revision import verify_repository_checkout
 +            from app.recovery.service import create_encrypted_backup
 +
 +            age_tool = verify_age_tool_installation(
@@ -3099,11 +3546,15 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +            def observer(stage):
 +                if stage == "backup_artifact_published":
 +                    os._exit(23)
++            revision = verify_repository_checkout(
++                repository_root=Path(sys.argv[11]),
++                requested_revision=sys.argv[9],
++            )
 +            create_encrypted_backup(
 +                source_database_path=Path(sys.argv[6]),
 +                encrypted_artifact_path=Path(sys.argv[7]),
 +                receipt_path=Path(sys.argv[8]),
-+                repository_revision=sys.argv[9],
++                repository_revision=revision,
 +                age_tool=age_tool,
 +                recipients=(sys.argv[10],),
 +                _stage_observer=observer,
@@ -3125,8 +3576,9 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +                str(self.database),
 +                str(artifact),
 +                str(receipt),
-+                REPOSITORY_REVISION,
++                self.revision_evidence.revision,
 +                self.recipient,
++                str(self.checkout),
 +            ),
 +            cwd=Path(__file__).resolve().parents[1],
 +            env=environment,
@@ -3148,7 +3600,7 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +                receipt_path=receipt,
 +                identity_path=self.identity,
 +                target_database_path=self.root / "not-accepted.sqlite3",
-+                repository_revision=REPOSITORY_REVISION,
++                repository_revision=self.revision_evidence,
 +                age_tool=self.age_tool,
 +            )
 +        self.assertEqual(cleanup_stale_staging(artifact, operation="backup"), 1)
@@ -3158,12 +3610,118 @@ index 0000000000000000000000000000000000000000..3b4759235f98f9b3d3bcfd730f903efd
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/backend/tests/test_recovery_revision.py b/backend/tests/test_recovery_revision.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..663c37ea9f26aa21e018e69e1c95b2e7343438ae
+--- /dev/null
++++ b/backend/tests/test_recovery_revision.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from app.recovery.revision import (
++    RevisionEvidenceError,
++    require_verified_revision,
++    verify_repository_checkout,
++)
++from recovery_test_support import create_clean_test_checkout
++
++
++class RecoveryRevisionEvidenceTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.checkout, self.evidence = create_clean_test_checkout(self.root)
++
++    def test_verified_revision_binds_actual_clean_head(self) -> None:
++        replay = verify_repository_checkout(
++            repository_root=self.checkout,
++            requested_revision=self.evidence.revision,
++        )
++        self.assertEqual(replay, self.evidence)
++        with self.assertRaisesRegex(RevisionEvidenceError, "does not match Git HEAD"):
++            verify_repository_checkout(
++                repository_root=self.checkout,
++                requested_revision="0" * 40,
++            )
++
++    def test_tracked_dirtiness_rejected_but_untracked_runtime_path_not_inspected(self) -> None:
++        (self.checkout / "source.txt").write_text("dirty\n", encoding="utf-8")
++        with self.assertRaisesRegex(RevisionEvidenceError, "Tracked source changes"):
++            verify_repository_checkout(
++                repository_root=self.checkout,
++                requested_revision=self.evidence.revision,
++            )
++        with self.assertRaisesRegex(RevisionEvidenceError, "Tracked source changes"):
++            require_verified_revision(self.evidence)
++
++        subprocess.run(
++            ("git", "-C", str(self.checkout), "restore", "source.txt"),
++            check=True,
++            timeout=30,
++        )
++        (self.checkout / "private-runtime.sqlite3").write_bytes(b"private")
++        self.assertEqual(
++            verify_repository_checkout(
++                repository_root=self.checkout,
++                requested_revision=self.evidence.revision,
++            ),
++            self.evidence,
++        )
++
++    def test_gitignore_defense_is_narrow(self) -> None:
++        repository = Path(__file__).resolve().parents[2]
++        ignored = (
++            ".mori-silas-backup-deadbeef.staging/private",
++            ".mori-silas-restore-deadbeef.staging/private",
++            "recovery-identity-primary.txt",
++            "recovery-envelope.zip",
++        )
++        for candidate in ignored:
++            result = subprocess.run(
++                (
++                    "git",
++                    "-C",
++                    str(repository),
++                    "check-ignore",
++                    "--no-index",
++                    "-q",
++                    candidate,
++                ),
++                check=False,
++                timeout=30,
++            )
++            self.assertEqual(result.returncode, 0, candidate)
++        for candidate in ("ordinary.zip", "ordinary.txt"):
++            result = subprocess.run(
++                (
++                    "git",
++                    "-C",
++                    str(repository),
++                    "check-ignore",
++                    "--no-index",
++                    "-q",
++                    candidate,
++                ),
++                check=False,
++                timeout=30,
++            )
++            self.assertEqual(result.returncode, 1, candidate)
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/backend/tests/test_recovery_service.py b/backend/tests/test_recovery_service.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7be54a6fc3
+index 0000000000000000000000000000000000000000..2a364cbc64d6c0b9b71d44eaf7c8d19545cc71d7
 --- /dev/null
 +++ b/backend/tests/test_recovery_service.py
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,534 @@
 +from __future__ import annotations
 +
 +import tempfile
@@ -3178,8 +3736,17 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +from app.db.repositories import DEFAULT_SESSION_ID, MessageRepository
 +from app.recovery.age_tool import AgeToolError
 +from app.recovery.audit import audit_database
-+from app.recovery.contracts import RecoveryReceipt, RecoveryStagingMarker, sha256_file
++from app.recovery.contracts import (
++    MAX_ENCRYPTED_ARTIFACT_BYTES,
++    MAX_RECOVERY_ENVELOPE_BYTES,
++    MAX_RECOVERY_RECEIPT_BYTES,
++    RecoveryReceipt,
++    RecoveryStagingMarker,
++    canonical_json_bytes,
++    sha256_file,
++)
 +from app.recovery.service import (
++    RecoveryCleanupError,
 +    RecoveryServiceError,
 +    RecoveryStagingConflictError,
 +    _stage_name,
@@ -3189,9 +3756,9 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +    restore_encrypted_backup,
 +)
 +from recovery_test_support import (
-+    REPOSITORY_REVISION,
 +    configured_age_tools,
 +    create_authoritative_recovery_database,
++    create_clean_test_checkout,
 +    generate_pq_identity,
 +)
 +
@@ -3214,6 +3781,7 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +        self.root = Path(self.temporary.name)
 +        self.database = self.root / "source.sqlite3"
 +        create_authoritative_recovery_database(self.database)
++        _, self.revision_evidence = create_clean_test_checkout(self.root)
 +        self.identity = self.root / "identity.txt"
 +        self.recipient = generate_pq_identity(self.keygen, self.identity)
 +        self.artifact = self.root / "backup.age"
@@ -3224,7 +3792,7 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +            source_database_path=self.database,
 +            encrypted_artifact_path=self.artifact,
 +            receipt_path=self.receipt,
-+            repository_revision=REPOSITORY_REVISION,
++            repository_revision=self.revision_evidence,
 +            age_tool=self.age_tool,
 +            recipients=(self.recipient,),
 +            created_at_ms=1_000,
@@ -3236,7 +3804,7 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +            receipt_path=self.receipt,
 +            identity_path=self.identity if identity is None else identity,
 +            target_database_path=target,
-+            repository_revision=REPOSITORY_REVISION,
++            repository_revision=self.revision_evidence,
 +            age_tool=self.age_tool,
 +        )
 +
@@ -3329,7 +3897,7 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +                source_database_path=self.database,
 +                encrypted_artifact_path=self.artifact,
 +                receipt_path=self.receipt,
-+                repository_revision=REPOSITORY_REVISION,
++                repository_revision=self.revision_evidence,
 +                age_tool=self.age_tool,
 +                recipients=(self.recipient,),
 +                _stage_observer=interrupt,
@@ -3410,7 +3978,7 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +                    source_database_path=self.database,
 +                    encrypted_artifact_path=self.artifact,
 +                    receipt_path=self.receipt,
-+                    repository_revision=REPOSITORY_REVISION,
++                    repository_revision=self.revision_evidence,
 +                    age_tool=self.age_tool,
 +                    recipients=(self.recipient,),
 +                    _stage_observer=observer,
@@ -3541,7 +4109,7 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +                receipt_path=self.receipt,
 +                identity_path=self.identity,
 +                target_database_path=observer_target,
-+                repository_revision=REPOSITORY_REVISION,
++                repository_revision=self.revision_evidence,
 +                age_tool=self.age_tool,
 +                _stage_observer=lambda stage: (
 +                    (_ for _ in ()).throw(RuntimeError("before publish"))
@@ -3551,15 +4119,149 @@ index 0000000000000000000000000000000000000000..6514ed4a9e61eb13bb51ea4ee6acff7b
 +            )
 +        self.assertFalse(observer_target.exists())
 +
++    def test_hostile_input_bounds_fail_before_unbounded_processing(self) -> None:
++        self.backup()
++
++        oversized_receipt = self.root / "oversized.receipt.json"
++        oversized_receipt.write_bytes(b"x" * (MAX_RECOVERY_RECEIPT_BYTES + 1))
++        with patch.object(
++            Path,
++            "read_bytes",
++            side_effect=AssertionError("unbounded read_bytes must not be used"),
++        ):
++            with self.assertRaisesRegex(Exception, "size bound"):
++                restore_encrypted_backup(
++                    encrypted_artifact_path=self.artifact,
++                    receipt_path=oversized_receipt,
++                    identity_path=self.identity,
++                    target_database_path=self.root / "oversized-receipt.sqlite3",
++                    repository_revision=self.revision_evidence,
++                    age_tool=self.age_tool,
++                )
++
++        receipt_value = RecoveryReceipt.parse(self.receipt.read_bytes()).as_value()
++        receipt_value["encrypted_artifact"]["size_bytes"] = (
++            MAX_ENCRYPTED_ARTIFACT_BYTES + 1
++        )
++        absurd_receipt = self.root / "absurd.receipt.json"
++        absurd_receipt.write_bytes(canonical_json_bytes(receipt_value))
++        with self.assertRaisesRegex(Exception, "size bound"):
++            restore_encrypted_backup(
++                encrypted_artifact_path=self.artifact,
++                receipt_path=absurd_receipt,
++                identity_path=self.identity,
++                target_database_path=self.root / "absurd.sqlite3",
++                repository_revision=self.revision_evidence,
++                age_tool=self.age_tool,
++            )
++
++        self.artifact.unlink()
++        with self.artifact.open("wb") as oversized:
++            oversized.truncate(MAX_ENCRYPTED_ARTIFACT_BYTES + 1)
++        with patch(
++            "app.recovery.service.decrypt_with_age",
++            side_effect=AssertionError("age must not run"),
++        ):
++            with self.assertRaisesRegex(Exception, "size bound"):
++                self.restore(self.root / "oversized-artifact.sqlite3")
++        self.assertFalse(tuple(self.root.glob(".mori-silas-restore-*.staging")))
++
++    def test_oversized_decrypted_envelope_fails_without_publication_and_cleans_stage(self) -> None:
++        self.backup()
++        target = self.root / "oversized-envelope.sqlite3"
++
++        def write_oversized_output(**arguments) -> None:
++            with arguments["plaintext_path"].open("wb") as output:
++                output.truncate(MAX_RECOVERY_ENVELOPE_BYTES + 1)
++
++        with patch(
++            "app.recovery.service.decrypt_with_age",
++            side_effect=write_oversized_output,
++        ):
++            with self.assertRaisesRegex(Exception, "encoded size limit"):
++                self.restore(target)
++        self.assertFalse(target.exists())
++        self.assertFalse(tuple(self.root.glob(".mori-silas-restore-*.staging")))
++
++    def test_plaintext_cleanup_is_prepublication_and_failures_are_observable(self) -> None:
++        stage = self.root / _stage_name(self.artifact, "backup")
++
++        def verify_plaintext_removed(event: str) -> None:
++            if event == "backup_artifact_published":
++                self.assertFalse((stage / "home.sqlite3").exists())
++                self.assertFalse((stage / "recovery-envelope.zip").exists())
++
++        create_encrypted_backup(
++            source_database_path=self.database,
++            encrypted_artifact_path=self.artifact,
++            receipt_path=self.receipt,
++            repository_revision=self.revision_evidence,
++            age_tool=self.age_tool,
++            recipients=(self.recipient,),
++            _stage_observer=verify_plaintext_removed,
++        )
++
++        failed_artifact = self.root / "cleanup-failed.age"
++        failed_receipt = self.root / "cleanup-failed.receipt.json"
++        with patch(
++            "app.recovery.service._remove_sensitive_file",
++            side_effect=RecoveryCleanupError("injected unlink failure"),
++        ):
++            with self.assertRaisesRegex(RecoveryCleanupError, "injected unlink failure"):
++                create_encrypted_backup(
++                    source_database_path=self.database,
++                    encrypted_artifact_path=failed_artifact,
++                    receipt_path=failed_receipt,
++                    repository_revision=self.revision_evidence,
++                    age_tool=self.age_tool,
++                    recipients=(self.recipient,),
++                )
++        self.assertFalse(failed_artifact.exists())
++        self.assertFalse(failed_receipt.exists())
++
++        restore_target = self.root / "restore-cleanup-failed.sqlite3"
++        with patch(
++            "app.recovery.service._remove_sensitive_file",
++            side_effect=RecoveryCleanupError("injected restore unlink failure"),
++        ):
++            with self.assertRaisesRegex(
++                RecoveryCleanupError, "injected restore unlink failure"
++            ):
++                self.restore(restore_target)
++        self.assertFalse(restore_target.exists())
++
++    def test_stage_cleanup_failure_is_reported_and_left_for_explicit_cleanup(self) -> None:
++        def interrupt(stage: str) -> None:
++            if stage == "snapshot_verified":
++                raise RuntimeError("stop before encryption")
++
++        with patch(
++            "app.recovery.service.shutil.rmtree",
++            side_effect=OSError("injected rmtree failure"),
++        ):
++            with self.assertRaisesRegex(RecoveryCleanupError, "explicit reconciliation"):
++                create_encrypted_backup(
++                    source_database_path=self.database,
++                    encrypted_artifact_path=self.artifact,
++                    receipt_path=self.receipt,
++                    repository_revision=self.revision_evidence,
++                    age_tool=self.age_tool,
++                    recipients=(self.recipient,),
++                    _stage_observer=interrupt,
++                )
++        stage = self.root / _stage_name(self.artifact, "backup")
++        self.assertTrue((stage / "home.sqlite3").is_file())
++        self.assertEqual(cleanup_stale_staging(self.artifact, operation="backup"), 1)
++
 +
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..21c53bfc9493d70abf763aa88af76f73b6f1ab84
+index 0000000000000000000000000000000000000000..4a96c3963652d59126e55a42ffde8d374f114ada
 --- /dev/null
 +++ b/docs/whole-mind/STAGE_2D_RECOVERY_RUNBOOK.md
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,263 @@
 +# Stage 2D D-1A Local Recovery Runbook
 +
 +Status: **LOCAL RECOVERY SUBSTRATE**. This runbook does not claim that Stage
@@ -3575,14 +4277,34 @@ index 0000000000000000000000000000000000000000..21c53bfc9493d70abf763aa88af76f73
 +authority.
 +
 +The checked-out repository revision defines the exact accepted migration list,
-+names, and checksums. Restore fails closed when the artifact revision or its
-+migration history differs. Application startup validation is run against the
-+restored candidate before publication; startup cannot silently upgrade it.
++names, and checksums. Backup and restore bind the requested revision to the
++actual Git `HEAD` of the checkout and reject staged or unstaged changes to
++tracked source files. Untracked paths are deliberately not inspected because
++runtime/private data is outside source provenance. A future packaged deployment
++will need separately reviewed baked revision evidence; D-1A does not weaken the
++checkout contract in anticipation of it. Restore fails closed when the artifact
++revision or its migration history differs.
++
++Before publication, restore performs SQLite integrity/foreign-key checks,
++migration validation, datastore readiness checks, and authoritative owner
++audit. This is not FastAPI lifespan startup. Real lifespan startup is tested
++separately after local restore; D-1C must repeat startup and authoritative
++readback in the real clean environment. Startup cannot silently upgrade a stale
++database.
 +
 +The private recovery envelope contains exactly two uncompressed regular-file members:
 +
 +- `manifest.json`
 +- `home.sqlite3`
++
++D-1A freezes an 8 GiB maximum database, adds only bounded ZIP/ZIP64 framing
++allowance for the decrypted envelope, and permits a separate conservative 32
++MiB `age` framing allowance for the encrypted artifact. Receipt bytes,
++receipt-declared encrypted size, actual encrypted size, streamed decrypted
++output, envelope inventory, members, and total uncompressed size are all
++bounded before the next expensive processing step. These limits protect local
++I/O and staging even when a valid ciphertext was created by an untrusted party;
++they do not imply producer authentication.
 +
 +The manifest and database are encrypted together before leaving local staging.
 +The only plaintext companion is a sanitized receipt containing an opaque backup
@@ -3603,7 +4325,8 @@ index 0000000000000000000000000000000000000000..21c53bfc9493d70abf763aa88af76f73
 +Private staging receives restrictive owner-only permissions. Every stage gets
 +a strict ownership marker before private recovery payload is written. The
 +marker binds its contract version, operation, exact target fingerprint, and a
-+unique operation UUID. Caught failures remove their own stage. Abrupt process
++unique operation UUID. Caught failures perform strict stage removal and report
++any cleanup failure rather than silently claiming success. Abrupt process
 +termination is not claimed to erase plaintext and can leave a marked,
 +target-bound stage. A normal retry refuses to run while that stage exists; it
 +never guesses that another invocation is stale and never deletes it. The
@@ -3611,6 +4334,18 @@ index 0000000000000000000000000000000000000000..21c53bfc9493d70abf763aa88af76f73
 +removes only a nonsymlink directory whose strict marker matches the requested
 +operation and target. Missing, malformed, mismatched, or symlink markers are
 +preserved for inspection.
++
++Ordinary completion and caught failure use strict, observable cleanup. Backup
++deletes and verifies removal of its plaintext SQLite snapshot and plaintext ZIP
++before publishing the encrypted artifact/receipt pair. Restore deletes its
++decrypted ZIP before publishing the database. A cleanup failure makes the
++operation fail and leaves the marked stage for explicit reconciliation; it is
++never reported as a successful cleanup. Abrupt process death remains a separate
++case and can leave marked plaintext staging. If final publication already
++succeeded before a later stage-directory cleanup failure, the validated target
++or committed pair is not automatically deleted; the explicit cleanup error is
++a reconciliation state, and the operator must inspect both final names and the
++owned stage before retrying.
 +
 +Restore establishes and verifies private permissions on the staged database
 +before publication. Its final state-changing boundary is a same-filesystem,
@@ -3661,7 +4396,10 @@ index 0000000000000000000000000000000000000000..21c53bfc9493d70abf763aa88af76f73
 +
 +Keep at least two independently controlled recovery copies of the private
 +identity. A recipient file is public and may be present on the backup machine;
-+the identity must not be.
++the identity must not be. The repository ignores the documented
++`recovery-identity*.txt`, recovery staging, and plaintext `recovery-envelope.zip`
++names as defense in depth, but the real identity and ordinary recovery outputs
++must still be created outside the checkout.
 +
 +## Commands
 +
