@@ -36,12 +36,47 @@ D-1B supply-chain evidence. An environment that installed the security closure
 without the matching hash lock must be recreated or independently remediated;
 an already-satisfied pip result does not retroactively prove downloaded bytes.
 
-The locks were resolved on 2026-09-17 from the PyPI JSON metadata and actual
-wheel bytes for `cryptography==50.0.1`. Its CPython dependency metadata selects
-`cffi>=2.0.0`; `cffi==2.1.1` selects `pycparser`. The selected closure is pinned
-to `cryptography==50.0.1`, `cffi==2.1.1` and `pycparser==3.0`. Wheel filenames
-are recorded in each lock beside the SHA-256 values verified from downloaded
-artifacts.
+The combined I1/I2 locks were resolved on 2026-09-17 from official PyPI JSON
+metadata and actual wheel bytes. Every wheel's SHA-256 was compared to its
+filename-specific digest in `https://pypi.org/pypi/<distribution>/<version>/json`.
+Exact filenames and verified hashes are recorded in the pip locks, one eligible
+wheel per distribution per supported target. No sdist is included.
+
+The wheel METADATA dependency closure on CPython 3.12 without extras is:
+
+| Distribution | Selected version | Active wheel requirements |
+| --- | --- | --- |
+| cryptography | 50.0.1 | cffi >=2.0.0 |
+| cffi | 2.1.1 | pycparser |
+| pycparser | 3.0 | none |
+| b2sdk | 2.12.0 | annotated-types >=0.5.0; logfury >=1.0.1,<2; requests >=2.33.0,<3 |
+| annotated-types | 0.8.0 | none |
+| logfury | 1.0.1 | none |
+| requests | 2.34.2 | charset-normalizer >=2,<4; idna >=2.5,<4; urllib3 >=1.26,<3; certifi >=2023.5.7 |
+| charset-normalizer | 3.5.1 | none |
+| idna | 3.19 | none without extras |
+| urllib3 | 2.8.0 | none without extras |
+| certifi | 2026.7.22 | none |
+
+The b2sdk `typing-extensions` marker applies only below Python 3.12; `full`
+extras (including optional pydantic/tqdm) are not selected. Cryptography's
+older-Python typing marker and `ssh` extra are also inactive. This does not
+change the backend's independent FastAPI/Pydantic requirements. The shared
+annotated-types constraint is compatible with the existing Pydantic pin.
+
+Reproduce Windows artifact verification without installing anything:
+
+```text
+python -m pip download --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --python-version 312 --implementation cp --abi cp312 --abi abi3 --abi none --platform win_amd64 -r recovery-offsite-locks/cp312-win_amd64.txt --dest <owned-wheel-directory>
+```
+
+For the Linux lock, use its filename and replace `--platform win_amd64` with
+`--platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64
+--platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64`. These are the
+eligible selected wheels' tags, all compatible with Ubuntu 24.04's glibc.
+This validates target wheel resolution, not execution on Linux. Offline hash
+verification can repeat the command with `--no-index --find-links <downloaded>
+--dest <new-owned-directory>` instead of `--index-url`.
 
 For cross-target review, the resolver was constrained to CPython 3.12 and the
 target platform. The Ubuntu target allowed the compatible manylinux tags up to
