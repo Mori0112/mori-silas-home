@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from .connection import immediate_transaction
-from .repositories import MessageRecord, MessageRepository, _message_from_row
+from .repositories import (
+    HomeAuthorityInvariantError,
+    MessageRecord,
+    MessageRepository,
+    _message_from_row,
+)
 
 
 TURN_ATTEMPT_TTL_MS = 30_000
@@ -123,6 +128,131 @@ def _turn_from_row(row: sqlite3.Row) -> TurnRecord:
 class TurnRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
+
+    def audit_recovery_state(self) -> tuple[TurnSnapshot, ...]:
+        """Read and validate every canonical Turn and its owned batches."""
+        rows = self.connection.execute(
+            "SELECT * FROM turns ORDER BY created_at_ms ASC, id ASC"
+        ).fetchall()
+        snapshots: list[TurnSnapshot] = []
+        for row in rows:
+            turn = _turn_from_row(row)
+            if not self._is_recovery_row_valid(row, turn):
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Turn state is invalid."
+                )
+            snapshot = self._snapshot_from_row(row)
+            if any(
+                message.session_id != turn.session_id
+                or message.turn_id != turn.id
+                or message.role != expected_role
+                for expected_role, messages in (
+                    ("mori", snapshot.mori_messages),
+                    ("silas", snapshot.silas_messages),
+                )
+                for message in messages
+            ):
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Turn batch ownership is invalid."
+                )
+            unexpected = self.connection.execute(
+                """
+                SELECT 1 FROM messages
+                WHERE turn_id = ? AND role NOT IN ('mori', 'silas')
+                LIMIT 1
+                """,
+                (turn.id,),
+            ).fetchone()
+            if unexpected is not None:
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Turn contains an unsupported message role."
+                )
+            snapshots.append(snapshot)
+        return tuple(snapshots)
+
+    @staticmethod
+    def _is_recovery_row_valid(row: sqlite3.Row, turn: TurnRecord) -> bool:
+        optional_text = (
+            turn.regenerate_from_message_id,
+            turn.replaces_turn_id,
+            turn.error_code,
+        )
+        if (
+            type(turn.id) is not str
+            or not turn.id
+            or type(turn.session_id) is not str
+            or not turn.session_id
+            or type(turn.client_turn_id) is not str
+            or not turn.client_turn_id
+            or any(value is not None and type(value) is not str for value in optional_text)
+            or turn.kind not in ("submit", "regenerate")
+            or turn.status not in ("pending", "completed", "failed", "canceled")
+            or type(row["request_hash"]) is not str
+            or len(row["request_hash"]) != 64
+            or any(character not in "0123456789abcdef" for character in row["request_hash"])
+            or type(turn.attempt_no) is not int
+            or turn.attempt_no < 1
+            or type(turn.created_at_ms) is not int
+            or type(turn.updated_at_ms) is not int
+            or turn.created_at_ms < 0
+            or turn.updated_at_ms < turn.created_at_ms
+        ):
+            return False
+        for value in (
+            turn.attempt_started_at_ms,
+            turn.attempt_expires_at_ms,
+            turn.completed_at_ms,
+            turn.failed_at_ms,
+            turn.canceled_at_ms,
+        ):
+            if value is not None and (type(value) is not int or value < 0):
+                return False
+        if turn.kind == "submit":
+            if any(
+                value is not None
+                for value in (
+                    turn.regenerate_from_message_id,
+                    turn.expected_message_version,
+                    turn.replaces_turn_id,
+                )
+            ):
+                return False
+        elif (
+            turn.regenerate_from_message_id is None
+            or type(turn.expected_message_version) is not int
+            or turn.expected_message_version < 1
+            or turn.replaces_turn_id is None
+        ):
+            return False
+        if turn.status == "pending":
+            return (
+                turn.error_code is None
+                and turn.attempt_started_at_ms is not None
+                and turn.attempt_expires_at_ms is not None
+                and turn.completed_at_ms is None
+                and turn.failed_at_ms is None
+                and turn.canceled_at_ms is None
+            )
+        if turn.status == "completed":
+            return (
+                turn.error_code is None
+                and turn.completed_at_ms is not None
+                and turn.failed_at_ms is None
+                and turn.canceled_at_ms is None
+            )
+        if turn.status == "failed":
+            return (
+                turn.error_code is not None
+                and turn.completed_at_ms is None
+                and turn.failed_at_ms is not None
+                and turn.canceled_at_ms is None
+            )
+        return (
+            turn.error_code is None
+            and turn.completed_at_ms is None
+            and turn.failed_at_ms is None
+            and turn.canceled_at_ms is not None
+        )
 
     def _row(self, session_id: str, client_turn_id: str) -> sqlite3.Row | None:
         return self.connection.execute(

@@ -6,6 +6,12 @@ backend/data/
 backend/attachments/
 backend/backups/
 
+# Stage 2D recovery private material (real identities stay outside the repo).
+**/.mori-silas-backup-*.staging/
+**/.mori-silas-restore-*.staging/
+recovery-identity*.txt
+recovery-envelope.zip
+
 src/config/appConfig.js
 !src/config/appConfig.example.js
 

@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..api.database import validate_datastore
+from ..db.connection import connect_existing_database
+from ..db.message_authority import TurnRepository
+from ..db.migrator import load_migrations, validate_database
+from ..db.repositories import MessageRepository, SessionRepository, SettingRepository
+from ..whole_mind.evidence_admission_repository import EvidenceAdmissionRepository
+from ..whole_mind.identity import SubjectIdentityRepository
+from ..whole_mind.raw_evidence_repository import RawEvidenceRepository
+from .contracts import MigrationManifestEntry, RECOVERY_CLASS_NAMES
+from .revision import VerifiedRepositoryRevision, require_verified_revision
+from .schema import RecoverySchemaError, attest_canonical_schema
+
+
+class RecoveryAuditError(RuntimeError):
+    """Raised when an authoritative recovery set cannot be trusted."""
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryAuditSummary:
+    migrations: tuple[MigrationManifestEntry, ...]
+    recovery_counts: tuple[tuple[str, int], ...]
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return dict(self.recovery_counts)
+
+
+def audit_database(
+    database_path: str | Path,
+    *,
+    repository_revision: VerifiedRepositoryRevision,
+) -> RecoveryAuditSummary:
+    path = Path(database_path)
+    try:
+        revision = require_verified_revision(repository_revision)
+        validate_database(path)
+        connection = connect_existing_database(path, read_only=True)
+        try:
+            integrity_rows = tuple(row[0] for row in connection.execute("PRAGMA integrity_check"))
+            if integrity_rows != ("ok",):
+                raise RecoveryAuditError("SQLite integrity_check did not pass.")
+            foreign_key_rows = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if foreign_key_rows:
+                raise RecoveryAuditError("SQLite foreign_key_check did not pass.")
+
+            attest_canonical_schema(connection, revision)
+
+            sessions = SessionRepository(connection).audit_recovery_state()
+            messages = MessageRepository(connection).audit_recovery_state()
+            settings = SettingRepository(connection).audit_recovery_state()
+            turns = TurnRepository(connection).audit_recovery_state()
+            subjects = SubjectIdentityRepository(connection).audit_recovery_state()
+            evidence, validity_events = RawEvidenceRepository(
+                connection
+            ).audit_recovery_state()
+            epochs, obligations = EvidenceAdmissionRepository(
+                connection
+            ).audit_recovery_state()
+        finally:
+            connection.close()
+        validate_datastore(path)
+    except RecoveryAuditError:
+        raise
+    except (
+        FileNotFoundError,
+        ValueError,
+        RuntimeError,
+        RecoverySchemaError,
+        sqlite3.DatabaseError,
+    ) as error:
+        raise RecoveryAuditError("Authoritative recovery-set validation failed.") from error
+
+    counts = {
+        "home_sessions": len(sessions),
+        "home_messages": len(messages),
+        "home_session_settings": len(settings),
+        "home_turns": len(turns),
+        "whole_mind_subjects": len(subjects),
+        "whole_mind_raw_evidence": len(evidence),
+        "whole_mind_validity_events": len(validity_events),
+        "whole_mind_admission_epochs": len(epochs),
+        "whole_mind_admission_obligations": len(obligations),
+    }
+    if tuple(counts) != RECOVERY_CLASS_NAMES:
+        raise AssertionError("Recovery-set count order drifted from its contract.")
+    migrations = tuple(
+        MigrationManifestEntry(item.version, item.name, item.checksum)
+        for item in load_migrations()
+    )
+    return RecoveryAuditSummary(migrations, tuple(counts.items()))
