@@ -1,0 +1,14 @@
+# D-1B v1 supported target: CPython 3.12 / Windows AMD64.
+# Resolved from PyPI metadata and wheel artifacts on 2026-09-17.
+# wheel: cryptography-50.0.1-cp311-abi3-win_amd64.whl
+# wheel: cffi-2.1.1-cp312-cp312-win_amd64.whl
+# wheel: pycparser-3.0-py3-none-any.whl
+--require-hashes
+--only-binary=:all:
+
+cryptography==50.0.1 \
+    --hash=sha256:aed8db4f6d71c51efb89530e12d9464e7bf2923d46c3205dc794a2a93f8c0648
+cffi==2.1.1 \
+    --hash=sha256:f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a
+pycparser==3.0 \
+    --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992
