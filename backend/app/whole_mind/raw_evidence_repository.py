@@ -365,6 +365,29 @@ class RawEvidenceRepository:
         self.connection = connection
         self._source_reader = HomeTurnMoriMessageSourceReader(connection)
 
+    def audit_recovery_state(
+        self,
+    ) -> tuple[tuple[RawEvidenceRecord, ...], tuple[ValidityEventRecord, ...]]:
+        """Validate all canonical Evidence records and append-only histories."""
+        rows = self.connection.execute(
+            "SELECT * FROM mind_raw_evidence ORDER BY ingested_at_ms ASC, id ASC"
+        ).fetchall()
+        records: list[RawEvidenceRecord] = []
+        events: list[ValidityEventRecord] = []
+        for row in rows:
+            record = _evidence_from_row(row)
+            self._validate_head(record)
+            records.append(record)
+            events.extend(self.validity_events(record.id))
+        stored_event_count = self.connection.execute(
+            "SELECT COUNT(*) FROM mind_raw_evidence_validity_events"
+        ).fetchone()[0]
+        if stored_event_count != len(events):
+            raise RawEvidenceHeadInvariantError(
+                "Validity event inventory is not owned by canonical Evidence history."
+            )
+        return tuple(records), tuple(events)
+
     def get_by_id(self, evidence_id: RawEvidenceId) -> RawEvidenceRecord:
         if type(evidence_id) is not RawEvidenceId:
             raise TypeError("get_by_id requires RawEvidenceId.")

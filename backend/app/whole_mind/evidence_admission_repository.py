@@ -93,6 +93,116 @@ class EvidenceAdmissionRepository:
         self.connection = connection
         self._home_reader = HomeAcceptedTurnSourceReader(connection)
 
+    def audit_recovery_state(
+        self,
+    ) -> tuple[tuple[AdmissionEpochRecord, ...], tuple[AdmissionObligationRecord, ...]]:
+        """Validate all canonical admission authority and settlement history."""
+        epoch_rows = self.connection.execute(
+            """
+            SELECT * FROM mind_evidence_admission_epochs
+            ORDER BY created_at_ms ASC, id ASC
+            """
+        ).fetchall()
+        epochs = tuple(self._epoch_from_row(row) for row in epoch_rows)
+        by_id = {epoch.id: epoch for epoch in epochs}
+        current_bindings: set[tuple[SubjectId, AdmissionSourceScope, HomeSessionId]] = set()
+        for epoch in epochs:
+            self._require_epoch_subject_authority(epoch)
+            binding = (
+                epoch.subject_id,
+                epoch.source_scope,
+                epoch.covered_session_id,
+            )
+            if epoch.lifecycle is AdmissionEpochLifecycle.CURRENT:
+                if binding in current_bindings:
+                    raise EvidenceAdmissionInvariantError(
+                        "Multiple current epochs claim one admission scope."
+                    )
+                current_bindings.add(binding)
+            else:
+                successor = by_id.get(epoch.superseded_by_epoch_id)
+                if successor is None or (
+                    successor.subject_id,
+                    successor.source_scope,
+                    successor.covered_session_id,
+                ) != binding:
+                    raise EvidenceAdmissionInvariantError(
+                        "Admission epoch successor binding is invalid."
+                    )
+
+        obligation_rows = self.connection.execute(
+            """
+            SELECT * FROM mind_evidence_admission_obligations
+            ORDER BY created_at_ms ASC, id ASC
+            """
+        ).fetchall()
+        obligations: list[AdmissionObligationRecord] = []
+        evidence_owner = RawEvidenceRepository(self.connection)
+        for row in obligation_rows:
+            obligation = self._obligation_from_row(row)
+            epoch = by_id.get(obligation.epoch_id)
+            if epoch is None:
+                raise EvidenceAdmissionInvariantError(
+                    "Admission obligation owner epoch is missing."
+                )
+            self._require_obligation_epoch_binding(obligation, epoch)
+            self._require_epoch_subject_authority(epoch)
+            result = self._home_reader.resolve(obligation, epoch)
+            if obligation.state is AdmissionObligationState.SETTLED:
+                if (
+                    result.classification
+                    is not HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
+                    or result.batch is None
+                ):
+                    raise EvidenceAdmissionInvariantError(
+                        "Settled admission no longer has a provable Home batch."
+                    )
+                evidence_records = tuple(
+                    evidence_owner.get_by_source(
+                        obligation.subject_id,
+                        source.reference,
+                    )
+                    for source in result.batch.sources
+                )
+                material = self._settlement_material(
+                    obligation,
+                    result.batch,
+                    evidence_records,
+                )
+                self._require_matching_settlement(obligation, material)
+            else:
+                classification = result.classification
+                allowed = {
+                    HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
+                    HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH,
+                    HomeReconciliationClassification.PRE_EPOCH_HISTORICAL_OCCURRENCE,
+                    HomeReconciliationClassification.UNOBLIGATED_EXISTING_OCCURRENCE,
+                    HomeReconciliationClassification.REQUEST_HASH_CONFLICT,
+                    HomeReconciliationClassification.WRONG_TURN_KIND,
+                }
+                if epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED:
+                    allowed = {
+                        HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
+                        HomeReconciliationClassification.STALE_EPOCH_UNRESOLVED_HISTORY,
+                        HomeReconciliationClassification.PRE_EPOCH_HISTORICAL_OCCURRENCE,
+                        HomeReconciliationClassification.UNOBLIGATED_EXISTING_OCCURRENCE,
+                        HomeReconciliationClassification.REQUEST_HASH_CONFLICT,
+                        HomeReconciliationClassification.WRONG_TURN_KIND,
+                    }
+                    if (
+                        classification
+                        is HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
+                    ):
+                        classification = (
+                            HomeReconciliationClassification.STALE_EPOCH_UNRESOLVED_HISTORY
+                        )
+                if classification not in allowed:
+                    raise EvidenceAdmissionInvariantError(
+                        "Prepared admission reconciliation state is inconsistent."
+                    )
+            obligations.append(obligation)
+        return epochs, tuple(obligations)
+
     def get_epoch(self, epoch_id: AdmissionEpochId) -> AdmissionEpochRecord:
         if type(epoch_id) is not AdmissionEpochId:
             raise TypeError("get_epoch requires AdmissionEpochId.")

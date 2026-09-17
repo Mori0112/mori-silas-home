@@ -56,6 +56,10 @@ class MessageStateNotActionableError(ValueError):
     """Raised when a message cannot perform the requested action."""
 
 
+class HomeAuthorityInvariantError(RuntimeError):
+    """Raised when persisted Home authority state cannot be trusted."""
+
+
 @dataclass(frozen=True)
 class SessionRecord:
     id: str
@@ -274,10 +278,77 @@ class SessionRepository:
         ).fetchall()
         return tuple(_session_from_row(row) for row in rows)
 
+    def audit_recovery_state(self) -> tuple[SessionRecord, ...]:
+        """Read and validate every canonical Session for recovery."""
+        rows = self.connection.execute(
+            "SELECT * FROM sessions ORDER BY created_at_ms ASC, id ASC"
+        ).fetchall()
+        records: list[SessionRecord] = []
+        for row in rows:
+            record = _session_from_row(row)
+            if (
+                type(record.id) is not str
+                or not record.id
+                or type(record.kind) is not str
+                or not record.kind
+                or type(record.title) is not str
+                or type(record.created_at_ms) is not int
+                or type(record.updated_at_ms) is not int
+                or record.created_at_ms < 0
+                or record.updated_at_ms < 0
+                or (
+                    record.last_message_at_ms is not None
+                    and (
+                        type(record.last_message_at_ms) is not int
+                        or record.last_message_at_ms < 0
+                    )
+                )
+                or (
+                    record.archived_at_ms is not None
+                    and (
+                        type(record.archived_at_ms) is not int
+                        or record.archived_at_ms < 0
+                    )
+                )
+            ):
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Session state is invalid."
+                )
+            highest = self.connection.execute(
+                "SELECT MAX(created_at_ms) FROM messages WHERE session_id = ?",
+                (record.id,),
+            ).fetchone()[0]
+            if record.last_message_at_ms != highest:
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Session timeline head is inconsistent."
+                )
+            records.append(record)
+        return tuple(records)
+
 
 class SettingRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
+
+    def audit_recovery_state(self) -> tuple[SettingRecord, ...]:
+        """Read and validate every persisted synchronized setting."""
+        rows = self.connection.execute(
+            "SELECT * FROM session_settings ORDER BY session_id ASC, key ASC"
+        ).fetchall()
+        records: list[SettingRecord] = []
+        for row in rows:
+            try:
+                record = _setting_from_row(row)
+            except (TypeError, ValueError) as error:
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home setting state is invalid."
+                ) from error
+            if type(record.session_id) is not str or not record.session_id:
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home setting owner is invalid."
+                )
+            records.append(record)
+        return tuple(records)
 
     def list_for_session(self, session_id: str) -> tuple[SettingRecord, ...]:
         placeholders = ", ".join("?" for _ in SETTING_KEYS)
@@ -406,6 +477,87 @@ class SettingRepository:
 class MessageRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
+
+    def audit_recovery_state(self) -> tuple[MessageRecord, ...]:
+        """Read and validate every canonical Home Message for recovery."""
+        rows = self.connection.execute(
+            "SELECT * FROM messages ORDER BY created_at_ms ASC, id ASC"
+        ).fetchall()
+        records: list[MessageRecord] = []
+        for row in rows:
+            try:
+                record = _message_from_row(row)
+            except (TypeError, ValueError, json.JSONDecodeError) as error:
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Message state is invalid."
+                ) from error
+            if not self._is_recovery_record_valid(record):
+                raise HomeAuthorityInvariantError(
+                    "Persisted Home Message state is invalid."
+                )
+            if record.reply_to_id is not None:
+                reply = self.connection.execute(
+                    "SELECT session_id FROM messages WHERE id = ?",
+                    (record.reply_to_id,),
+                ).fetchone()
+                if reply is None or reply["session_id"] != record.session_id:
+                    raise HomeAuthorityInvariantError(
+                        "Persisted Home Message reply ownership is invalid."
+                    )
+            if record.turn_id is not None:
+                turn = self.connection.execute(
+                    "SELECT session_id FROM turns WHERE id = ?",
+                    (record.turn_id,),
+                ).fetchone()
+                if turn is None or turn["session_id"] != record.session_id:
+                    raise HomeAuthorityInvariantError(
+                        "Persisted Home Message turn ownership is invalid."
+                    )
+            records.append(record)
+        return tuple(records)
+
+    @staticmethod
+    def _is_recovery_record_valid(record: MessageRecord) -> bool:
+        optional_text = (
+            record.client_id,
+            record.reply_to_id,
+            record.group_id,
+            record.original_content,
+            record.delete_reason,
+            record.turn_id,
+        )
+        if (
+            type(record.id) is not str
+            or not record.id
+            or type(record.session_id) is not str
+            or not record.session_id
+            or any(value is not None and type(value) is not str for value in optional_text)
+            or record.role not in ("mori", "silas", "system")
+            or record.type
+            not in ("text", "image", "video", "file", "link", "nudge", "recall")
+            or record.status not in ("sending", "sent", "failed", "recalled")
+            or type(record.content) is not str
+            or type(record.metadata) is not dict
+            or type(record.is_favorite) is not bool
+            or type(record.created_at_ms) is not int
+            or type(record.updated_at_ms) is not int
+            or record.created_at_ms < 0
+            or record.updated_at_ms < record.created_at_ms
+            or type(record.version) is not int
+            or record.version < 1
+        ):
+            return False
+        for value in (record.recalled_at_ms, record.deleted_at_ms):
+            if value is not None and (type(value) is not int or value < record.created_at_ms):
+                return False
+        if (record.deleted_at_ms is None) != (record.delete_reason is None):
+            return False
+        if record.recalled_at_ms is None:
+            if record.status == "recalled":
+                return False
+        elif record.status != "recalled" or record.original_content is None:
+            return False
+        return True
 
     def create(
         self,

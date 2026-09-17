@@ -134,3 +134,16 @@ class SubjectIdentityRepository:
                 "Canonical Silas SubjectId does not match its subject key."
             )
         return subject
+
+    def audit_recovery_state(self) -> tuple[SubjectRecord, ...]:
+        """Validate the complete current Subject registry without repairing it."""
+        rows = self.connection.execute(
+            "SELECT id, subject_key, created_at_ms FROM mind_subjects ORDER BY id"
+        ).fetchall()
+        records = tuple(_subject_from_row(row) for row in rows)
+        canonical = self.resolve_silas()
+        if len(records) != 1 or records[0] != canonical:
+            raise SubjectIdentityInvariantError(
+                "The v1 recovery set requires exactly one canonical Silas Subject."
+            )
+        return records
