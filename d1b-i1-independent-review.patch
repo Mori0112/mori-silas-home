@@ -1,0 +1,1193 @@
+diff --git a/backend/requirements.txt b/backend/requirements.txt
+index b2eafa7..ed083bd 100644
+--- a/backend/requirements.txt
++++ b/backend/requirements.txt
+@@ -1,3 +1,4 @@
+ fastapi==0.139.2
+ pydantic==2.13.4
+ uvicorn[standard]==0.51.0
++cryptography==50.0.1
+diff --git a/backend/app/recovery/offsite_contracts.py b/backend/app/recovery/offsite_contracts.py
+new file mode 100644
+index 0000000..c006c5b
+--- /dev/null
++++ b/backend/app/recovery/offsite_contracts.py
+@@ -0,0 +1,497 @@
++from __future__ import annotations
++
++import base64
++import binascii
++import hashlib
++import json
++import uuid
++from dataclasses import dataclass
++from typing import Mapping
++
++from .contracts import (
++    MAX_ENCRYPTED_ARTIFACT_BYTES,
++    MAX_RECOVERY_RECEIPT_BYTES,
++    RECOVERY_RECEIPT_CONTRACT_VERSION,
++    canonical_json_bytes,
++)
++
++
++SIGNED_COMMIT_ENVELOPE_CONTRACT_VERSION = "home-offsite-signed-commit-v1"
++OFFSITE_COMMIT_RECORD_CONTRACT_VERSION = "home-offsite-commit-record-v1"
++OFFSITE_PROVIDER = "backblaze-b2-native"
++OFFSITE_REALM = "production"
++OFFSITE_PREFIX = "home-recovery-b2-v1/"
++OFFSITE_RETENTION_POLICY = "home-b2-governance-30d-v1"
++OFFSITE_SIGNATURE_SCHEME = "ed25519-rfc8032-v1"
++OFFSITE_SIGNATURE_DOMAIN = b"home-offsite-signed-commit-v1\n"
++MAX_SIGNED_COMMIT_BYTES = 16_384
++MAX_CANONICAL_RECORD_BYTES = 8_192
++MAX_RECORD_DEPTH = 4
++MAX_PROVIDER_IDENTIFIER_BYTES = 256
++MAX_DERIVED_OBJECT_NAME_BYTES = 128
++MAX_JSON_SAFE_INTEGER = (1 << 53) - 1
++
++
++class OffsiteContractError(ValueError):
++    """Raised when D-1B signed material violates the frozen wire contract."""
++
++
++def _reject_constant(value: str) -> None:
++    raise OffsiteContractError(f"Unsupported JSON constant: {value}")
++
++
++def _reject_float(value: str) -> None:
++    raise OffsiteContractError(f"Floating-point JSON value is unsupported: {value}")
++
++
++def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
++    value: dict[str, object] = {}
++    for key, item in pairs:
++        if key in value:
++            raise OffsiteContractError("D-1B JSON contains a duplicate key.")
++        value[key] = item
++    return value
++
++
++def _depth_exceeds(value: object, maximum: int) -> bool:
++    stack = [(value, 1)]
++    while stack:
++        current, depth = stack.pop()
++        if depth > maximum:
++            return True
++        if type(current) is dict:
++            stack.extend((item, depth + 1) for item in current.values())
++        elif type(current) is list:
++            stack.extend((item, depth + 1) for item in current)
++    return False
++
++
++def _parse_canonical_json(
++    raw: bytes,
++    *,
++    maximum_bytes: int,
++    maximum_depth: int,
++    name: str,
++) -> object:
++    if type(raw) is not bytes or not raw or len(raw) > maximum_bytes:
++        raise OffsiteContractError(f"{name} violates its encoded-size bound.")
++    try:
++        value = json.loads(
++            raw.decode("utf-8"),
++            object_pairs_hook=_unique_object,
++            parse_constant=_reject_constant,
++            parse_float=_reject_float,
++        )
++    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
++        if isinstance(error, OffsiteContractError):
++            raise
++        raise OffsiteContractError(f"{name} is malformed.") from error
++    if _depth_exceeds(value, maximum_depth):
++        raise OffsiteContractError(f"{name} is too deeply nested.")
++    try:
++        canonical = canonical_json_bytes(value)
++    except UnicodeEncodeError as error:
++        raise OffsiteContractError(f"{name} contains invalid Unicode.") from error
++    if canonical != raw:
++        raise OffsiteContractError(f"{name} is not canonically encoded.")
++    return value
++
++
++def _require_mapping(value: object, name: str) -> dict[str, object]:
++    if type(value) is not dict or any(type(key) is not str for key in value):
++        raise OffsiteContractError(f"{name} must be a JSON object.")
++    return value
++
++
++def _require_exact_keys(
++    value: Mapping[str, object], expected: set[str], name: str
++) -> None:
++    if set(value) != expected:
++        raise OffsiteContractError(f"{name} has an unexpected field set.")
++
++
++def _require_exact_text(value: object, expected: str, name: str) -> str:
++    if type(value) is not str or value != expected:
++        raise OffsiteContractError(f"{name} has an unsupported value.")
++    return value
++
++
++def _require_printable_ascii(
++    value: object, name: str, *, maximum_bytes: int
++) -> str:
++    if type(value) is not str or not value:
++        raise OffsiteContractError(f"{name} is invalid.")
++    try:
++        encoded = value.encode("ascii")
++    except UnicodeEncodeError as error:
++        raise OffsiteContractError(f"{name} must be printable ASCII.") from error
++    if len(encoded) > maximum_bytes or any(byte < 0x20 or byte > 0x7E for byte in encoded):
++        raise OffsiteContractError(f"{name} must be bounded printable ASCII.")
++    return value
++
++
++def _require_bounded_integer(value: object, name: str, *, maximum: int) -> int:
++    if type(value) is not int or value < 0 or value > maximum:
++        raise OffsiteContractError(f"{name} is outside its allowed integer range.")
++    return value
++
++
++def _require_sha256(value: object, name: str) -> str:
++    digest = _require_printable_ascii(value, name, maximum_bytes=64)
++    if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
++        raise OffsiteContractError(f"{name} is not a lowercase SHA-256 digest.")
++    return digest
++
++
++def _require_revision(value: object, name: str) -> str:
++    revision = _require_printable_ascii(value, name, maximum_bytes=40)
++    if len(revision) != 40 or any(
++        character not in "0123456789abcdef" for character in revision
++    ):
++        raise OffsiteContractError(f"{name} is not a lowercase full commit SHA.")
++    return revision
++
++
++def _require_backup_id(value: object) -> str:
++    backup_id = _require_printable_ascii(value, "backup_id", maximum_bytes=36)
++    try:
++        parsed = uuid.UUID(backup_id)
++    except ValueError as error:
++        raise OffsiteContractError("backup_id is not a UUID.") from error
++    if parsed.version != 4 or str(parsed) != backup_id:
++        raise OffsiteContractError("backup_id is not a canonical UUIDv4.")
++    return backup_id
++
++
++def _require_key_fingerprint(value: object) -> str:
++    fingerprint = _require_printable_ascii(
++        value, "signer_key_fingerprint", maximum_bytes=71
++    )
++    if not fingerprint.startswith("sha256:"):
++        raise OffsiteContractError("signer_key_fingerprint has an unsupported scheme.")
++    _require_sha256(fingerprint.removeprefix("sha256:"), "signer key digest")
++    return fingerprint
++
++
++def _derived_object_name(backup_id: str, suffix: str) -> str:
++    value = f"{OFFSITE_PREFIX}{backup_id}/{suffix}"
++    if len(value.encode("ascii")) > MAX_DERIVED_OBJECT_NAME_BYTES:
++        raise OffsiteContractError("Derived object name exceeds its size bound.")
++    return value
++
++
++@dataclass(frozen=True, slots=True)
++class OffsiteObjectVersion:
++    object_name: str
++    file_id: str
++    size_bytes: int
++    sha256: str
++
++    def as_value(self) -> dict[str, object]:
++        return {
++            "file_id": self.file_id,
++            "object_name": self.object_name,
++            "sha256": self.sha256,
++            "size_bytes": self.size_bytes,
++        }
++
++    @classmethod
++    def parse(
++        cls,
++        value: object,
++        *,
++        name: str,
++        maximum_size: int,
++    ) -> OffsiteObjectVersion:
++        mapping = _require_mapping(value, name)
++        _require_exact_keys(
++            mapping, {"object_name", "file_id", "size_bytes", "sha256"}, name
++        )
++        return cls(
++            object_name=_require_printable_ascii(
++                mapping["object_name"],
++                f"{name} object_name",
++                maximum_bytes=MAX_DERIVED_OBJECT_NAME_BYTES,
++            ),
++            file_id=_require_printable_ascii(
++                mapping["file_id"],
++                f"{name} file_id",
++                maximum_bytes=MAX_PROVIDER_IDENTIFIER_BYTES,
++            ),
++            size_bytes=_require_bounded_integer(
++                mapping["size_bytes"], f"{name} size_bytes", maximum=maximum_size
++            ),
++            sha256=_require_sha256(mapping["sha256"], f"{name} sha256"),
++        )
++
++
++@dataclass(frozen=True, slots=True)
++class OffsiteCommitRecord:
++    backup_id: str
++    backup_created_at_ms: int
++    repository_revision: str
++    publisher_repository_revision: str
++    account_id: str
++    bucket_id: str
++    bucket_name: str
++    commit_object_name: str
++    artifact: OffsiteObjectVersion
++    receipt: OffsiteObjectVersion
++    signer_key_fingerprint: str
++    contract_version: str = OFFSITE_COMMIT_RECORD_CONTRACT_VERSION
++    receipt_contract_version: str = RECOVERY_RECEIPT_CONTRACT_VERSION
++    provider: str = OFFSITE_PROVIDER
++    realm: str = OFFSITE_REALM
++    prefix: str = OFFSITE_PREFIX
++    retention_policy: str = OFFSITE_RETENTION_POLICY
++    signature_scheme: str = OFFSITE_SIGNATURE_SCHEME
++
++    def __post_init__(self) -> None:
++        _require_exact_text(
++            self.contract_version,
++            OFFSITE_COMMIT_RECORD_CONTRACT_VERSION,
++            "record contract_version",
++        )
++        backup_id = _require_backup_id(self.backup_id)
++        _require_bounded_integer(
++            self.backup_created_at_ms,
++            "backup_created_at_ms",
++            maximum=MAX_JSON_SAFE_INTEGER,
++        )
++        _require_revision(self.repository_revision, "repository_revision")
++        _require_revision(
++            self.publisher_repository_revision, "publisher_repository_revision"
++        )
++        _require_exact_text(
++            self.receipt_contract_version,
++            RECOVERY_RECEIPT_CONTRACT_VERSION,
++            "receipt_contract_version",
++        )
++        _require_exact_text(self.provider, OFFSITE_PROVIDER, "provider")
++        _require_exact_text(self.realm, OFFSITE_REALM, "realm")
++        for name, value in (
++            ("account_id", self.account_id),
++            ("bucket_id", self.bucket_id),
++            ("bucket_name", self.bucket_name),
++        ):
++            _require_printable_ascii(
++                value, name, maximum_bytes=MAX_PROVIDER_IDENTIFIER_BYTES
++            )
++        _require_exact_text(self.prefix, OFFSITE_PREFIX, "prefix")
++        _require_exact_text(
++            self.retention_policy, OFFSITE_RETENTION_POLICY, "retention_policy"
++        )
++        _require_exact_text(
++            self.signature_scheme, OFFSITE_SIGNATURE_SCHEME, "signature_scheme"
++        )
++        _require_key_fingerprint(self.signer_key_fingerprint)
++        if type(self.artifact) is not OffsiteObjectVersion:
++            raise OffsiteContractError("artifact must be a validated object version.")
++        if type(self.receipt) is not OffsiteObjectVersion:
++            raise OffsiteContractError("receipt must be a validated object version.")
++        _require_bounded_integer(
++            self.artifact.size_bytes,
++            "artifact size_bytes",
++            maximum=MAX_ENCRYPTED_ARTIFACT_BYTES,
++        )
++        _require_bounded_integer(
++            self.receipt.size_bytes,
++            "receipt size_bytes",
++            maximum=MAX_RECOVERY_RECEIPT_BYTES,
++        )
++        _require_sha256(self.artifact.sha256, "artifact sha256")
++        _require_sha256(self.receipt.sha256, "receipt sha256")
++        _require_printable_ascii(
++            self.artifact.file_id,
++            "artifact file_id",
++            maximum_bytes=MAX_PROVIDER_IDENTIFIER_BYTES,
++        )
++        _require_printable_ascii(
++            self.receipt.file_id,
++            "receipt file_id",
++            maximum_bytes=MAX_PROVIDER_IDENTIFIER_BYTES,
++        )
++        expected_names = {
++            "commit": _derived_object_name(backup_id, "commit"),
++            "artifact": _derived_object_name(backup_id, "artifact"),
++            "receipt": _derived_object_name(backup_id, "receipt"),
++        }
++        if self.commit_object_name != expected_names["commit"]:
++            raise OffsiteContractError("commit_object_name is not derived from backup_id.")
++        if self.artifact.object_name != expected_names["artifact"]:
++            raise OffsiteContractError("artifact object_name is not derived from backup_id.")
++        if self.receipt.object_name != expected_names["receipt"]:
++            raise OffsiteContractError("receipt object_name is not derived from backup_id.")
++        if len(self.to_bytes()) > MAX_CANONICAL_RECORD_BYTES:
++            raise OffsiteContractError("Canonical offsite record exceeds its size bound.")
++
++    def as_value(self) -> dict[str, object]:
++        return {
++            "account_id": self.account_id,
++            "artifact": self.artifact.as_value(),
++            "backup_created_at_ms": self.backup_created_at_ms,
++            "backup_id": self.backup_id,
++            "bucket_id": self.bucket_id,
++            "bucket_name": self.bucket_name,
++            "commit_object_name": self.commit_object_name,
++            "contract_version": self.contract_version,
++            "prefix": self.prefix,
++            "provider": self.provider,
++            "publisher_repository_revision": self.publisher_repository_revision,
++            "realm": self.realm,
++            "receipt": self.receipt.as_value(),
++            "receipt_contract_version": self.receipt_contract_version,
++            "repository_revision": self.repository_revision,
++            "retention_policy": self.retention_policy,
++            "signature_scheme": self.signature_scheme,
++            "signer_key_fingerprint": self.signer_key_fingerprint,
++        }
++
++    def to_bytes(self) -> bytes:
++        return canonical_json_bytes(self.as_value())
++
++    @property
++    def record_digest(self) -> str:
++        return hashlib.sha256(self.to_bytes()).hexdigest()
++
++    @classmethod
++    def parse(cls, raw: bytes) -> OffsiteCommitRecord:
++        value = _parse_canonical_json(
++            raw,
++            maximum_bytes=MAX_CANONICAL_RECORD_BYTES,
++            maximum_depth=MAX_RECORD_DEPTH,
++            name="offsite commit record",
++        )
++        return cls.from_value(value)
++
++    @classmethod
++    def from_value(cls, value: object) -> OffsiteCommitRecord:
++        mapping = _require_mapping(value, "offsite commit record")
++        if _depth_exceeds(mapping, MAX_RECORD_DEPTH):
++            raise OffsiteContractError("offsite commit record is too deeply nested.")
++        if len(canonical_json_bytes(mapping)) > MAX_CANONICAL_RECORD_BYTES:
++            raise OffsiteContractError("Canonical offsite record exceeds its size bound.")
++        _require_exact_keys(
++            mapping,
++            {
++                "contract_version",
++                "backup_id",
++                "backup_created_at_ms",
++                "repository_revision",
++                "publisher_repository_revision",
++                "receipt_contract_version",
++                "provider",
++                "realm",
++                "account_id",
++                "bucket_id",
++                "bucket_name",
++                "prefix",
++                "commit_object_name",
++                "artifact",
++                "receipt",
++                "retention_policy",
++                "signature_scheme",
++                "signer_key_fingerprint",
++            },
++            "offsite commit record",
++        )
++        return cls(
++            contract_version=mapping["contract_version"],  # type: ignore[arg-type]
++            backup_id=mapping["backup_id"],  # type: ignore[arg-type]
++            backup_created_at_ms=mapping["backup_created_at_ms"],  # type: ignore[arg-type]
++            repository_revision=mapping["repository_revision"],  # type: ignore[arg-type]
++            publisher_repository_revision=mapping["publisher_repository_revision"],  # type: ignore[arg-type]
++            receipt_contract_version=mapping["receipt_contract_version"],  # type: ignore[arg-type]
++            provider=mapping["provider"],  # type: ignore[arg-type]
++            realm=mapping["realm"],  # type: ignore[arg-type]
++            account_id=mapping["account_id"],  # type: ignore[arg-type]
++            bucket_id=mapping["bucket_id"],  # type: ignore[arg-type]
++            bucket_name=mapping["bucket_name"],  # type: ignore[arg-type]
++            prefix=mapping["prefix"],  # type: ignore[arg-type]
++            commit_object_name=mapping["commit_object_name"],  # type: ignore[arg-type]
++            artifact=OffsiteObjectVersion.parse(
++                mapping["artifact"],
++                name="artifact",
++                maximum_size=MAX_ENCRYPTED_ARTIFACT_BYTES,
++            ),
++            receipt=OffsiteObjectVersion.parse(
++                mapping["receipt"],
++                name="receipt",
++                maximum_size=MAX_RECOVERY_RECEIPT_BYTES,
++            ),
++            retention_policy=mapping["retention_policy"],  # type: ignore[arg-type]
++            signature_scheme=mapping["signature_scheme"],  # type: ignore[arg-type]
++            signer_key_fingerprint=mapping["signer_key_fingerprint"],  # type: ignore[arg-type]
++        )
++
++
++def canonical_signing_payload(record: OffsiteCommitRecord) -> bytes:
++    if type(record) is not OffsiteCommitRecord:
++        raise OffsiteContractError("Signing payload requires an offsite commit record.")
++    return OFFSITE_SIGNATURE_DOMAIN + record.to_bytes()
++
++
++def _require_signature_b64(value: object) -> tuple[str, bytes]:
++    encoded = _require_printable_ascii(value, "signature_b64", maximum_bytes=88)
++    try:
++        signature = base64.b64decode(encoded, validate=True)
++    except (binascii.Error, ValueError) as error:
++        raise OffsiteContractError("signature_b64 is not canonical base64.") from error
++    if len(signature) != 64 or base64.b64encode(signature).decode("ascii") != encoded:
++        raise OffsiteContractError("signature_b64 is not a canonical 64-byte signature.")
++    return encoded, signature
++
++
++@dataclass(frozen=True, slots=True)
++class SignedOffsiteCommit:
++    record: OffsiteCommitRecord
++    signature_b64: str
++    envelope_contract_version: str = SIGNED_COMMIT_ENVELOPE_CONTRACT_VERSION
++
++    def __post_init__(self) -> None:
++        _require_exact_text(
++            self.envelope_contract_version,
++            SIGNED_COMMIT_ENVELOPE_CONTRACT_VERSION,
++            "envelope_contract_version",
++        )
++        if type(self.record) is not OffsiteCommitRecord:
++            raise OffsiteContractError("Signed commit record is invalid.")
++        _require_signature_b64(self.signature_b64)
++        if len(self.to_bytes()) > MAX_SIGNED_COMMIT_BYTES:
++            raise OffsiteContractError("Signed commit exceeds its encoded-size bound.")
++
++    @property
++    def signature(self) -> bytes:
++        return _require_signature_b64(self.signature_b64)[1]
++
++    def as_value(self) -> dict[str, object]:
++        return {
++            "envelope_contract_version": self.envelope_contract_version,
++            "record": self.record.as_value(),
++            "signature_b64": self.signature_b64,
++        }
++
++    def to_bytes(self) -> bytes:
++        return canonical_json_bytes(self.as_value())
++
++    @classmethod
++    def parse(cls, raw: bytes) -> SignedOffsiteCommit:
++        value = _require_mapping(
++            _parse_canonical_json(
++                raw,
++                maximum_bytes=MAX_SIGNED_COMMIT_BYTES,
++                maximum_depth=MAX_RECORD_DEPTH + 1,
++                name="signed offsite commit",
++            ),
++            "signed offsite commit",
++        )
++        _require_exact_keys(
++            value,
++            {"envelope_contract_version", "record", "signature_b64"},
++            "signed offsite commit",
++        )
++        return cls(
++            envelope_contract_version=value["envelope_contract_version"],  # type: ignore[arg-type]
++            record=OffsiteCommitRecord.from_value(value["record"]),
++            signature_b64=value["signature_b64"],  # type: ignore[arg-type]
++        )
+diff --git a/backend/app/recovery/offsite_crypto.py b/backend/app/recovery/offsite_crypto.py
+new file mode 100644
+index 0000000..f3d94a1
+--- /dev/null
++++ b/backend/app/recovery/offsite_crypto.py
+@@ -0,0 +1,141 @@
++from __future__ import annotations
++
++import base64
++import hashlib
++from dataclasses import dataclass
++
++from cryptography.exceptions import InvalidSignature
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric.ed25519 import (
++    Ed25519PrivateKey,
++    Ed25519PublicKey,
++)
++
++from .offsite_contracts import (
++    OffsiteCommitRecord,
++    SignedOffsiteCommit,
++    canonical_signing_payload,
++)
++
++
++__all__ = [
++    "OffsiteSignatureError",
++    "TrustedEd25519PublicKey",
++    "VerifiedSignedOffsiteCommit",
++    "public_key_fingerprint",
++    "verify_signed_commit",
++]
++
++
++class OffsiteSignatureError(ValueError):
++    """Raised when a D-1B signed commit is not trusted or does not verify."""
++
++
++_VERIFIED_RESULT_TOKEN = object()
++
++
++def public_key_fingerprint(raw_public_key: bytes) -> str:
++    if type(raw_public_key) is not bytes or len(raw_public_key) != 32:
++        raise OffsiteSignatureError("Trusted Ed25519 public key must be 32 raw bytes.")
++    try:
++        Ed25519PublicKey.from_public_bytes(raw_public_key)
++    except ValueError as error:
++        raise OffsiteSignatureError("Trusted Ed25519 public key is invalid.") from error
++    return f"sha256:{hashlib.sha256(raw_public_key).hexdigest()}"
++
++
++@dataclass(frozen=True, slots=True)
++class TrustedEd25519PublicKey:
++    """Independently configured trust material; never sourced from the commit."""
++
++    raw_public_key: bytes
++    fingerprint: str
++
++    def __post_init__(self) -> None:
++        if self.fingerprint != public_key_fingerprint(self.raw_public_key):
++            raise OffsiteSignatureError("Trusted key fingerprint is not derived from its bytes.")
++
++    @classmethod
++    def from_raw_bytes(cls, raw_public_key: bytes) -> TrustedEd25519PublicKey:
++        if type(raw_public_key) is not bytes:
++            raise OffsiteSignatureError("Trusted Ed25519 public key must be raw bytes.")
++        fingerprint = public_key_fingerprint(raw_public_key)
++        return cls(bytes(raw_public_key), fingerprint)
++
++    def verifier(self) -> Ed25519PublicKey:
++        return Ed25519PublicKey.from_public_bytes(self.raw_public_key)
++
++
++@dataclass(frozen=True, slots=True, init=False)
++class VerifiedSignedOffsiteCommit:
++    commit: SignedOffsiteCommit
++    trusted_signer_fingerprint: str
++    record_digest: str
++
++    def __init__(
++        self,
++        *,
++        _token: object,
++        commit: SignedOffsiteCommit,
++        trusted_signer_fingerprint: str,
++    ) -> None:
++        if _token is not _VERIFIED_RESULT_TOKEN:
++            raise TypeError("Verified signed commits can only result from verification.")
++        object.__setattr__(self, "commit", commit)
++        object.__setattr__(
++            self, "trusted_signer_fingerprint", trusted_signer_fingerprint
++        )
++        object.__setattr__(self, "record_digest", commit.record.record_digest)
++
++    @classmethod
++    def _from_verification(
++        cls,
++        commit: SignedOffsiteCommit,
++        trusted_signer_fingerprint: str,
++    ) -> VerifiedSignedOffsiteCommit:
++        return cls(
++            _token=_VERIFIED_RESULT_TOKEN,
++            commit=commit,
++            trusted_signer_fingerprint=trusted_signer_fingerprint,
++        )
++
++
++def verify_signed_commit(
++    raw: bytes, *, trusted_public_key: TrustedEd25519PublicKey
++) -> VerifiedSignedOffsiteCommit:
++    if type(trusted_public_key) is not TrustedEd25519PublicKey:
++        raise OffsiteSignatureError("A configured trusted public key is required.")
++    commit = SignedOffsiteCommit.parse(raw)
++    if commit.record.signer_key_fingerprint != trusted_public_key.fingerprint:
++        raise OffsiteSignatureError("Signed commit does not name the trusted signer key.")
++    try:
++        trusted_public_key.verifier().verify(
++            commit.signature, canonical_signing_payload(commit.record)
++        )
++    except InvalidSignature as error:
++        raise OffsiteSignatureError("Signed offsite commit signature is invalid.") from error
++    return VerifiedSignedOffsiteCommit._from_verification(
++        commit,
++        trusted_public_key.fingerprint,
++    )
++
++
++def _sign_for_checked_producer(
++    record: OffsiteCommitRecord, *, private_key: Ed25519PrivateKey
++) -> SignedOffsiteCommit:
++    """Internal primitive for a future checked producer operation, not orchestration."""
++    if type(record) is not OffsiteCommitRecord or not isinstance(
++        private_key, Ed25519PrivateKey
++    ):
++        raise OffsiteSignatureError("Checked producer signing material is invalid.")
++    raw_public_key = private_key.public_key().public_bytes(
++        encoding=serialization.Encoding.Raw,
++        format=serialization.PublicFormat.Raw,
++    )
++    if record.signer_key_fingerprint != public_key_fingerprint(raw_public_key):
++        raise OffsiteSignatureError("Record signer fingerprint does not match the key.")
++    signature = private_key.sign(canonical_signing_payload(record))
++    return SignedOffsiteCommit(
++        record=record,
++        signature_b64=base64.b64encode(signature).decode("ascii"),
++    )
+diff --git a/backend/recovery-offsite-locks/README.md b/backend/recovery-offsite-locks/README.md
+new file mode 100644
+index 0000000..07cc240
+--- /dev/null
++++ b/backend/recovery-offsite-locks/README.md
+@@ -0,0 +1,51 @@
++# D-1B offsite Python dependency locks
++
++These locks cover only the Stage 2D D-1B recovery security dependencies. They
++do not replace `backend/requirements.txt` as the general backend dependency
++list and do not change the independent age tool lock.
++
++D-1B v1 supports exactly:
++
++- CPython 3.12 on Windows AMD64;
++- CPython 3.12 on Ubuntu 24.04 x86_64 with glibc.
++
++For a fresh D-1B-capable environment, install the matching security lock before
++the general backend requirements, using pip's native binary-only hash checking:
++
++Windows AMD64:
++
++```text
++python -m pip install --require-hashes --only-binary=:all: -r recovery-offsite-locks/cp312-win_amd64.txt
++python -m pip install -r requirements.txt
++```
++
++Ubuntu 24.04 x86_64/glibc:
++
++```text
++python -m pip install --require-hashes --only-binary=:all: -r recovery-offsite-locks/cp312-ubuntu24.04-x86_64-glibc.txt
++python -m pip install -r requirements.txt
++```
++
++The files also carry those two options so an accidental shorter invocation
++still fails closed. Source distributions and local source builds are outside
++the supported path. macOS, Windows ARM64, Linux ARM64, musl/Alpine and other
++Python minor versions are not represented as supported.
++
++Installing only `requirements.txt` is ordinary import metadata and is not
++D-1B supply-chain evidence. An environment that installed the security closure
++without the matching hash lock must be recreated or independently remediated;
++an already-satisfied pip result does not retroactively prove downloaded bytes.
++
++The locks were resolved on 2026-09-17 from the PyPI JSON metadata and actual
++wheel bytes for `cryptography==50.0.1`. Its CPython dependency metadata selects
++`cffi>=2.0.0`; `cffi==2.1.1` selects `pycparser`. The selected closure is pinned
++to `cryptography==50.0.1`, `cffi==2.1.1` and `pycparser==3.0`. Wheel filenames
++are recorded in each lock beside the SHA-256 values verified from downloaded
++artifacts.
++
++For cross-target review, the resolver was constrained to CPython 3.12 and the
++target platform. The Ubuntu target allowed the compatible manylinux tags up to
++glibc 2.39; pip selected the `manylinux_2_34_x86_64` cryptography wheel and the
++`manylinux_2_17_x86_64` cffi wheel. A deployment or recovery drill must still
++verify that the real machine is CPython 3.12 on the selected platform. It must
++not treat ARM64 or musl as covered by these locks.
+diff --git a/backend/recovery-offsite-locks/cp312-win_amd64.txt b/backend/recovery-offsite-locks/cp312-win_amd64.txt
+new file mode 100644
+index 0000000..1370400
+--- /dev/null
++++ b/backend/recovery-offsite-locks/cp312-win_amd64.txt
+@@ -0,0 +1,14 @@
++# D-1B v1 supported target: CPython 3.12 / Windows AMD64.
++# Resolved from PyPI metadata and wheel artifacts on 2026-09-17.
++# wheel: cryptography-50.0.1-cp311-abi3-win_amd64.whl
++# wheel: cffi-2.1.1-cp312-cp312-win_amd64.whl
++# wheel: pycparser-3.0-py3-none-any.whl
++--require-hashes
++--only-binary=:all:
++
++cryptography==50.0.1 \
++    --hash=sha256:aed8db4f6d71c51efb89530e12d9464e7bf2923d46c3205dc794a2a93f8c0648
++cffi==2.1.1 \
++    --hash=sha256:f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a
++pycparser==3.0 \
++    --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992
+diff --git a/backend/recovery-offsite-locks/cp312-ubuntu24.04-x86_64-glibc.txt b/backend/recovery-offsite-locks/cp312-ubuntu24.04-x86_64-glibc.txt
+new file mode 100644
+index 0000000..02c5b29
+--- /dev/null
++++ b/backend/recovery-offsite-locks/cp312-ubuntu24.04-x86_64-glibc.txt
+@@ -0,0 +1,14 @@
++# D-1B v1 supported target: CPython 3.12 / Ubuntu 24.04 x86_64 glibc.
++# Resolved from PyPI metadata and wheel artifacts on 2026-09-17.
++# wheel: cryptography-50.0.1-cp311-abi3-manylinux_2_34_x86_64.whl
++# wheel: cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
++# wheel: pycparser-3.0-py3-none-any.whl
++--require-hashes
++--only-binary=:all:
++
++cryptography==50.0.1 \
++    --hash=sha256:51afcfceb15597cf2635068e4ac9a56b2abde622edde17f37d85fd7b5306497a
++cffi==2.1.1 \
++    --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
++pycparser==3.0 \
++    --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992
+diff --git a/backend/tests/test_recovery_offsite_contracts.py b/backend/tests/test_recovery_offsite_contracts.py
+new file mode 100644
+index 0000000..743eefd
+--- /dev/null
++++ b/backend/tests/test_recovery_offsite_contracts.py
+@@ -0,0 +1,312 @@
++from __future__ import annotations
++
++import base64
++import json
++import unittest
++from collections.abc import Callable
++
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++
++from app.recovery.contracts import canonical_json_bytes
++from app.recovery.offsite_contracts import (
++    MAX_CANONICAL_RECORD_BYTES,
++    MAX_SIGNED_COMMIT_BYTES,
++    OFFSITE_PREFIX,
++    OffsiteCommitRecord,
++    OffsiteContractError,
++    OffsiteObjectVersion,
++    SignedOffsiteCommit,
++)
++from app.recovery.offsite_crypto import (
++    OffsiteSignatureError,
++    TrustedEd25519PublicKey,
++    VerifiedSignedOffsiteCommit,
++    _sign_for_checked_producer,
++    public_key_fingerprint,
++    verify_signed_commit,
++)
++from app.recovery import offsite_crypto
++
++
++BACKUP_ID = "123e4567-e89b-42d3-a456-426614174000"
++EXPECTED_RECORD_DIGEST = "8fe1b85ac53bd9f8aa90acebcfe91b4d16634cd3b4a63b117d9a63954f1ef426"
++EXPECTED_SIGNATURE_B64 = (
++    "rk3Vuc6+v2Vgv98WLOgxI6mJNj4XrYLsrsrRy14miQws5LlOO5ekMSjySoVjiiZv"
++    "Yo4xbcYSGfjFCrs4QZFxCQ=="
++)
++
++
++def _private_key() -> Ed25519PrivateKey:
++    return Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
++
++
++def _trusted_key(private_key: Ed25519PrivateKey | None = None) -> TrustedEd25519PublicKey:
++    key = private_key or _private_key()
++    raw = key.public_key().public_bytes(
++        serialization.Encoding.Raw, serialization.PublicFormat.Raw
++    )
++    return TrustedEd25519PublicKey.from_raw_bytes(raw)
++
++
++def _record(private_key: Ed25519PrivateKey | None = None) -> OffsiteCommitRecord:
++    trusted = _trusted_key(private_key)
++    root = f"{OFFSITE_PREFIX}{BACKUP_ID}/"
++    return OffsiteCommitRecord(
++        backup_id=BACKUP_ID,
++        backup_created_at_ms=1_700_000_000_123,
++        repository_revision="1" * 40,
++        publisher_repository_revision="2" * 40,
++        account_id="account-1",
++        bucket_id="bucket-1",
++        bucket_name="home-recovery",
++        commit_object_name=f"{root}commit",
++        artifact=OffsiteObjectVersion(
++            object_name=f"{root}artifact",
++            file_id="4_zartifact",
++            size_bytes=123_456,
++            sha256="a" * 64,
++        ),
++        receipt=OffsiteObjectVersion(
++            object_name=f"{root}receipt",
++            file_id="4_zreceipt",
++            size_bytes=456,
++            sha256="b" * 64,
++        ),
++        signer_key_fingerprint=trusted.fingerprint,
++    )
++
++
++def _signed() -> tuple[SignedOffsiteCommit, TrustedEd25519PublicKey]:
++    private_key = _private_key()
++    return (
++        _sign_for_checked_producer(_record(private_key), private_key=private_key),
++        _trusted_key(private_key),
++    )
++
++
++def _changed_envelope(
++    commit: SignedOffsiteCommit, change: Callable[[dict[str, object]], None]
++) -> bytes:
++    value = commit.as_value()
++    change(value)
++    return canonical_json_bytes(value)
++
++
++class OffsiteWireContractTests(unittest.TestCase):
++    def test_fixed_canonical_record_and_envelope_vectors(self) -> None:
++        commit, _ = _signed()
++        expected_record = (
++            b'{"account_id":"account-1","artifact":{"file_id":"4_zartifact",'
++            b'"object_name":"home-recovery-b2-v1/123e4567-e89b-42d3-a456-426614174000/artifact",'
++            b'"sha256":"' + b"a" * 64 + b'","size_bytes":123456},'
++            b'"backup_created_at_ms":1700000000123,"backup_id":"123e4567-e89b-42d3-a456-426614174000",'
++            b'"bucket_id":"bucket-1","bucket_name":"home-recovery",'
++            b'"commit_object_name":"home-recovery-b2-v1/123e4567-e89b-42d3-a456-426614174000/commit",'
++            b'"contract_version":"home-offsite-commit-record-v1","prefix":"home-recovery-b2-v1/",'
++            b'"provider":"backblaze-b2-native","publisher_repository_revision":"' + b"2" * 40
++            + b'","realm":"production","receipt":{"file_id":"4_zreceipt",'
++            b'"object_name":"home-recovery-b2-v1/123e4567-e89b-42d3-a456-426614174000/receipt",'
++            b'"sha256":"' + b"b" * 64 + b'","size_bytes":456},'
++            b'"receipt_contract_version":"mori-silas-home-recovery-receipt-v1",'
++            b'"repository_revision":"' + b"1" * 40 + b'",'
++            b'"retention_policy":"home-b2-governance-30d-v1",'
++            b'"signature_scheme":"ed25519-rfc8032-v1",'
++            b'"signer_key_fingerprint":"sha256:56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"}'
++        )
++        self.assertEqual(commit.record.to_bytes(), expected_record)
++        self.assertEqual(commit.record.record_digest, EXPECTED_RECORD_DIGEST)
++        self.assertEqual(commit.signature_b64, EXPECTED_SIGNATURE_B64)
++        expected_envelope = canonical_json_bytes(
++            {
++                "envelope_contract_version": "home-offsite-signed-commit-v1",
++                "record": json.loads(expected_record),
++                "signature_b64": EXPECTED_SIGNATURE_B64,
++            }
++        )
++        self.assertEqual(commit.to_bytes(), expected_envelope)
++        self.assertNotIn(b"\n", commit.to_bytes())
++
++    def test_round_trip_and_generated_ed25519_verification(self) -> None:
++        commit, trusted = _signed()
++        self.assertEqual(SignedOffsiteCommit.parse(commit.to_bytes()), commit)
++        self.assertEqual(OffsiteCommitRecord.parse(commit.record.to_bytes()), commit.record)
++        verified = verify_signed_commit(commit.to_bytes(), trusted_public_key=trusted)
++        self.assertEqual(verified.commit, commit)
++        self.assertEqual(verified.record_digest, EXPECTED_RECORD_DIGEST)
++        self.assertEqual(verified.trusted_signer_fingerprint, trusted.fingerprint)
++
++    def test_wrong_trusted_key_and_signature_mutation_fail_closed(self) -> None:
++        commit, _ = _signed()
++        wrong = _trusted_key(Ed25519PrivateKey.generate())
++        with self.assertRaises(OffsiteSignatureError):
++            verify_signed_commit(commit.to_bytes(), trusted_public_key=wrong)
++        changed_signature = bytearray(commit.signature)
++        changed_signature[0] ^= 1
++        changed = SignedOffsiteCommit(
++            record=commit.record,
++            signature_b64=base64.b64encode(changed_signature).decode("ascii"),
++        )
++        with self.assertRaises(OffsiteSignatureError):
++            verify_signed_commit(changed.to_bytes(), trusted_public_key=_trusted_key())
++
++    def test_trusted_key_fingerprint_cannot_be_caller_forged(self) -> None:
++        trusted = _trusted_key()
++        with self.assertRaises(OffsiteSignatureError):
++            TrustedEd25519PublicKey(trusted.raw_public_key, "sha256:" + "f" * 64)
++        with self.assertRaises(TypeError):
++            VerifiedSignedOffsiteCommit()  # type: ignore[call-arg]
++
++    def test_every_signed_security_field_is_covered(self) -> None:
++        commit, trusted = _signed()
++        other_backup = "223e4567-e89b-42d3-a456-426614174000"
++
++        def change_backup(record: dict[str, object]) -> None:
++            record["backup_id"] = other_backup
++            root = f"{OFFSITE_PREFIX}{other_backup}/"
++            record["commit_object_name"] = f"{root}commit"
++            for name in ("artifact", "receipt"):
++                nested = record[name]
++                assert isinstance(nested, dict)
++                nested["object_name"] = f"{root}{name}"
++
++        mutations = {
++            "contract_version": lambda r: r.__setitem__("contract_version", "home-offsite-commit-record-v2"),
++            "backup_id": change_backup,
++            "backup_created_at_ms": lambda r: r.__setitem__("backup_created_at_ms", 1_700_000_000_124),
++            "repository_revision": lambda r: r.__setitem__("repository_revision", "3" * 40),
++            "publisher_repository_revision": lambda r: r.__setitem__("publisher_repository_revision", "4" * 40),
++            "receipt_contract_version": lambda r: r.__setitem__("receipt_contract_version", "receipt-v2"),
++            "provider": lambda r: r.__setitem__("provider", "other-provider"),
++            "realm": lambda r: r.__setitem__("realm", "other"),
++            "account_id": lambda r: r.__setitem__("account_id", "account-2"),
++            "bucket_id": lambda r: r.__setitem__("bucket_id", "bucket-2"),
++            "bucket_name": lambda r: r.__setitem__("bucket_name", "other-bucket"),
++            "prefix": lambda r: r.__setitem__("prefix", "other/"),
++            "commit_object_name": lambda r: r.__setitem__("commit_object_name", "home-recovery-b2-v1/" + BACKUP_ID + "/artifact"),
++            "artifact_object_name": lambda r: r["artifact"].__setitem__("object_name", "home-recovery-b2-v1/" + BACKUP_ID + "/receipt"),  # type: ignore[union-attr]
++            "artifact_file_id": lambda r: r["artifact"].__setitem__("file_id", "4_zother"),  # type: ignore[union-attr]
++            "artifact_size": lambda r: r["artifact"].__setitem__("size_bytes", 123_457),  # type: ignore[union-attr]
++            "artifact_hash": lambda r: r["artifact"].__setitem__("sha256", "c" * 64),  # type: ignore[union-attr]
++            "receipt_object_name": lambda r: r["receipt"].__setitem__("object_name", "home-recovery-b2-v1/" + BACKUP_ID + "/artifact"),  # type: ignore[union-attr]
++            "receipt_file_id": lambda r: r["receipt"].__setitem__("file_id", "4_zother"),  # type: ignore[union-attr]
++            "receipt_size": lambda r: r["receipt"].__setitem__("size_bytes", 457),  # type: ignore[union-attr]
++            "receipt_hash": lambda r: r["receipt"].__setitem__("sha256", "d" * 64),  # type: ignore[union-attr]
++            "retention": lambda r: r.__setitem__("retention_policy", "other-policy"),
++            "scheme": lambda r: r.__setitem__("signature_scheme", "other-scheme"),
++            "fingerprint": lambda r: r.__setitem__("signer_key_fingerprint", "sha256:" + "f" * 64),
++        }
++        for name, mutate_record in mutations.items():
++            with self.subTest(field=name):
++                def mutate_envelope(value: dict[str, object]) -> None:
++                    record = value["record"]
++                    assert isinstance(record, dict)
++                    mutate_record(record)
++
++                with self.assertRaises((OffsiteContractError, OffsiteSignatureError)):
++                    verify_signed_commit(
++                        _changed_envelope(commit, mutate_envelope),
++                        trusted_public_key=trusted,
++                    )
++
++    def test_duplicate_unknown_missing_and_noncanonical_json_are_rejected(self) -> None:
++        commit, _ = _signed()
++        raw = commit.to_bytes()
++        duplicate = raw.replace(
++            b'{"envelope_contract_version":',
++            b'{"signature_b64":"' + EXPECTED_SIGNATURE_B64.encode("ascii") + b'","envelope_contract_version":',
++            1,
++        )
++        with self.assertRaises(OffsiteContractError):
++            SignedOffsiteCommit.parse(duplicate)
++        for change in (
++            lambda value: value.__setitem__("unknown", 1),
++            lambda value: value.pop("signature_b64"),
++        ):
++            value = commit.as_value()
++            change(value)
++            with self.assertRaises(OffsiteContractError):
++                SignedOffsiteCommit.parse(canonical_json_bytes(value))
++        with self.assertRaises(OffsiteContractError):
++            SignedOffsiteCommit.parse(json.dumps(commit.as_value()).encode("utf-8"))
++        with self.assertRaises(OffsiteContractError):
++            SignedOffsiteCommit.parse(b"\xef\xbb\xbf" + raw)
++        with self.assertRaises(OffsiteContractError):
++            SignedOffsiteCommit.parse(raw + b"\n")
++
++    def test_nonfinite_float_and_bool_integer_positions_are_rejected(self) -> None:
++        commit, _ = _signed()
++        base = commit.to_bytes()
++        needle = b'"backup_created_at_ms":1700000000123'
++        for replacement in (b'"backup_created_at_ms":NaN', b'"backup_created_at_ms":Infinity', b'"backup_created_at_ms":1.0', b'"backup_created_at_ms":true'):
++            with self.subTest(replacement=replacement):
++                with self.assertRaises(OffsiteContractError):
++                    SignedOffsiteCommit.parse(base.replace(needle, replacement))
++        value = commit.record.as_value()
++        value["artifact"]["size_bytes"] = False  # type: ignore[index]
++        with self.assertRaises(OffsiteContractError):
++            OffsiteCommitRecord.parse(canonical_json_bytes(value))
++
++    def test_bad_uuid_revisions_hashes_and_provider_identifiers_are_rejected(self) -> None:
++        commit, _ = _signed()
++        cases = (
++            ("uuid", lambda r: r.__setitem__("backup_id", BACKUP_ID.upper())),
++            ("revision-short", lambda r: r.__setitem__("repository_revision", "1" * 39)),
++            ("revision-uppercase", lambda r: r.__setitem__("publisher_repository_revision", "A" * 40)),
++            ("sha-uppercase", lambda r: r["artifact"].__setitem__("sha256", "A" * 64)),  # type: ignore[union-attr]
++            ("control", lambda r: r.__setitem__("account_id", "bad\naccount")),
++            ("unicode", lambda r: r.__setitem__("bucket_id", "桶")),
++            ("oversize", lambda r: r.__setitem__("bucket_name", "x" * 257)),
++            ("bad-object", lambda r: r["receipt"].__setitem__("object_name", "latest")),  # type: ignore[union-attr]
++        )
++        for name, mutate in cases:
++            with self.subTest(case=name):
++                value = commit.record.as_value()
++                mutate(value)
++                with self.assertRaises(OffsiteContractError):
++                    OffsiteCommitRecord.parse(canonical_json_bytes(value))
++
++    def test_signature_base64_length_scheme_and_version_downgrade_are_rejected(self) -> None:
++        commit, _ = _signed()
++        values = []
++        unpadded = commit.as_value()
++        unpadded["signature_b64"] = commit.signature_b64.rstrip("=")
++        values.append(unpadded)
++        short = commit.as_value()
++        short["signature_b64"] = base64.b64encode(b"x" * 63).decode("ascii")
++        values.append(short)
++        envelope_version = commit.as_value()
++        envelope_version["envelope_contract_version"] = "home-offsite-signed-commit-v0"
++        values.append(envelope_version)
++        scheme = commit.as_value()
++        scheme["record"]["signature_scheme"] = "ed25519-v0"  # type: ignore[index]
++        values.append(scheme)
++        for value in values:
++            with self.assertRaises(OffsiteContractError):
++                SignedOffsiteCommit.parse(canonical_json_bytes(value))
++
++    def test_record_envelope_and_depth_bounds_are_enforced_before_semantics(self) -> None:
++        oversized_record = b'{"x":"' + b"a" * MAX_CANONICAL_RECORD_BYTES + b'"}'
++        with self.assertRaises(OffsiteContractError):
++            OffsiteCommitRecord.parse(oversized_record)
++        oversized_envelope = b'{"x":"' + b"a" * MAX_SIGNED_COMMIT_BYTES + b'"}'
++        with self.assertRaises(OffsiteContractError):
++            SignedOffsiteCommit.parse(oversized_envelope)
++        deep = canonical_json_bytes({"a": {"b": {"c": {"d": 1}}}})
++        with self.assertRaisesRegex(OffsiteContractError, "deeply nested"):
++            OffsiteCommitRecord.parse(deep)
++        with self.assertRaises(OffsiteContractError):
++            SignedOffsiteCommit.parse(b'{"x":"\\ud800"}')
++
++    def test_internal_signer_rejects_fingerprint_substitution(self) -> None:
++        self.assertNotIn("_sign_for_checked_producer", offsite_crypto.__all__)
++        key = _private_key()
++        value = _record(key).as_value()
++        value["signer_key_fingerprint"] = "sha256:" + "f" * 64
++        substituted = OffsiteCommitRecord.from_value(value)
++        with self.assertRaises(OffsiteSignatureError):
++            _sign_for_checked_producer(substituted, private_key=key)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/backend/tests/test_recovery_offsite_dependency_locks.py b/backend/tests/test_recovery_offsite_dependency_locks.py
+new file mode 100644
+index 0000000..e4951d7
+--- /dev/null
++++ b/backend/tests/test_recovery_offsite_dependency_locks.py
+@@ -0,0 +1,112 @@
++from __future__ import annotations
++
++import re
++import unittest
++from pathlib import Path
++
++
++LOCK_ROOT = Path(__file__).resolve().parents[1] / "recovery-offsite-locks"
++EXPECTED = {
++    "cp312-win_amd64.txt": {
++        "cryptography": (
++            "50.0.1",
++            "cryptography-50.0.1-cp311-abi3-win_amd64.whl",
++            "aed8db4f6d71c51efb89530e12d9464e7bf2923d46c3205dc794a2a93f8c0648",
++        ),
++        "cffi": (
++            "2.1.1",
++            "cffi-2.1.1-cp312-cp312-win_amd64.whl",
++            "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
++        ),
++        "pycparser": (
++            "3.0",
++            "pycparser-3.0-py3-none-any.whl",
++            "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
++        ),
++    },
++    "cp312-ubuntu24.04-x86_64-glibc.txt": {
++        "cryptography": (
++            "50.0.1",
++            "cryptography-50.0.1-cp311-abi3-manylinux_2_34_x86_64.whl",
++            "51afcfceb15597cf2635068e4ac9a56b2abde622edde17f37d85fd7b5306497a",
++        ),
++        "cffi": (
++            "2.1.1",
++            "cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
++            "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf",
++        ),
++        "pycparser": (
++            "3.0",
++            "pycparser-3.0-py3-none-any.whl",
++            "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
++        ),
++    },
++}
++
++
++def _parsed_requirements(text: str) -> dict[str, tuple[str, str]]:
++    collapsed = re.sub(r"\\\r?\n\s*", " ", text)
++    matches = re.findall(
++        r"(?m)^([a-z0-9-]+)==([^\s]+)\s+--hash=sha256:([0-9a-f]{64})$",
++        collapsed,
++    )
++    return {name: (version, digest) for name, version, digest in matches}
++
++
++class OffsiteDependencyLockTests(unittest.TestCase):
++    def test_only_two_frozen_platform_locks_exist(self) -> None:
++        self.assertEqual(
++            {path.name for path in LOCK_ROOT.glob("*.txt")}, set(EXPECTED)
++        )
++
++    def test_locks_are_binary_only_hashed_and_exactly_pinned(self) -> None:
++        for filename, packages in EXPECTED.items():
++            with self.subTest(lock=filename):
++                text = (LOCK_ROOT / filename).read_text(encoding="utf-8")
++                self.assertIn("--require-hashes\n", text)
++                self.assertIn("--only-binary=:all:\n", text)
++                parsed = _parsed_requirements(text)
++                self.assertEqual(set(parsed), set(packages))
++                for package, (version, wheel, digest) in packages.items():
++                    self.assertEqual(parsed[package], (version, digest))
++                    self.assertIn(f"# wheel: {wheel}\n", text)
++                    self.assertTrue(wheel.endswith(".whl"))
++                    self.assertNotIn(".tar.gz", wheel)
++                self.assertEqual(parsed["cryptography"][0], "50.0.1")
++
++    def test_lock_targets_do_not_claim_unsupported_platforms(self) -> None:
++        joined = "\n".join(
++            path.read_text(encoding="utf-8") for path in LOCK_ROOT.glob("*.txt")
++        )
++        for unsupported in (
++            "macosx",
++            "arm64",
++            "aarch64",
++            "musllinux",
++            "cp311-cp311",
++            "cp313-cp313",
++        ):
++            self.assertNotIn(unsupported, joined.lower())
++
++    def test_backend_direct_requirement_pins_cryptography_exactly(self) -> None:
++        requirements = (
++            Path(__file__).resolve().parents[1] / "requirements.txt"
++        ).read_text(encoding="utf-8").splitlines()
++        self.assertEqual(
++            [line for line in requirements if line.startswith("cryptography")],
++            ["cryptography==50.0.1"],
++        )
++
++    def test_documented_install_path_is_hash_checked_and_binary_only(self) -> None:
++        readme = (LOCK_ROOT / "README.md").read_text(encoding="utf-8")
++        normalized = " ".join(readme.split())
++        self.assertIn("--require-hashes --only-binary=:all:", readme)
++        self.assertIn("CPython 3.12 on Windows AMD64", readme)
++        self.assertIn("CPython 3.12 on Ubuntu 24.04 x86_64 with glibc", readme)
++        self.assertIn("must not treat ARM64 or musl as covered", normalized)
++        self.assertIn("security lock before the general backend requirements", normalized)
++        self.assertIn("Installing only `requirements.txt`", readme)
++
++
++if __name__ == "__main__":
++    unittest.main()
+
