@@ -314,7 +314,8 @@ Signature verification alone establishes a signed candidate, not availability.
    The signing command accepts this narrow locally validated operation; it is
    not a generic API that signs caller-selected JSON, arbitrary provider IDs,
    or remote discovery input. Hash staged inputs again if their immutability
-   cannot be proven.
+   cannot be proven. IDs recovered after RESULT_UNKNOWN must pass the typed
+   verifier-to-signer handoff in section 6.3 before this step may continue.
 7. Sign once, verify locally with the configured public key, and durably freeze
    the record and signed bytes before any commit upload.
 8. Upload commit LAST. Persist observed commit ID or RESULT_UNKNOWN.
@@ -336,6 +337,99 @@ Its loss makes uncommitted uploads unresolved; committed backups remain
 discoverable entirely from B2. No canonical journal table, service, or global
 Home startup work is introduced.
 
+### 6.3 Typed reconciliation evidence and signing authority
+
+`ReconciliationEvidence` is a strict local operational-evidence contract,
+`home-offsite-reconciliation-evidence-v1`. It is not Home/Mind authority,
+a producer authorization, a signature, or a replacement for the original
+local operation. Ed25519 authenticates a backup producer's offsite record only;
+neither that signature nor this evidence grants subjective write authority.
+
+Before the first upload, the legitimate producer freezes an immutable
+`home-offsite-local-operation-v1` descriptor in its existing private journal:
+a D-1B coordinator-generated operational UUID, D-1B record contract version,
+backup UUID,
+original/publisher revisions, signer fingerprint, retention policy,
+provider/realm/account/bucket ID/name/prefix, and the exact expected
+artifact/receipt names, sizes and SHA-256 values. Its operation digest is
+SHA-256 of `ASCII("home-offsite-local-operation-v1\n")` followed by the
+section 5.2 canonical JSON descriptor. Upload responses, phase changes and
+observed remote IDs are excluded so retries cannot change this identity.
+The descriptor is created from the validated local D-1A pair and trusted
+deployment configuration, never reconstructed from verifier input.
+The operational UUID exists only to freeze and correlate this local/offsite
+recovery operation across retry and reconciliation. It creates no canonical
+owner, grants no Home/Mind write authority, and requires no new schema or
+permission.
+
+The evidence file has exactly these fields:
+
+| Field | Contract |
+| --- | --- |
+| `contract_version` | `home-offsite-reconciliation-evidence-v1` |
+| `offsite_contract_version` | `home-offsite-commit-record-v1` |
+| `backup_id` | Original D-1A backup UUID |
+| `local_operation_id`, `local_operation_digest` | Frozen operation UUID and lowercase 64-hex descriptor digest |
+| `provider`, `realm`, `account_id`, `bucket_id`, `bucket_name`, `prefix` | Exact original deployment binding |
+| `artifact`, `receipt` | Each contains exactly `expected_object_name`, `expected_size_bytes`, `expected_sha256`, and `selected_version` |
+| `selected_version` within each member | NULL if not verified; otherwise exactly `file_id`, `bucket_id`, `object_name`, `action`, `actual_size_bytes`, `actual_sha256`, obtained from exact-ID metadata and a complete independent download; action must be `upload` |
+| `completion_status` | `complete` or `incomplete`, relative to the two exact names in this operation, never the entire bucket |
+| `result` | `verified_selected_pair`, `no_match`, `conflict`, or `incomplete`; only complete + verified_selected_pair is eligible for signer consideration |
+
+The verifier must independently download both selected versions, count/hash
+actual bytes, parse the original receipt, and verify the D-1A pair binding.
+Expected values alone are not observations. A verified_selected_pair result
+requires complete bounded exact-name reconciliation and both selected downloads; resource
+exhaustion, network errors or interrupted pagination produce incomplete status.
+Section 7's deterministic selection and frozen-ID rules still apply.
+
+Cross-process handoff uses a canonical UTF-8 local file, maximum 16,384 bytes,
+depth <=4, with duplicate/unknown keys rejected, section 5.2 serialization,
+section 5.3 identifier/size bounds, canonical UUIDs and lowercase SHA-256.
+Check encoded size before reading/parsing. The explicit operator workflow
+passes the file from the independently run verifier into the original
+producer's private reconciliation workspace; publish the complete file
+atomically without overwriting foreign files. No endpoint, watched directory,
+remote object or credential holder can trigger automatic signing. The file
+needs no additional signature or long-lived secret: possession is insufficient
+authority, and the operator controls the local handoff. Its digest is an
+integrity binding, not authentication of its author.
+
+The narrow signer entry accepts an existing locally owned operation handle
+plus the bounded evidence file for explicit reconciliation. It must:
+
+1. Require the original legitimately created frozen descriptor/journal AND
+   the original validated local D-1A pair to remain available. Resolve the
+   operation locally, never create it from the supplied operation ID/digest.
+2. Revalidate executing revision, deployment, signer binding and the local
+   pair; independently recompute the descriptor digest. Compare every expected
+   evidence field to that descriptor and require complete/verified_selected_pair.
+3. Require each observed bucket/name/action and actual size/hash to match
+   the frozen local expectations and receipt. Provider IDs are admitted only
+   as members of these fully checked verifier results, never as naked IDs
+   or a caller-selected commit record. The independent verifier's exact-ID
+   reads establish their remote correspondence; an unsigned file does not
+   itself cryptographically prove that observation. The trusted local verifier
+   execution/operator handoff is the evidence channel. Compromise of that local
+   channel is distinct from theft of the restore credential alone.
+4. Preserve any already frozen provider IDs/signed record. Build the commit
+   internally from the local operation plus validated observations, then
+   sign/freeze through section 6.2. If a signed record exists, reconcile/replay
+   those existing bytes instead of creating a different signed record.
+
+Ordinary orchestration has no `sign(record)`, `sign(provider_ids)`, generic
+sign-bytes endpoint, or equivalent authorization shortcut. The low-level
+Ed25519 primitive remains private to this checked producer operation.
+Evidence-file validation does not substitute for its producer preconditions.
+
+If the original operation/journal is lost before a signed commit exists,
+matching remote ciphertext/receipt plus perfect verifier evidence MUST NOT
+be promoted into a newly signed backup. Preserve unresolved fragments.
+An already signed backup can still be discovered without that journal.
+Restore credentials grant only observation/retrieval; they cannot create the
+local producer operation, invoke signing, or supply a signing key. The explicit
+operator workflow does not waive any producer check.
+
 ## 7. Retry, unknown, and conflict closure
 
 B2 versions are not a compare-and-swap or a provider idempotency key. SDK retries
@@ -349,7 +443,9 @@ and one frozen signed record**, not “exactly one HTTP upload” or “one vers
 - Once a call ends unknown, Home orchestration stops that phase. The write-only
   uploader cannot list/read its way out. An operator invokes the separate
   restore/verifier to enumerate all exact-name versions and download candidates
-  under bounds. Never choose latest by name.
+  under bounds. It returns section 6.3 ReconciliationEvidence through the
+  explicit local handoff; ordinary orchestration cannot feed raw IDs to the
+  signer. Never choose latest by name.
 - A candidate's actual size and SHA-256 must match the frozen local operation.
   Equal content is sufficient for transport recovery only; it cannot authorize
   signing absent legitimate local producer evidence. Conflicting bytes are
@@ -405,9 +501,28 @@ credentials, local journal or signing private key is required.
    repeated pagination cursor, limit exhaustion or interrupted scan is INCOMPLETE.
 
 B2 retains versions and the Native version list includes hide markers with
-distinct file IDs; exact download is by ID. [S8][S14][S15] This recovers an older
-valid commit even after its name has been hidden or a newer version uploaded,
-provided the provider still returns and stores that version.
+distinct file IDs; exact download is by ID. [S8][S14][S15] An older valid commit
+can be recovered after hiding or a newer upload when the provider still stores
+and returns it AND bounded discovery reaches it. This is not a guarantee under
+arbitrary version flooding.
+
+A compromised writeFiles credential can upload/hide many versions, including
+invalid commit-name versions, and exhaust the version-count ceiling,
+accumulated commit-download ceiling, or configured pagination/time budget
+before an older valid commit is reached. This is an **availability / discovery
+starvation incident**, not an authenticity bypass. Signatures still reject
+forged commits; Object Lock/version history may preserve the valid version
+while discovery returns INCOMPLETE. INCOMPLETE must never mean “no valid backup
+exists.” All configured budgets remain finite; automatic unbounded scanning
+or automatic budget escalation is forbidden.
+
+Operator/admin reconciliation may need to isolate/revoke the offending
+uploader, inspect provider history, or narrow a new bounded discovery run to
+known opaque backup UUIDs or independently retained checkpoints. Narrowed
+results disclose their scope and do not claim bucket-wide completeness.
+These optional hints improve recovery availability but are not a prerequisite
+for ordinary independent discovery and never waive signature/exact-ID checks.
+Home runtime does not automatically delete attacker-created versions.
 
 ### 8.2 Selection
 
@@ -518,7 +633,7 @@ uploader-volume attack; lock may prevent removing its data until expiry.
 
 | Compromise/loss | What remains protected | What is not promised; response |
 | --- | --- | --- |
-| Uploader key alone stolen | Cannot generate a trusted signature; cannot decrypt age; cannot delete completed versions with that key. | Can hide names, forge new unsigned versions, abuse multipart and consume storage. Enumerate older versions, reject forged signatures, revoke key. |
+| Uploader key alone stolen | Cannot generate a trusted signature; cannot decrypt age; cannot delete completed versions with that key. | Can hide names, forge unsigned versions, abuse multipart and consume storage. Version flooding can starve bounded discovery before an older valid backup is reached, even if Object Lock preserves it. Report INCOMPLETE / availability incident, never “no backups”; operator/admin may revoke/isolate the uploader and perform scoped bounded reconciliation. No automatic unbounded scan or attacker-version deletion. |
 | Restore key alone stolen | Cannot sign, upload, delete or decrypt without age identity. | Can read ciphertext and sanitized metadata. Revoke separately; confidentiality rests on age identity. |
 | B2 account/control plane compromised | Trusted signature detects byte/version substitution; age still protects plaintext if identity is separate. | Governance can be bypassed by suitable admin; objects can be suppressed/deleted, accounts disabled and history withheld. No availability/completeness guarantee. Recover only authentic available versions; external replica is a later separately reviewed option. |
 | Backup host plus signing key compromised | Previously signed bytes and separate age decryption identity retain their distinct meanings. | Attacker can sign forged/new or backdated records and access live Home plaintext. Signature cannot distinguish the attacker. Stop backups, revoke uploader, replace trust policy out of band; do not trust claimed timestamps to delimit compromise. |
@@ -573,7 +688,7 @@ target owned test objects; do not test destructive rights against real backups.
 | B07 / 5,6 | Separate restore key enumerates versions/downloads and reads retention; upload/delete/retention-change/bypass fail. No uploader secret supplied to verifier and no listBuckets call. |
 | B08 / 5 | Exercise automatic multipart with a valid controlled D-1A artifact >5 GB; boundary/transport tests also cover maximum permitted length. Do not infer 8-GiB support solely from a tiny mocked upload. Record duration/bytes/cost evidence. |
 | B09 / 4,5 | Timeout after remote acceptance for each object: observe RESULT_UNKNOWN; reconcile exact versions; duplicate identical versions converge logically; never mint new backup UUID or change a frozen signed record. |
-| B10 / 5,6 | Upload unsigned forged pair, invalid signature, a newer substituted artifact/receipt/commit and hide markers; older valid signed commit remains discoverable and downloads its original IDs. Test pagination across hide/newer versions. |
+| B10 / 5,6 | Upload unsigned forged pair, invalid signature, a newer substituted artifact/receipt/commit and hide markers; within configured discovery budgets, reach the older valid signed commit and download its original IDs. Test pagination across hide/newer versions; no unconditional discoverability claim under flooding. |
 | B11 / 5,6 | Same-name data with changed bytes or signed-ID mismatch is rejected. D-1A rejects receipt/ciphertext corruption. A valid foreign-deployment signature still fails configuration binding. |
 | B12 / 5 | Private bucket, default governance 30d, empty lifecycle rules; exact three versions' retention read by restore role; operational keys cannot bypass. Record minimum common protected horizon and setup evidence. |
 | B13 / 5 | Remove access to original artifact, receipt, DB/WAL, uploader cache/journal and runtime directory from discovery process. Given independent credentials/anchor/config only, discover, select and produce validated local pair. |
@@ -582,6 +697,8 @@ target owned test objects; do not test destructive rights against real backups.
 | B16 / 4,5 | Independent public-anchor and signer-recovery procedure exercised with controlled keys; no key or passphrase in logs/Git/B2. Wrong/untrusted anchor fails closed. |
 | B17 / 7 | Home startup/chat and Off/Shadow behavior unchanged; offsite failures do not affect ordinary Home transactions; no runtime Active wiring or background reconciliation added. |
 | B18 / regression | D-1A real age PQ/wrong-identity/tamper, schema/ZIP64/WAL, marked staging/cleanup, process-exit and lifespan tests remain passing; required backend regressions and diff checks. |
+| B19 / 3,4,6 | Unknown-upload verifier-to-signer handoff: bounded canonical evidence plus the original legitimate operation/local pair can resume; naked/arbitrary IDs cannot authorize signing. Reject another backup UUID, correct IDs with wrong operation digest, wrong expected/observed binding, malformed or incomplete evidence, and missing original journal/pair. Remote matching bytes cannot recreate lost producer authority. With only compromised restore credentials, no signing entry or new trusted signed commit is reachable. An existing signed record is replayed unchanged. |
+| B20 / 5,6 | Place enough forged/newer versions ahead of an older valid signed commit to exhaust a configured version-count, accumulated-download, or pagination/time ceiling. Exercise each ceiling. Expected: INCOMPLETE / availability incident; never forged acceptance, “no backups,” or an unbounded automatic retry. Demonstrate bounded operator-scoped discovery where available, retaining signature and exact-ID validation; do not delete attacker versions automatically. |
 
 Layer 5 for D-1B means the actual recovery command, selected SDK/API, real B2
 versions and independent verifier, not a new chat route. Scene/Attempt/domain
