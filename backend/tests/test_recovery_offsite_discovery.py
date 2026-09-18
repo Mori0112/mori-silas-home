@@ -377,6 +377,7 @@ class DiscoveryTests(unittest.TestCase):
         from app.recovery.offsite_http import BoundedSdkSession
         from app.recovery.offsite_transport import B2RestoreTransport, B2Credentials, Role
         from test_recovery_offsite_transport import Provider, ProviderAdapter, response
+        from offsite_verifier_test_support import InProcessSdkRestore
         objects, rows = self.client.objects, self.client.rows
 
         class WireProvider(Provider):
@@ -424,17 +425,18 @@ class DiscoveryTests(unittest.TestCase):
         with patch.object(BoundedSdkSession, 'get_adapter', return_value=ProviderAdapter(provider.request)), \
              patch.object(B2Api, 'list_buckets', side_effect=AssertionError('listBuckets forbidden')):
             client = B2RestoreTransport(self.config, B2Credentials(Role.RESTORE, 'controlled-key', 'controlled-secret'))
+            source = InProcessSdkRestore(client)
             try:
-                found = self.discover(transport=client)
+                found = self.discover(transport=source)
                 self.assertEqual(found.completion_status, 'complete')
                 selected = self.selected(found)
-                result = self.retrieve(selected, transport=client)
+                result = self.retrieve(selected, transport=source)
                 self.assertEqual(result.content_status, 'OFFSITE_COMMITTED_VERIFIED')
                 provider.corrupt_artifact = True
                 with self.assertRaises(ReadbackError):
-                    self.retrieve(selected, transport=client, artifact_path=self.root / 'tampered.age', receipt_path=self.root / 'tampered.receipt')
+                    self.retrieve(selected, transport=source, artifact_path=self.root / 'tampered.age', receipt_path=self.root / 'tampered.receipt')
                 provider.wrong_bucket = True
-                self.assertEqual(self.discover(transport=client).completion_status, 'incomplete')
+                self.assertEqual(self.discover(transport=source).completion_status, 'incomplete')
                 self.assertTrue(all('upload' not in c[0] and 'delete' not in c[0] for c in provider.calls))
             finally:
                 client.close()

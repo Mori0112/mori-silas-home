@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from .offsite_transport import (
     VersionCursor, VersionObservation, VersionPage, object_size_limit,
 )
 from .permissions import restrict_private_path
+from .offsite_supervisor import RestoreSource, RestoreStopped
 from .revision import verify_runtime_repository_checkout
 from .service import _cleanup_owned_stage, _new_stage_directory, _publish_no_replace
 
@@ -58,14 +60,18 @@ class ScanLimits:
 
 
 class ScanBudget:
-    def __init__(self, limits: ScanLimits, *, clock=time.monotonic):
+    def __init__(self, limits: ScanLimits, *, clock=time.monotonic, cancel_event=None):
         if type(limits) is not ScanLimits:
             raise TypeError('Explicit finite scan limits required.')
         self.limits, self.clock, self.started = limits, clock, clock()
+        self.deadline = self.started + limits.max_seconds
+        self.cancel_event = cancel_event
         self.versions = self.pages = self.commit_bytes = self.download_bytes = 0
 
     def check_time(self):
-        if self.clock() - self.started >= self.limits.max_seconds:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise ScanIncomplete('cancelled')
+        if self.clock() >= self.deadline:
             raise ScanIncomplete('time_budget')
 
     def reserve_download(self, size: int, *, commit: bool):
@@ -86,9 +92,20 @@ def checked_transport(transport, deployment, trusted, requested_revision):
     if (type(deployment) is not B2Deployment or
             type(trusted) is not TrustedEd25519PublicKey or
             deployment.signer_key_fingerprint != trusted.fingerprint or
-            not isinstance(transport, B2RestoreTransport) or transport._config != deployment):
+            not isinstance(transport, RestoreSource) or transport._config != deployment):
         raise ReadbackError('Independent restore transport/deployment/trust binding mismatch.')
     return verify_runtime_repository_checkout(requested_revision=requested_revision)
+
+
+@contextmanager
+def restore_operation(source, budget, revision):
+    try:
+        with source.operation(budget, revision) as transport:
+            yield transport
+    except RestoreStopped as error:
+        # Deadline/cancellation is reported after confirmed process reaping.
+        budget.check_time()
+        raise ScanIncomplete(str(error)) from None
 
 
 def check_deployment(record, deployment):

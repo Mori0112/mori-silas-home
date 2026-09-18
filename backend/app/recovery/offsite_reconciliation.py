@@ -20,7 +20,7 @@ from .offsite_crypto import OffsiteSignatureError, verify_signed_commit
 from .offsite_http import TransportBoundaryError
 from .offsite_journal import plain_path
 from .offsite_readback import (
-    ReadbackError, ScanIncomplete, ScanLimits, ScanBudget, checked_transport,
+    ReadbackError, ScanIncomplete, ScanLimits, ScanBudget, checked_transport, restore_operation,
     check_deployment, versions, download, download_bytes, validate_receipt, publish_evidence,
 )
 
@@ -208,7 +208,7 @@ class ReconciliationResult:
 
 
 def reconcile(*, scope: ReconciliationScope, transport, deployment, trusted_public_key,
-              requested_revision, limits: ScanLimits = ScanLimits()) -> ReconciliationResult:
+              requested_revision, limits: ScanLimits = ScanLimits(), cancel_event=None) -> ReconciliationResult:
     checked_transport(transport, deployment, trusted_public_key, requested_revision)
     if type(scope) is not ReconciliationScope:
         raise ReadbackError('Explicit exported operation scope required.')
@@ -226,64 +226,66 @@ def reconcile(*, scope: ReconciliationScope, transport, deployment, trusted_publ
         expected['artifact']['file_id'], expected['receipt']['file_id'] = scope.frozen_artifact_id, scope.frozen_receipt_id
         if frozen.as_value() != expected:
             raise ReadbackError('Frozen signature/operation scope mismatch.')
+    budget.cancel_event = cancel_event
     try:
-        for version in versions(transport, budget):
-            if version.action != 'upload':
-                continue
-            if scope.frozen_signed_bytes is not None and version.object_name == scope.record.commit_object_name:
-                if type(version.size_bytes) is not int or not 0 < version.size_bytes <= MAX_SIGNED_COMMIT_BYTES:
+        with restore_operation(transport, budget, requested_revision) as reader:
+            for version in versions(reader, budget):
+                if version.action != 'upload':
+                    continue
+                if scope.frozen_signed_bytes is not None and version.object_name == scope.record.commit_object_name:
+                    if type(version.size_bytes) is not int or not 0 < version.size_bytes <= MAX_SIGNED_COMMIT_BYTES:
+                        rejected += 1
+                        continue
+                    try:
+                        raw, _ = download_bytes(reader, file_id=version.file_id, object_name=version.object_name,
+                                                size=version.size_bytes, budget=budget)
+                        verified = verify_signed_commit(raw, trusted_public_key=trusted_public_key)
+                        check_deployment(verified.commit.record, deployment)
+                        if verified.commit.record.commit_object_name != version.object_name:
+                            raise ReadbackError('Listed commit name differs from signed name.')
+                    except (ReadbackError, OffsiteContractError, OffsiteSignatureError, RecursionError):
+                        rejected += 1
+                        continue
+                    # A trusted different record is a conflict even if its bytes
+                    # have another length or the original commit is not visible.
+                    if verified.record_digest != frozen_verified.record_digest:
+                        signed_conflict = True
+                    elif raw == scope.frozen_signed_bytes:
+                        commit_id = min(commit_id, version.file_id) if commit_id is not None else version.file_id
+                    else:
+                        rejected += 1
+                    continue
+                phase = next((p for p in ('artifact', 'receipt') if version.object_name == getattr(scope.record, p).object_name), None)
+                if phase is None:
+                    continue
+                expected = getattr(scope.record, phase)
+                frozen_id = getattr(scope, 'frozen_' + phase + '_id')
+                if frozen_id is not None and version.file_id != frozen_id:
+                    continue
+                if type(version.size_bytes) is not int or version.size_bytes != expected.size_bytes:
                     rejected += 1
                     continue
                 try:
-                    raw, _ = download_bytes(transport, file_id=version.file_id, object_name=version.object_name,
-                                            size=version.size_bytes, budget=budget)
-                    verified = verify_signed_commit(raw, trusted_public_key=trusted_public_key)
-                    check_deployment(verified.commit.record, deployment)
-                    if verified.commit.record.commit_object_name != version.object_name:
-                        raise ReadbackError('Listed commit name differs from signed name.')
-                except (ReadbackError, OffsiteContractError, OffsiteSignatureError, RecursionError):
-                    rejected += 1
-                    continue
-                # A trusted different record is a conflict even if its bytes
-                # have another length or the original commit is not visible.
-                if verified.record_digest != frozen_verified.record_digest:
-                    signed_conflict = True
-                elif raw == scope.frozen_signed_bytes:
-                    commit_id = min(commit_id, version.file_id) if commit_id is not None else version.file_id
-                else:
-                    rejected += 1
-                continue
-            phase = next((p for p in ('artifact', 'receipt') if version.object_name == getattr(scope.record, p).object_name), None)
-            if phase is None:
-                continue
-            expected = getattr(scope.record, phase)
-            frozen_id = getattr(scope, 'frozen_' + phase + '_id')
-            if frozen_id is not None and version.file_id != frozen_id:
-                continue
-            if type(version.size_bytes) is not int or version.size_bytes != expected.size_bytes:
-                rejected += 1
-                continue
-            try:
-                if phase == 'receipt':
-                    raw, observation = download_bytes(transport, file_id=version.file_id, object_name=expected.object_name,
-                        size=expected.size_bytes, sha256=expected.sha256, budget=budget)
-                    validate_receipt(raw, scope.record)
-                else:
-                    observation = download(transport, file_id=version.file_id, object_name=expected.object_name,
-                        size=expected.size_bytes, sha256=expected.sha256, budget=budget)
-                if phase not in selected or observation.version.file_id < selected[phase].version.file_id:
-                    selected[phase] = observation
                     if phase == 'receipt':
-                        receipt_raw = raw
-            except (ReadbackError, OffsiteContractError, ValueError, RecursionError):
-                rejected += 1
-        if signed_conflict:
-            result = 'conflict'
-        elif len(selected) == 2:
-            validate_receipt(receipt_raw, scope.record)
-            result = 'verified_selected_pair'
-        elif any(getattr(scope, 'frozen_' + p + '_id') is not None and p not in selected for p in ('artifact', 'receipt')):
-            result = 'conflict'
+                        raw, observation = download_bytes(reader, file_id=version.file_id, object_name=expected.object_name,
+                            size=expected.size_bytes, sha256=expected.sha256, budget=budget)
+                        validate_receipt(raw, scope.record)
+                    else:
+                        observation = download(reader, file_id=version.file_id, object_name=expected.object_name,
+                            size=expected.size_bytes, sha256=expected.sha256, budget=budget)
+                    if phase not in selected or observation.version.file_id < selected[phase].version.file_id:
+                        selected[phase] = observation
+                        if phase == 'receipt':
+                            receipt_raw = raw
+                except (ReadbackError, OffsiteContractError, ValueError, RecursionError):
+                    rejected += 1
+            if signed_conflict:
+                result = 'conflict'
+            elif len(selected) == 2:
+                validate_receipt(receipt_raw, scope.record)
+                result = 'verified_selected_pair'
+            elif any(getattr(scope, 'frozen_' + p + '_id') is not None and p not in selected for p in ('artifact', 'receipt')):
+                result = 'conflict'
     except ScanIncomplete as error:
         status, result, reason = 'incomplete', 'incomplete', str(error)
     except (TransportBoundaryError, OSError, KeyboardInterrupt, asyncio.CancelledError):

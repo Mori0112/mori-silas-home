@@ -6,6 +6,7 @@ retains authorization, retries, multipart planning and response parsing.
 from __future__ import annotations
 
 from collections.abc import Iterator
+import time
 
 import requests
 
@@ -29,10 +30,11 @@ def _reject_redirect_response(response: requests.Response, **kwargs) -> None:
 
 
 class _BoundedResponse:
-    def __init__(self, response: requests.Response, maximum: int) -> None:
+    def __init__(self, response: requests.Response, maximum: int, deadline=None) -> None:
         self._response = response
         self._maximum = maximum
         self._body: bytes | None = None
+        self._deadline = deadline
         encoding = response.headers.get("Content-Encoding", "identity")
         if encoding.lower() not in ("", "identity"):
             response.close()
@@ -71,6 +73,8 @@ class _BoundedResponse:
             while chunk := self._response.raw.read(
                 min(TRANSFER_CHUNK_BYTES, self._maximum - total + 1)
             ):
+                if self._deadline is not None and time.monotonic() >= self._deadline:
+                    raise TransportBoundaryError('Restore deadline reached.')
                 total += len(chunk)
                 if total > self._maximum:
                     raise TransportBoundaryError("HTTP response exceeds its byte ceiling.")
@@ -96,6 +100,9 @@ class BoundedSdkSession(requests.Session):
         super().__init__()
         self._responses: list[_BoundedResponse] = []
         self.download_limit = MAX_ENCRYPTED_ARTIFACT_BYTES
+        # Used only by the supervised restore worker. Parent process reaping
+        # bounds blocking reads/retry sleeps; this guard prevents late dispatch.
+        self.deadline = None
 
     def close_responses(self) -> None:
         for response in self._responses:
@@ -107,6 +114,8 @@ class BoundedSdkSession(requests.Session):
         super().close()
 
     def request(self, method, url, **kwargs):
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise TransportBoundaryError('Restore deadline reached.')
         requested_stream = kwargs.get("stream", False)
         kwargs["stream"] = True
         kwargs["allow_redirects"] = False
@@ -123,7 +132,7 @@ class BoundedSdkSession(requests.Session):
             if requested_stream and response.status_code in (200, 206)
             else MAX_API_RESPONSE_BYTES
         )
-        bounded = _BoundedResponse(response, maximum)
+        bounded = _BoundedResponse(response, maximum, self.deadline)
         if not requested_stream or response.status_code not in (200, 206):
             bounded.content
         else:

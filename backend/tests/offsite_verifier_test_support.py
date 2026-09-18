@@ -8,6 +8,7 @@ import os
 import sys
 import uuid
 from dataclasses import asdict, replace
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ from app.recovery.offsite_transport import (
     VersionCursor, VersionObservation, VersionPage,
 )
 from app.recovery.offsite_readback import DAY_MS
+from app.recovery.offsite_supervisor import RestoreSource
 
 NOW = 1700000000000
 
@@ -68,7 +70,17 @@ def descriptor(record):
     return raw, value['local_operation_id'], hashlib.sha256(b'home-offsite-local-operation-v1\n' + raw).hexdigest()
 
 
-class MemoryRestore(B2RestoreTransport):
+class InProcessSdkRestore(RestoreSource):
+    """Test-only adapter for existing instrumented SDK/socket boundary tests."""
+    def __init__(self, client):
+        self._config, self.client = client._config, client
+
+    @contextmanager
+    def operation(self, budget, revision):
+        yield self.client
+
+
+class MemoryRestore(RestoreSource):
     """Instrument I2's three public restore methods; never authorize real B2."""
     def __init__(self, config, *, page_size=2):
         self._config, self.page_size = config, page_size
@@ -78,6 +90,10 @@ class MemoryRestore(B2RestoreTransport):
         self.body_change = lambda file_id, raw: raw
         self.observation_change = lambda value: value
         self.failure = None
+
+    @contextmanager
+    def operation(self, budget, revision):
+        yield self
 
     def add(self, file_id, name, raw, *, action='upload', retention=None, listed_size=None):
         version = VersionObservation(file_id, name, len(raw) if listed_size is None else listed_size,

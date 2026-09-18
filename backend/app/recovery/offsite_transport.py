@@ -234,7 +234,7 @@ def _observation(version, config: B2Deployment) -> VersionObservation:
 
 
 class _RoleTransport:
-    def __init__(self, config: B2Deployment, credentials: B2Credentials, role: Role) -> None:
+    def __init__(self, config: B2Deployment, credentials: B2Credentials, role: Role, *, deadline=None) -> None:
         if type(config) is not B2Deployment or type(credentials) is not B2Credentials or credentials.role is not role:
             raise TransportBoundaryError("Role-specific deployment and credentials required.")
         self._config = config
@@ -243,6 +243,7 @@ class _RoleTransport:
         self._account = _RoleAccountInfo(config, role)
         self._cache = InMemoryCache()
         self._http = BoundedSdkSession()
+        self._http.deadline = deadline
         self._api = B2Api(
             account_info=self._account, cache=self._cache,
             api_config=B2HttpApiConfig(http_session_factory=lambda: self._http),
@@ -345,8 +346,8 @@ class DownloadObservation:
 
 
 class B2RestoreTransport(_RoleTransport):
-    def __init__(self, config: B2Deployment, credentials: B2Credentials) -> None:
-        super().__init__(config, credentials, Role.RESTORE)
+    def __init__(self, config: B2Deployment, credentials: B2Credentials, *, deadline=None) -> None:
+        super().__init__(config, credentials, Role.RESTORE, deadline=deadline)
 
     def list_version_page(self, cursor: VersionCursor | None = None) -> VersionPage:
         """One Native versions page, equivalent to recursive/non-latest listing.

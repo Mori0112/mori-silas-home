@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,10 +22,11 @@ from .offsite_crypto import OffsiteSignatureError, verify_signed_commit
 from .offsite_http import TransportBoundaryError
 from .offsite_readback import (
     ReadbackError, ScanIncomplete, ScanLimits, ScanBudget, ProtectionReport,
-    checked_transport, check_deployment, versions, download, download_bytes,
+    checked_transport, restore_operation, check_deployment, versions, download, download_bytes,
     output_path, write_staged, verify_staged_pair, retention_report,
 )
 from .offsite_transport import object_size_limit
+from .offsite_supervisor import RestoreCleanupError
 from .service import _new_stage_directory, _cleanup_owned_stage, _publish_no_replace
 
 
@@ -93,50 +95,52 @@ def _authenticated_unsupported(raw, trusted):
 
 
 def discover(*, transport, deployment, trusted_public_key, requested_revision,
-             limits: ScanLimits = ScanLimits()) -> DiscoveryResult:
+             limits: ScanLimits = ScanLimits(), cancel_event=None) -> DiscoveryResult:
     checked_transport(transport, deployment, trusted_public_key, requested_revision)
     budget, groups, rejected = ScanBudget(limits), {}, Counter()
     status, reason = 'complete', None
+    budget.cancel_event = cancel_event
     try:
-        for version in versions(transport, budget):
-            if version.action != 'upload':
-                rejected['non_upload'] += 1
-                continue
-            try:
-                object_size_limit(version.object_name)
-                if not version.object_name.endswith('/commit'):
+        with restore_operation(transport, budget, requested_revision) as reader:
+            for version in versions(reader, budget):
+                if version.action != 'upload':
+                    rejected['non_upload'] += 1
                     continue
-                if type(version.size_bytes) is not int or not 0 < version.size_bytes <= MAX_SIGNED_COMMIT_BYTES:
-                    rejected['commit_size'] += 1
+                try:
+                    object_size_limit(version.object_name)
+                    if not version.object_name.endswith('/commit'):
+                        continue
+                    if type(version.size_bytes) is not int or not 0 < version.size_bytes <= MAX_SIGNED_COMMIT_BYTES:
+                        rejected['commit_size'] += 1
+                        continue
+                except (OffsiteContractError, TransportBoundaryError):
+                    rejected['invalid_name'] += 1
                     continue
-            except (OffsiteContractError, TransportBoundaryError):
-                rejected['invalid_name'] += 1
-                continue
-            raw = b''
-            try:
-                raw, _ = download_bytes(transport, file_id=version.file_id,
-                                        object_name=version.object_name, size=version.size_bytes, budget=budget)
-                verified = verify_signed_commit(raw, trusted_public_key=trusted_public_key)
-                check_deployment(verified.commit.record, deployment)
-                record = verified.commit.record
-                if record.commit_object_name != version.object_name:
-                    raise ReadbackError('Listed commit name differs from signed name.')
-            except OffsiteContractError:
-                rejected['authenticated_unsupported_record' if _authenticated_unsupported(raw, trusted_public_key)
-                         else 'invalid_contract'] += 1
-                continue
-            except (ReadbackError, OffsiteSignatureError, RecursionError):
-                rejected['invalid_binding_or_signature'] += 1
-                continue
-            key = (record.backup_id, verified.record_digest)
-            if key not in groups:
-                groups[key] = [record, raw, {version.file_id}, version.file_id]
-            else:
-                previous = groups[key]
-                if version.file_id < previous[3]:
-                    previous[1] = raw
-                    previous[3] = version.file_id
-                previous[2].add(version.file_id)
+                raw = b''
+                try:
+                    raw, _ = download_bytes(reader, file_id=version.file_id,
+                                            object_name=version.object_name, size=version.size_bytes, budget=budget)
+                    verified = verify_signed_commit(raw, trusted_public_key=trusted_public_key)
+                    check_deployment(verified.commit.record, deployment)
+                    record = verified.commit.record
+                    if record.commit_object_name != version.object_name:
+                        raise ReadbackError('Listed commit name differs from signed name.')
+                except OffsiteContractError:
+                    rejected['authenticated_unsupported_record' if _authenticated_unsupported(raw, trusted_public_key)
+                             else 'invalid_contract'] += 1
+                    continue
+                except (ReadbackError, OffsiteSignatureError, RecursionError):
+                    rejected['invalid_binding_or_signature'] += 1
+                    continue
+                key = (record.backup_id, verified.record_digest)
+                if key not in groups:
+                    groups[key] = [record, raw, {version.file_id}, version.file_id]
+                else:
+                    previous = groups[key]
+                    if version.file_id < previous[3]:
+                        previous[1] = raw
+                        previous[3] = version.file_id
+                    previous[2].add(version.file_id)
     except ScanIncomplete as error:
         status, reason = 'incomplete', str(error)
     except (TransportBoundaryError, OSError, KeyboardInterrupt, asyncio.CancelledError):
@@ -165,7 +169,7 @@ class DownloadedPair:
 
 def download_selected(*, selection: SelectedBackup, transport, deployment,
                       trusted_public_key, requested_revision, artifact_path, receipt_path,
-                      observed_at_ms: int, limits: ScanLimits = ScanLimits(), _stage_observer=None):
+                      observed_at_ms: int, limits: ScanLimits = ScanLimits(), _stage_observer=None, cancel_event=None):
     checked_transport(transport, deployment, trusted_public_key, requested_revision)
     if type(selection) is not SelectedBackup or selection.discovery_completion_status not in ('complete', 'incomplete'):
         raise ReadbackError('Explicit discovery selection required.')
@@ -178,24 +182,28 @@ def download_selected(*, selection: SelectedBackup, transport, deployment,
     artifact, receipt = output_path(artifact_path), output_path(receipt_path)
     if artifact == receipt or artifact.parent != receipt.parent:
         raise ReadbackError('Pair outputs must be distinct names in one output directory.')
-    budget = ScanBudget(limits)
+    budget = ScanBudget(limits, cancel_event=cancel_event)
     commit_id = min(candidate.commit_file_ids)
-    raw, commit_observation = download_bytes(transport, file_id=commit_id,
-        object_name=record.commit_object_name, size=len(candidate.signed_bytes), budget=budget,
-        sha256=hashlib.sha256(candidate.signed_bytes).hexdigest())
-    if raw != candidate.signed_bytes:
-        raise ReadbackError('Selected exact commit bytes changed.')
-    stage = _new_stage_directory(artifact, 'backup')
+    stage = None
     notify = _stage_observer or (lambda stage: None)
     try:
-        notify('download_stage_created')
-        artifact_staged, receipt_staged = stage / 'artifact', stage / 'receipt'
-        artifact_observation = write_staged(artifact_staged, lambda stream: download(transport,
-            file_id=record.artifact.file_id, object_name=record.artifact.object_name,
-            size=record.artifact.size_bytes, sha256=record.artifact.sha256, budget=budget, target=stream))
-        receipt_observation = write_staged(receipt_staged, lambda stream: download(transport,
-            file_id=record.receipt.file_id, object_name=record.receipt.object_name,
-            size=record.receipt.size_bytes, sha256=record.receipt.sha256, budget=budget, target=stream))
+        with restore_operation(transport, budget, requested_revision) as reader:
+            raw, commit_observation = download_bytes(reader, file_id=commit_id,
+                object_name=record.commit_object_name, size=len(candidate.signed_bytes), budget=budget,
+                sha256=hashlib.sha256(candidate.signed_bytes).hexdigest())
+            if raw != candidate.signed_bytes:
+                raise ReadbackError('Selected exact commit bytes changed.')
+            stage = _new_stage_directory(artifact, 'backup')
+            notify('download_stage_created')
+            artifact_staged, receipt_staged = stage / 'artifact', stage / 'receipt'
+            artifact_observation = write_staged(artifact_staged, lambda stream: download(reader,
+                file_id=record.artifact.file_id, object_name=record.artifact.object_name,
+                size=record.artifact.size_bytes, sha256=record.artifact.sha256, budget=budget, target=stream))
+            receipt_observation = write_staged(receipt_staged, lambda stream: download(reader,
+                file_id=record.receipt.file_id, object_name=record.receipt.object_name,
+                size=record.receipt.size_bytes, sha256=record.receipt.sha256, budget=budget, target=stream))
+        # The worker and its SDK threads/connections have been reaped BEFORE
+        # any publication. It never receives these paths or file descriptors.
         verify_staged_pair(artifact_staged, receipt_staged, record)
         protection = retention_report((artifact_observation.version, receipt_observation.version,
                                        commit_observation.version), observed_at_ms=observed_at_ms)
@@ -207,4 +215,7 @@ def download_selected(*, selection: SelectedBackup, transport, deployment,
         return DownloadedPair(artifact, receipt, record.backup_id, record.record_digest, commit_id,
                               'OFFSITE_COMMITTED_VERIFIED', protection, selection.discovery_completion_status)
     finally:
-        _cleanup_owned_stage(stage)
+        # Worker never opens staging. A failed reap is nevertheless a hard stop:
+        # preserve the marked stage for explicit inspection, do not publish.
+        if stage is not None and not isinstance(sys.exc_info()[1], RestoreCleanupError):
+            _cleanup_owned_stage(stage)
