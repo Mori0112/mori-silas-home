@@ -289,6 +289,23 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(result.evidence.as_value()['result'], 'incomplete')
         self.assertEqual(len([c for c in self.client.calls if c[0] == 'download']), 2)
 
+    def test_single_member_observation_survives_complete_no_match_with_deterministic_id(self):
+        client = MemoryRestore(self.config)
+        client.add('z-artifact', self.record.artifact.object_name, self.artifact)
+        client.add('a-artifact', self.record.artifact.object_name, self.artifact)
+        for reverse in (False, True):
+            if reverse:
+                client.rows.reverse()
+            evidence = self.reconcile(transport=client).evidence
+            value = evidence.as_value()
+            self.assertEqual((value['completion_status'], value['result']), ('complete', 'no_match'))
+            self.assertEqual(value['artifact']['selected_version']['file_id'], 'a-artifact')
+            self.assertIsNone(value['receipt']['selected_version'])
+            self.assertEqual(ReconciliationEvidence.parse(evidence.raw), evidence)
+        unfinished = self.reconcile(transport=client, limits=ScanLimits(max_versions=1)).evidence.as_value()
+        self.assertEqual(unfinished['result'], 'incomplete')
+        self.assertIsNone(unfinished['artifact']['selected_version'])
+
     def test_empty_query_is_scoped_no_match_not_definite_absence(self):
         client = MemoryRestore(self.config)
         first = self.reconcile(transport=client)

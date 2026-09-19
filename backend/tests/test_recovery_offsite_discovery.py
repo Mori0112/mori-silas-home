@@ -44,7 +44,7 @@ class DiscoveryTests(unittest.TestCase):
     def retrieve(self, selection=None, **kwargs):
         selection = selection or self.selected()
         return download_selected(**(self.common() | dict(selection=selection, artifact_path=self.root / 'out.age',
-            receipt_path=self.root / 'out.receipt', observed_at_ms=NOW) | kwargs))
+            receipt_path=self.root / 'out.receipt', _wall_clock_ms=lambda: NOW) | kwargs))
 
     def test_pagination_hide_start_bad_signature_then_old_valid_commit(self):
         original = list(self.client.rows)
@@ -290,6 +290,18 @@ class DiscoveryTests(unittest.TestCase):
                 with self.assertRaises(ReadbackError):
                     self.retrieve(selection)
                 self.assertFalse((self.root / 'out.receipt').exists())
+
+    def test_retention_clock_is_sampled_after_exact_version_observations(self):
+        selected = self.selected()
+        self.client.calls.clear()
+        def clock():
+            self.assertEqual([call[1] for call in self.client.calls if call[0] == 'download'],
+                             ['commit-z', self.record.artifact.file_id, self.record.receipt.file_id])
+            return NOW + 2 * DAY_MS
+        result = self.retrieve(selected, _wall_clock_ms=clock)
+        self.assertEqual(result.content_status, 'OFFSITE_COMMITTED_VERIFIED')
+        self.assertEqual(result.protection.status, 'POLICY_NOT_MET')
+        self.assertTrue(all(c.observed_at_ms == NOW + 2 * DAY_MS for c in result.protection.versions))
 
     def test_retention_met_expired_not_met_unavailable_are_separate_from_content(self):
         selected = self.selected()

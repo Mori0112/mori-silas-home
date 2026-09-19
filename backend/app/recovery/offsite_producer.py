@@ -1,6 +1,6 @@
 """D-1B I3: local producer authority and ordered ACK publication only.
 
-No reconciliation evidence input, generic signing entry, discovery, or CLI.
+Explicit checked reconciliation; no generic signing entry or discovery.
 The private handle is interface discipline, not a same-process security sandbox.
 All operations here run outside Home SQLite transactions.
 """
@@ -31,6 +31,7 @@ from .offsite_journal import (
     OperationLock, ProducerConflict, ProducerError, freeze_file, plain_path,
     private_directory, require_storage, write_private,
 )
+from .offsite_reconciliation import ReconciliationEvidence, ReconciliationScope
 from .offsite_transport import (
     B2Deployment, B2Uploader, DispatchEvidence, UploadAcknowledgement, UploadFailure,
 )
@@ -141,6 +142,7 @@ class ProducerOperation:
         self._observer = observer
         self._poisoned = False
         self._publishing = threading.Lock()
+        self._recoverable_intent = None
 
     @classmethod
     def create(cls, *, operational_root: Path, artifact_path: Path, receipt_path: Path,
@@ -197,7 +199,9 @@ class ProducerOperation:
             if descriptor["backup_id"] != backup_id or descriptor["publisher_repository_revision"] != revision.revision:
                 raise ProducerConflict("Operation backup or publisher revision changed.")
             operation._validate_pair()
-            operation._load()
+            state = operation._load()
+            if state["event"] == "INTENT":
+                operation._recoverable_intent = state["previous"]
             return operation
         except BaseException:
             lock.close()
@@ -258,27 +262,39 @@ class ProducerOperation:
         # Bound the directory walk as well as individual allocations.
         for item in self._path.iterdir():
             names.append(item.name)
-            if len(names) > 2 * MAX_JOURNAL_ENTRIES + 5:
+            if len(names) > 3 * MAX_JOURNAL_ENTRIES + 5:
                 raise ProducerConflict("Operation directory exceeds its entry bound.")
         fixed = {"lock", "descriptor.json", "artifact", "receipt", "commit"}
         journals = sorted(name for name in names if name.startswith("journal-"))
         if not journals or len(journals) > MAX_JOURNAL_ENTRIES or journals != [f"journal-{i:03d}.json" for i in range(len(journals))]:
             raise ProducerConflict("Missing, foreign, pending or nonconsecutive journal files.")
         witnesses = {f"witness-{i:03d}.json" for i in range(len(journals))}
-        if set(names) - fixed != set(journals) | witnesses:
+        evidence_files = {name for name in names if name.startswith("reconciliation-") and name.endswith(".json")}
+        if len(evidence_files) > MAX_JOURNAL_ENTRIES or any(
+                len(name) != len("reconciliation-") + 64 + len(".json") or
+                any(c not in "0123456789abcdef" for c in name[len("reconciliation-"):-len(".json")])
+                for name in evidence_files):
+            raise ProducerConflict("Malformed or excessive reconciliation material.")
+        if set(names) - fixed != set(journals) | witnesses | evidence_files:
             raise ProducerConflict("Missing, foreign or pending journal witness files.")
-        state = {"phase": "artifact", "attempt": 0, "event": None, "acks": {}, "signed": None, "entries": [], "previous": None}
+        state = {"phase": "artifact", "attempt": 0, "event": None, "acks": {}, "signed": None, "entries": [], "previous": None,
+                 "recovered": False, "pair_evidence": None}
         for sequence, name in enumerate(journals):
             entry = _read(self._path / name, MAX_JOURNAL_BYTES)
-            _require_exact_keys(entry, {"contract_version", "operation_digest", "sequence", "previous_sha256", "event", "phase", "attempt", "ack", "signed_b64"}, "journal entry")
+            allowed = {"contract_version", "operation_digest", "sequence", "previous_sha256", "event", "phase", "attempt", "ack", "signed_b64"}
+            normalized = entry
+            if set(entry) == allowed:
+                normalized = {**entry, "reconciliation": None}
+            else:
+                _require_exact_keys(entry, allowed | {"reconciliation"}, "journal entry")
             if entry["contract_version"] != JOURNAL_VERSION or entry["operation_digest"] != operation_digest(self._descriptor) or type(entry["sequence"]) is not int or entry["sequence"] != sequence or entry["previous_sha256"] != state["previous"]:
                 raise ProducerConflict("Journal identity or chain mismatch.")
             witness = _read(self._path / f"witness-{sequence:03d}.json", 4096)
             if witness != self._witness(entry) or type(witness["sequence"]) is not int:
                 raise ProducerConflict("Journal witness does not match the recorded progress.")
-            self._transition(state, entry)
+            self._transition(state, normalized)
             state["previous"] = _digest(entry)
-            state["entries"].append(entry)
+            state["entries"].append(normalized)
         if "commit" in names:
             if state["signed"] is None or read_bounded_file(plain_path(self._path / "commit"), maximum_bytes=MAX_SIGNED_COMMIT_BYTES, name="frozen commit") != state["signed"]:
                 raise ProducerConflict("Unexpected or changed frozen commit file.")
@@ -292,14 +308,27 @@ class ProducerOperation:
         if event == "PAIR_FROZEN":
             valid = previous is None and attempt == 0
         elif event == "INTENT":
-            valid = previous in ("PAIR_FROZEN", "ACK", "SIGNED", "NOT_DISPATCHED") and "commit" not in state["acks"] and attempt == state["attempt"] + 1 and (phase != "commit" or state["signed"] is not None)
+            valid = (previous in ("PAIR_FROZEN", "ACK", "RECONCILED", "TRANSPORT_RECONCILED", "PAIR_VERIFIED", "SIGNED", "NOT_DISPATCHED") or
+                     (previous in ("RESULT_UNKNOWN", "CRASH_UNKNOWN") and phase == "commit" and state["signed"] is not None))
+            valid = valid and "commit" not in state["acks"] and attempt == state["attempt"] + 1 and (phase != "commit" or state["signed"] is not None)
         elif event in ("ACK", "NOT_DISPATCHED", "RESULT_UNKNOWN"):
             valid = previous == "INTENT" and attempt == state["attempt"]
+        elif event == "CRASH_UNKNOWN":
+            valid = previous == "INTENT" and attempt == state["attempt"]
+        elif event in ("RECONCILED", "TRANSPORT_RECONCILED"):
+            valid = previous in ("RESULT_UNKNOWN", "CRASH_UNKNOWN") and phase in ("artifact", "receipt") and attempt == state["attempt"]
+        elif event == "PAIR_VERIFIED":
+            valid = (previous in ("ACK", "RECONCILED", "TRANSPORT_RECONCILED") and
+                     phase == "commit" and attempt == 0 and state["signed"] is None and state["recovered"])
         elif event == "SIGNED":
-            valid = previous == "ACK" and phase == "commit" and state["signed"] is None and attempt == 0
+            valid = (previous in ("ACK", "RECONCILED", "PAIR_VERIFIED") and phase == "commit" and
+                     state["signed"] is None and attempt == 0 and
+                     (not state["recovered"] or state["pair_evidence"] is not None))
         else:
             valid = False
-        if not valid or (event != "ACK" and entry["ack"] is not None) or (event != "SIGNED" and entry["signed_b64"] is not None):
+        if (not valid or (event != "ACK" and entry["ack"] is not None) or
+                (event != "SIGNED" and entry["signed_b64"] is not None) or
+                (event not in ("RECONCILED", "TRANSPORT_RECONCILED", "PAIR_VERIFIED") and entry.get("reconciliation") is not None)):
             raise ProducerConflict("Illegal journal transition or unexpected payload.")
         if event == "ACK":
             self._check_ack(entry["ack"], phase, state["signed"])
@@ -318,8 +347,29 @@ class ProducerOperation:
             if verified.commit.record != self._record(state["acks"]):
                 raise ProducerConflict("Frozen signature changed the selected record.")
             state["signed"] = signed
+        if event in ("RECONCILED", "TRANSPORT_RECONCILED"):
+            material = entry["reconciliation"]
+            _require_exact_keys(material, {"evidence_sha256", "file_id"}, "reconciliation journal material")
+            evidence = self._validated_reconciliation(
+                material["evidence_sha256"], state,
+                transport_phase=phase if event == "TRANSPORT_RECONCILED" else None)
+            selected = evidence.as_value()[phase]["selected_version"]
+            if selected["file_id"] != material["file_id"]:
+                raise ProducerConflict("Journal adoption differs from checked evidence.")
+            ack = {"file_id": selected["file_id"], "object_name": selected["object_name"],
+                   "size_bytes": selected["actual_size_bytes"], "action": selected["action"]}
+            self._check_ack(ack, phase, state["signed"])
+            state["acks"][phase] = ack
+            state["recovered"] = True
+            if phase == "receipt" and event == "RECONCILED":
+                state["pair_evidence"] = material["evidence_sha256"]
+        if event == "PAIR_VERIFIED":
+            material = entry["reconciliation"]
+            _require_exact_keys(material, {"evidence_sha256"}, "pair verification material")
+            self._validated_reconciliation(material["evidence_sha256"], state)
+            state["pair_evidence"] = material["evidence_sha256"]
         state["event"], state["attempt"] = event, attempt
-        if event == "ACK" and phase != "commit":
+        if event in ("ACK", "RECONCILED", "TRANSPORT_RECONCILED") and phase != "commit":
             state["phase"] = "receipt" if phase == "artifact" else "commit"
             state["attempt"] = 0
 
@@ -327,7 +377,7 @@ class ProducerOperation:
         return {"contract_version": JOURNAL_VERSION, "operation_digest": operation_digest(self._descriptor),
                 "sequence": entry["sequence"], "entry_sha256": _digest(entry)}
 
-    def _append(self, event, phase, attempt, *, ack=None, signed=None):
+    def _append(self, event, phase, attempt, *, ack=None, signed=None, reconciliation=None):
         if event == "PAIR_FROZEN":
             entries, previous = [], None
         else:
@@ -335,7 +385,7 @@ class ProducerOperation:
             entries, previous = state["entries"], state["previous"]
         if len(entries) >= MAX_JOURNAL_ENTRIES:
             raise ProducerError("Journal attempt budget exhausted.")
-        entry = {"contract_version": JOURNAL_VERSION, "operation_digest": operation_digest(self._descriptor), "sequence": len(entries), "previous_sha256": previous, "event": event, "phase": phase, "attempt": attempt, "ack": ack, "signed_b64": base64.b64encode(signed).decode("ascii") if signed is not None else None}
+        entry = {"contract_version": JOURNAL_VERSION, "operation_digest": operation_digest(self._descriptor), "sequence": len(entries), "previous_sha256": previous, "event": event, "phase": phase, "attempt": attempt, "ack": ack, "signed_b64": base64.b64encode(signed).decode("ascii") if signed is not None else None, "reconciliation": reconciliation}
         if event != "PAIR_FROZEN":
             self._transition(state, entry)
         try:
@@ -357,14 +407,137 @@ class ProducerOperation:
     def status(self):
         self._validate_pair()
         state = self._load()
-        if state["event"] in ("INTENT", "RESULT_UNKNOWN"):
+        if state["event"] in ("INTENT", "RESULT_UNKNOWN", "CRASH_UNKNOWN"):
             return "RECONCILIATION_REQUIRED"
         if "commit" in state["acks"]:
             return "COMMIT_PUBLICATION_ACKNOWLEDGED"
+        if state["phase"] == "commit" and state["signed"] is None and state["recovered"] and state["pair_evidence"] is None:
+            return "RECONCILIATION_REQUIRED"
+        if state["event"] in ("ACK", "RECONCILED", "TRANSPORT_RECONCILED", "PAIR_VERIFIED"):
+            return "VERSION_ACKNOWLEDGED"
+        if state["event"] == "PAIR_FROZEN":
+            return "LOCAL_PAIR_VALIDATED"
         return state["event"]
+
+    def _scope(self, state):
+        return ReconciliationScope.from_descriptor(
+            canonical_json_bytes(self._descriptor),
+            local_operation_id=self._descriptor["local_operation_id"],
+            local_operation_digest=operation_digest(self._descriptor),
+            deployment=self._config, trusted_public_key=self._trusted,
+            frozen_artifact_id=state["acks"].get("artifact", {}).get("file_id"),
+            frozen_receipt_id=state["acks"].get("receipt", {}).get("file_id"),
+            frozen_signed_bytes=state["signed"])
+
+    def reconciliation_scope(self):
+        self._validate_pair()
+        return self._scope(self._load())
+
+    def export_reconciliation_scope(self, path: Path, *, _stage_observer=None):
+        self.reconciliation_scope().write_file(path, _stage_observer=_stage_observer)
+
+    def _validated_reconciliation(self, digest, state, *, transport_phase=None):
+        if type(digest) is not str or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ProducerConflict("Invalid reconciliation evidence digest.")
+        raw = read_bounded_file(
+            plain_path(self._path / f"reconciliation-{digest}.json"),
+            maximum_bytes=16_384, name="adopted reconciliation evidence")
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise ProducerConflict("Adopted reconciliation evidence changed.")
+        try:
+            evidence = ReconciliationEvidence.parse(raw).validate_scope(self._scope(state))
+        except Exception:
+            raise ProducerConflict("Reconciliation evidence does not match the original operation.") from None
+        self._check_reconciliation_result(evidence, transport_phase=transport_phase)
+        return evidence
+
+    @staticmethod
+    def _check_reconciliation_result(evidence, *, transport_phase=None):
+        value = evidence.as_value()
+        complete_pair = (value["completion_status"], value["result"]) == ("complete", "verified_selected_pair")
+        if transport_phase is None:
+            if not complete_pair:
+                raise ProducerConflict("Signing requires complete verified selected-pair evidence.")
+        elif (value["completion_status"] != "complete" or
+              value["result"] not in ("no_match", "verified_selected_pair") or
+              value[transport_phase]["selected_version"] is None):
+            raise ProducerConflict("Transport recovery requires a complete scoped verified member observation.")
+
+    def recover_interrupted_intent(self):
+        """Explicit operator transition after resume acquired the original lock.
+
+        Keep INTENT unchanged. This records current uncertainty, not a historical
+        upload response. No upload, adoption or signing is performed here.
+        """
+        if not self._publishing.acquire(blocking=False):
+            raise ProducerConflict("This producer handle is already publishing.")
+        try:
+            self._validate_pair()
+            state = self._load()
+            if state["event"] != "INTENT" or state["previous"] != self._recoverable_intent:
+                raise ProducerConflict("Only an intact INTENT observed on exclusive resume may be recovered.")
+            self._append("CRASH_UNKNOWN", state["phase"], state["attempt"])
+            self._recoverable_intent = None
+            return self.status
+        finally:
+            self._publishing.release()
+
+    def adopt_reconciliation_evidence(self, evidence_path: Path):
+        """Check one operator file for transport adoption or final pair handoff.
+
+        Partial observations freeze only the unresolved data member. They never
+        enable record construction/signing; after receipt upload a new complete
+        pair must bind both actual frozen IDs.
+        """
+        if not self._publishing.acquire(blocking=False):
+            raise ProducerConflict("This producer handle is already publishing.")
+        try:
+            return self._adopt_reconciliation_evidence(evidence_path)
+        finally:
+            self._publishing.release()
+
+    def _adopt_reconciliation_evidence(self, evidence_path):
+        self._validate_pair()
+        state = self._load()
+        phase = state["phase"]
+        adoption = state["event"] in ("RESULT_UNKNOWN", "CRASH_UNKNOWN") and phase in ("artifact", "receipt")
+        pair_check = (phase == "commit" and state["signed"] is None and state["recovered"] and
+                      state["pair_evidence"] is None and state["event"] in ("ACK", "TRANSPORT_RECONCILED"))
+        if not (adoption or pair_check):
+            raise ProducerConflict("The current producer phase is not eligible for checked handoff.")
+        raw = read_bounded_file(plain_path(evidence_path), maximum_bytes=16_384,
+                                name="operator reconciliation evidence")
+        digest = hashlib.sha256(raw).hexdigest()
+        try:
+            evidence = ReconciliationEvidence.parse(raw).validate_scope(self._scope(state))
+        except Exception:
+            raise ProducerConflict("Reconciliation evidence does not match the original operation.") from None
+        self._check_reconciliation_result(evidence, transport_phase=phase if adoption else None)
+        value = evidence.as_value()
+        target = self._path / f"reconciliation-{digest}.json"
+        if target.exists():
+            existing = read_bounded_file(plain_path(target), maximum_bytes=16_384,
+                                         name="adopted reconciliation evidence")
+            if existing != raw:
+                raise ProducerConflict("Conflicting reconciliation evidence already exists.")
+        else:
+            write_private(target, raw, observer=lambda stage: self._notify(
+                f"{phase}_evidence_{stage}"))
+        self._notify(f"{phase}_evidence_checked")
+        material = {"evidence_sha256": digest}
+        event = "PAIR_VERIFIED"
+        if adoption:
+            material["file_id"] = value[phase]["selected_version"]["file_id"]
+            event = "RECONCILED" if value["result"] == "verified_selected_pair" else "TRANSPORT_RECONCILED"
+        self._append(event, phase, state["attempt"], reconciliation=material)
+        return self.status
 
     def publish(self, *, uploader: B2Uploader, signing_key: Ed25519PrivateKey,
                 retry_not_dispatched: bool = False) -> str:
+        if (not isinstance(signing_key, Ed25519PrivateKey) or
+                TrustedEd25519PublicKey.from_raw_bytes(
+                    signing_key.public_key().public_bytes_raw()) != self._trusted):
+            raise ProducerConflict("Checked operation signing key mismatch.")
         if not self._publishing.acquire(blocking=False):
             raise ProducerConflict("This producer handle is already publishing.")
         try:
@@ -373,23 +546,43 @@ class ProducerOperation:
         finally:
             self._publishing.release()
 
-    def _publish(self, *, uploader, signing_key, retry_not_dispatched):
+    def replay_frozen_commit(self, *, uploader: B2Uploader) -> str:
+        if not self._publishing.acquire(blocking=False):
+            raise ProducerConflict("This producer handle is already publishing.")
+        try:
+            return self._publish(uploader=uploader, signing_key=None,
+                                 retry_not_dispatched=False, replay_frozen_commit=True)
+        finally:
+            self._publishing.release()
+
+    def _publish(self, *, uploader, signing_key, retry_not_dispatched,
+                 replay_frozen_commit=False):
         self._validate_pair()
         # The only production transport is I2. Test subclasses may instrument
         # upload_file; arbitrary transports/restore roles are not accepted.
         if not isinstance(uploader, B2Uploader) or uploader._config != self._config:
             raise ProducerConflict("An I2 uploader for the frozen deployment is required.")
-        if not isinstance(signing_key, Ed25519PrivateKey) or TrustedEd25519PublicKey.from_raw_bytes(signing_key.public_key().public_bytes_raw()) != self._trusted:
-            raise ProducerConflict("Checked operation signing key mismatch.")
         state = self._load()
-        if state["event"] in ("INTENT", "RESULT_UNKNOWN"):
+        if state["event"] == "INTENT":
             return "RECONCILIATION_REQUIRED"
+        if state["event"] in ("RESULT_UNKNOWN", "CRASH_UNKNOWN") and not (
+                replay_frozen_commit and state["phase"] == "commit" and state["signed"] is not None):
+            return "RECONCILIATION_REQUIRED"
+        if replay_frozen_commit and not (state["event"] in ("RESULT_UNKNOWN", "CRASH_UNKNOWN") and
+                                         state["phase"] == "commit" and state["signed"] is not None):
+            raise ProducerConflict("No frozen unknown commit is eligible for explicit replay.")
         if state["event"] == "NOT_DISPATCHED" and not retry_not_dispatched:
             return "NOT_DISPATCHED"
         while "commit" not in state["acks"]:
             self._validate_pair()
             phase = state["phase"]
             if phase == "commit" and state["signed"] is None:
+                if state["recovered"]:
+                    if state["pair_evidence"] is None:
+                        return "RECONCILIATION_REQUIRED"
+                    self._validated_reconciliation(state["pair_evidence"], state)
+                if not isinstance(signing_key, Ed25519PrivateKey) or TrustedEd25519PublicKey.from_raw_bytes(signing_key.public_key().public_bytes_raw()) != self._trusted:
+                    raise ProducerConflict("Checked operation signing key mismatch.")
                 record = self._record(state["acks"])
                 signed = _sign_for_checked_producer(record, private_key=signing_key).to_bytes()
                 verify_signed_commit(signed, trusted_public_key=self._trusted)
