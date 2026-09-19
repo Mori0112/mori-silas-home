@@ -171,7 +171,7 @@ def worker():
         candidate = found.candidates[0]
         selected = found.select(backup_id=candidate.backup_id, record_digest=candidate.record_digest)
         result = download_selected(selection=selected, artifact_path=root / 'download.age',
-            receipt_path=root / 'download.receipt', observed_at_ms=NOW, _stage_observer=observer, **common)
+            receipt_path=root / 'download.receipt', _wall_clock_ms=lambda: NOW, _stage_observer=observer, **common)
         for call in (upload, sign, producer_sign, create, resume):
             call.assert_not_called()
         print(json.dumps({'content_status': result.content_status, 'backup_id': result.backup_id,

@@ -291,7 +291,7 @@ class SupervisorTests(unittest.TestCase):
             selected = found.select(backup_id=self.record.backup_id, record_digest=self.record.record_digest)
             path = self.root / 'pair.age'
             result = download_selected(selection=selected, **self.common, artifact_path=path,
-                receipt_path=self.root / 'pair.receipt', observed_at_ms=NOW, limits=ScanLimits(max_seconds=5))
+                receipt_path=self.root / 'pair.receipt', _wall_clock_ms=lambda: NOW, limits=ScanLimits(max_seconds=5))
             self.assertEqual(result.content_status, 'OFFSITE_COMMITTED_VERIFIED')
             self.assertEqual(path.read_bytes(), self.artifact)
             self.assertEqual(len(self.processes), 2)
@@ -381,7 +381,7 @@ class SupervisorTests(unittest.TestCase):
             (self.root / 'foreign').write_bytes(b'keep')
             with self.assertRaisesRegex(ScanIncomplete, 'time_budget'):
                 download_selected(selection=selected, **self.common, artifact_path=self.root / 'pair.age',
-                    receipt_path=self.root / 'pair.receipt', observed_at_ms=NOW, limits=ScanLimits(max_seconds=4))
+                    receipt_path=self.root / 'pair.receipt', _wall_clock_ms=lambda: NOW, limits=ScanLimits(max_seconds=4))
             self.assertGreaterEqual(self.source.last_run['received_bytes'], 65536)
             self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['foreign'])
             self.assertEqual((self.root / 'foreign').read_bytes(), b'keep')
@@ -447,7 +447,7 @@ class SupervisorTests(unittest.TestCase):
             with patch.object(_RestoreWorker, 'close', uncertain):
                 with self.assertRaises(RestoreCleanupError):
                     download_selected(selection=selected, **self.common, artifact_path=self.root / 'pair.age',
-                        receipt_path=self.root / 'pair.receipt', observed_at_ms=NOW, limits=ScanLimits(max_seconds=5))
+                        receipt_path=self.root / 'pair.receipt', _wall_clock_ms=lambda: NOW, limits=ScanLimits(max_seconds=5))
             self.assertFalse((self.root / 'pair.age').exists())
             self.assertFalse((self.root / 'pair.receipt').exists())
             self.assertEqual(len(list(self.root.glob('*/.recovery-staging-owner.json'))), 1)

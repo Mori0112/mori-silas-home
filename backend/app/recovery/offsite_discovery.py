@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import sys
+import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,7 +170,8 @@ class DownloadedPair:
 
 def download_selected(*, selection: SelectedBackup, transport, deployment,
                       trusted_public_key, requested_revision, artifact_path, receipt_path,
-                      observed_at_ms: int, limits: ScanLimits = ScanLimits(), _stage_observer=None, cancel_event=None):
+                      limits: ScanLimits = ScanLimits(), _stage_observer=None, cancel_event=None,
+                      _wall_clock_ms=None):
     checked_transport(transport, deployment, trusted_public_key, requested_revision)
     if type(selection) is not SelectedBackup or selection.discovery_completion_status not in ('complete', 'incomplete'):
         raise ReadbackError('Explicit discovery selection required.')
@@ -202,6 +204,10 @@ def download_selected(*, selection: SelectedBackup, transport, deployment,
             receipt_observation = write_staged(receipt_staged, lambda stream: download(reader,
                 file_id=record.receipt.file_id, object_name=record.receipt.object_name,
                 size=record.receipt.size_bytes, sha256=record.receipt.sha256, budget=budget, target=stream))
+            # Timestamp the completed exact-version observations, before local
+            # publication. Only tests inject a clock; CLI accepts no timestamp.
+            observed_at_ms = (time.time_ns() // 1_000_000 if _wall_clock_ms is None
+                              else _wall_clock_ms())
         # The worker and its SDK threads/connections have been reaped BEFORE
         # any publication. It never receives these paths or file descriptors.
         verify_staged_pair(artifact_staged, receipt_staged, record)

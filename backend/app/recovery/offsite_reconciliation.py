@@ -6,6 +6,7 @@ operation, opens a journal, grants signing authority, or changes frozen IDs.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 from dataclasses import dataclass
 
@@ -26,8 +27,10 @@ from .offsite_readback import (
 
 
 EVIDENCE_VERSION = 'home-offsite-reconciliation-evidence-v1'
+SCOPE_VERSION = 'home-offsite-reconciliation-scope-v1'
 OPERATION_VERSION = 'home-offsite-local-operation-v1'
 MAX_EVIDENCE_BYTES = 16_384
+MAX_SCOPE_BYTES = 32_768
 _DEPLOYMENT_FIELDS = ('provider', 'realm', 'account_id', 'bucket_id', 'bucket_name', 'prefix')
 
 
@@ -39,6 +42,7 @@ class ReconciliationScope:
     frozen_artifact_id: str | None = None
     frozen_receipt_id: str | None = None
     frozen_signed_bytes: bytes | None = None
+    descriptor_raw: bytes = b''
 
     def __post_init__(self):
         _require_backup_id(self.local_operation_id)
@@ -48,6 +52,8 @@ class ReconciliationScope:
         for value in (self.frozen_artifact_id, self.frozen_receipt_id):
             if value is not None:
                 _require_printable_ascii(value, 'frozen file ID', maximum_bytes=256)
+        if type(self.descriptor_raw) is not bytes or not self.descriptor_raw:
+            raise ReadbackError('The original canonical operation descriptor is required.')
 
     @classmethod
     def from_descriptor(cls, raw: bytes, *, local_operation_id: str, local_operation_digest: str,
@@ -90,7 +96,61 @@ class ReconciliationScope:
                 raise ReadbackError('Frozen record or IDs differ from operation scope.')
             frozen_artifact_id, frozen_receipt_id = signed.artifact.file_id, signed.receipt.file_id
         return cls(local_operation_id, local_operation_digest, record,
-                   frozen_artifact_id, frozen_receipt_id, frozen_signed_bytes)
+                   frozen_artifact_id, frozen_receipt_id, frozen_signed_bytes, raw)
+
+    def to_bytes(self):
+        encoded = None if self.frozen_signed_bytes is None else base64.b64encode(
+            self.frozen_signed_bytes).decode('ascii')
+        return canonical_json_bytes({
+            'contract_version': SCOPE_VERSION,
+            'descriptor': _parse_canonical_json(
+                self.descriptor_raw, maximum_bytes=MAX_EVIDENCE_BYTES,
+                maximum_depth=4, name='exported operation descriptor'),
+            'local_operation_digest': self.local_operation_digest,
+            'frozen_artifact_id': self.frozen_artifact_id,
+            'frozen_receipt_id': self.frozen_receipt_id,
+            'frozen_signed_b64': encoded,
+        })
+
+    def write_file(self, path, *, _stage_observer=None):
+        raw = self.to_bytes()
+        if len(raw) > MAX_SCOPE_BYTES:
+            raise ReadbackError('Exported operation scope exceeds its bound.')
+        publish_evidence(path, raw, observer=_stage_observer)
+
+    @classmethod
+    def read_file(cls, path, *, deployment, trusted_public_key):
+        raw = read_bounded_file(plain_path(path), maximum_bytes=MAX_SCOPE_BYTES,
+                                name='reconciliation scope')
+        value = _require_mapping(_parse_canonical_json(
+            raw, maximum_bytes=MAX_SCOPE_BYTES, maximum_depth=5,
+            name='reconciliation scope'), 'reconciliation scope')
+        _require_exact_keys(value, {'contract_version', 'descriptor',
+            'local_operation_digest', 'frozen_artifact_id', 'frozen_receipt_id',
+            'frozen_signed_b64'}, 'reconciliation scope')
+        _require_exact_text(value['contract_version'], SCOPE_VERSION,
+                            'scope contract version')
+        descriptor_raw = canonical_json_bytes(value['descriptor'])
+        operation_id = _require_mapping(value['descriptor'], 'descriptor').get(
+            'local_operation_id')
+        signed = None
+        encoded = value['frozen_signed_b64']
+        if encoded is not None:
+            if type(encoded) is not str or len(encoded) > 4 * ((MAX_EVIDENCE_BYTES + 2) // 3):
+                raise ReadbackError('Frozen signed bytes exceed their scope bound.')
+            try:
+                signed = base64.b64decode(encoded, validate=True)
+            except ValueError:
+                raise ReadbackError('Malformed frozen signed bytes.') from None
+            if base64.b64encode(signed).decode('ascii') != encoded:
+                raise ReadbackError('Noncanonical frozen signed bytes.')
+        return cls.from_descriptor(
+            descriptor_raw, local_operation_id=operation_id,
+            local_operation_digest=value['local_operation_digest'],
+            deployment=deployment, trusted_public_key=trusted_public_key,
+            frozen_artifact_id=value['frozen_artifact_id'],
+            frozen_receipt_id=value['frozen_receipt_id'],
+            frozen_signed_bytes=signed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,7 +350,10 @@ def reconcile(*, scope: ReconciliationScope, transport, deployment, trusted_publ
         status, result, reason = 'incomplete', 'incomplete', str(error)
     except (TransportBoundaryError, OSError, KeyboardInterrupt, asyncio.CancelledError):
         status, result, reason = 'incomplete', 'incomplete', 'provider_or_interruption'
-    if result != 'verified_selected_pair':
+    # Preserve exact-download observations when the other member is absent.
+    # Interrupted scans cannot determine the lexical winner; conflicts cannot
+    # authorize recovery. Only complete no_match may carry a transport member.
+    if status != 'complete' or result == 'conflict':
         selected = {}
     commit_status = ('not_requested' if scope.frozen_signed_bytes is None else
                      'conflict' if signed_conflict else

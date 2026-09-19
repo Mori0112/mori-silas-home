@@ -77,11 +77,14 @@ def worker():
 
     common = dict(operational_root=root / "operations", deployment=config,
                   trusted_public_key=trusted, requested_revision=revision, _stage_observer=observer)
-    if mode == "resume":
+    if mode in ("resume", "adopt"):
         operation = ProducerOperation.resume(backup_id=receipt.backup_id, **common)
     else:
         operation = ProducerOperation.create(artifact_path=root / "source.age", receipt_path=root / "source.receipt", **common)
     with operation:
+        if mode == "adopt":
+            print(operation.adopt_reconciliation_evidence(root / "evidence.json"), flush=True)
+            return
         uploader = InstrumentedUploader(config, remote=root / "remote", observer=observer)
         print(operation.publish(uploader=uploader, signing_key=key), flush=True)
 
