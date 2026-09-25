@@ -55,8 +55,23 @@ owners must add their own durable class, recovery readback and entry acceptance.
   in `F1_4_DEPENDENCY_INTEGRITY_INDEPENDENT_REVIEW.md`.
 - The pre-remediation full backend run was deliberately interrupted after these
   findings. Its partial log is preserved and is **not** a full-suite success.
-- Final tested commit/results and disposition will be recorded after validation.
-  No previous package count is evidence for this version.
+- Final implementation / test commit:
+  `26771ff6f18f8fd23dbea2f297161a3a696b2b82`. Final new targeted suite: **33/33**
+  (`outputs/dependency-final.log`, 8.005s; identical code/tests committed here).
+  Full backend on this clean commit: **656/656, OK, no skips**, 1,417.893s
+  (`outputs/backend-final.log`). This includes migration, first-package
+  source-lineage/A1, real encrypted dependency recovery, process crash, Home API,
+  admission and Off/Shadow/blocked gate regressions. No previous package count
+  is evidence for this version; the earlier interrupted full run is not counted.
+- Environment: existing supported Python 3.12.14 / SQLite 3.53.1, pinned age
+  1.3.2; no installation, dependency change or downgrade. Reproduction command:
+  `./outputs/REPRODUCE.ps1 dependency` or `./outputs/REPRODUCE.ps1 backend`.
+- Final handoff changes after the tested implementation are status/evidence
+  documentation only. `git diff --check` passes. Final branch/HEAD, cumulative
+  file list/stat and full base-to-HEAD patch are exported under ignored
+  `outputs/F1-4-dependency-integrity-final-review/` and the adjacent ZIP.
+- Same reviewer closed its three findings; no finding from that review remains
+  open. This is **not** user final approval: 第二小包待终审 / NOT APPROVED.
 
 ## Structural behavior and limits
 
@@ -126,3 +141,18 @@ First package source-lineage/A1 implementation, migrations 0001–0009 and six F
 contracts remain unchanged; old tests change only migration/version inventory
 expectations. Third package CauseReceipt remains unstarted. No push, PR, merge,
 production activation or second-package approval is implied by these records.
+
+## Handoff integrity
+
+Branch: `agent/whole-mind-f1-4-dependency-integrity-20260926`.
+Base: `59d4862c35c8080e37001a6e0220d54777394000`.
+Local history preserves candidate → added race tests → review remediation →
+docs-only evidence closeout; no squash or remote write.
+
+Migration 0010 SHA-256:
+`3520e7415b8b54da67ceacd49d123c1e7fd777157fe9bc2d5f664cb7a4715bae`;
+Git index and working copy both LF, `.gitattributes` pins LF.
+Migration 0009 retains its reviewed SHA-256:
+`905c1271ecf0863967a46b0789beeced0c56cffb4967fb98d7463bf55c2a8708`.
+No old migration, F0 contract, frontend, dependency lock, first-package runtime,
+production configuration, database or credential file is changed or packaged.

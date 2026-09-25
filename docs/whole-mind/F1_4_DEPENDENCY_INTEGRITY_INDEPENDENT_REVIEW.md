@@ -42,6 +42,13 @@ depth=3 orders are accepted, and an owner-use INSERT followed by a budget-exceed
 recursive SQL query must roll back the partial use. The high-fanout test also
 asserts that the failing low-budget run really reached manifest acceptance.
 
+Final implementation/test commit: `26771ff6f18f8fd23dbea2f297161a3a696b2b82`.
+Main-agent verification after those test additions: 33/33 targeted and 656/656
+full backend (1,417.893s, no skips). This final run includes the reviewed
+remediation. The reviewer was closed after the scoped follow-up; no additional
+agent or broad review cycle was used. Final closeout is docs-only; still pending
+user final review, with production durable Active blocked.
+
 ## Test-fixture review boundaries
 
 - Exact controlled capture lookup verifies operation binding and immutable
