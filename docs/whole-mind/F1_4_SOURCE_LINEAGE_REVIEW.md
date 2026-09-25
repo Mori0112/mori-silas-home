@@ -70,7 +70,43 @@ B2、5GB、VM 或 U 盘演练。无 push、PR 或合并。
   22.807 秒；日志 `outputs/targeted-second.log`。随后新增历史重放保护测试。
 - 完整命令/环境见本工位 `outputs/REPRODUCE.ps1`。恢复 targeted 需要已提交
   且 clean 的真实 runtime revision；后端 full 只在定向与复核收敛后运行。
-- 施工中；最终测试、被测提交、HEAD 差异及独立审查结论待补。
+- 最终证据如下。后端完整回归只运行一次；前端、依赖、模型、生产入口和
+  F1-3B admission/flags 实现未变，没有重复前端全量测试或构建。
+
+| 验证 | 结果 | 提交与日志（工位根目录相对路径） |
+|---|---|---|
+| 来源沿革/A1/模式/3B/进程定向 | 151/151，22.721s | 内容随后冻结于 `85077e7287f2f952a73b0e3f2963aff222d8156b`；`outputs/targeted-P2-fixed.log` |
+| 迁移与 Subject 回归 | 49/49，2.703s | 测试预期随后冻结于 `a0b602aa710d81c4b4836a0ba94db24c8a4ae615`；`outputs/migration-final.log` |
+| 完整后端回归 | 620/620，1578.048s，无 skip，仅一次 | clean `a0b602aa710d81c4b4836a0ba94db24c8a4ae615`；`outputs/backend-final.log` |
+| 换行修复后恢复定向 | 19/19，24.346s | clean `54fb60c22fe422ccee51770150022bd725fafbf4`；`outputs/recovery-final.log` |
+| 新检出/校验和/负例 | 通过 true/false 两种 autocrlf | 同上 `54fb60c`；`outputs/checkout-final.log`、`outputs/verify_lineage_checkout.py` |
+| 应用/测试原始字节比较 | 117 文件，0 差异 | full SHA→`54fb60c`，`outputs/byte-comparison.json`；最终 HEAD 再核对 |
+
+上述测试实际执行命令（在本独立工位根目录；脚本固定既有解释器、依赖
+site、age 和 PYTHONPATH，无安装步骤）：
+
+```powershell
+& ./outputs/REPRODUCE.ps1 targeted *> ./outputs/targeted-P2-fixed.log
+& ./outputs/REPRODUCE.ps1 migration *> ./outputs/migration-final.log
+& ./outputs/REPRODUCE.ps1 backend *> ./outputs/backend-final.log
+& ./outputs/REPRODUCE.ps1 checkout *> ./outputs/checkout-final.log
+& ./outputs/REPRODUCE.ps1 recovery *> ./outputs/recovery-final.log
+```
+
+最终 HEAD 与 `git status --short` 见 `outputs/git-state.txt`，避免在本记录
+所属提交里制造自指 SHA。基线至最终 HEAD 的完整累计材料：
+`outputs/changed-files.txt`、`outputs/diff-stat.txt`、
+`outputs/F1-4-source-lineage.patch`。不是只导出 P2 后的修补。
+
+最终 HEAD 相对完整后端被测 `a0b602a` **不只是文档变化**：还包含
+`.gitattributes` 对新增 0009 的一条 LF 规则；其余仅本记录及
+`PROJECT_STATUS.md`。应用、测试和 SQL 原始字节相同。相对恢复及 checksum
+被测 `54fb60c` 则仅上述两份文档。逐文件差异见
+`outputs/head-vs-tested.txt`，不以 Git 文本归一化替代字节比对。
+
+只导出上述明确材料和受控测试/审查日志，不打包数据库、.env、凭据、
+整个工位或依赖。原失败日志保留；日志检查未发现实际敏感凭据，故无需
+用脱敏副本替换原件。测试中的错误、退出码和假凭据属于受控故障夹具。
 
 ## 独立审查过程
 
@@ -88,4 +124,27 @@ P2：历史 getter 的基础 head 与沿革 history 没有共用快照，可能�
 
 审查明确：/turns→A2→A1 为真实路径，但四类新来源变化是受控模拟；当前
 最终接受测试证明 gate 重检，不是尚不存在的主观目标写入消费者验收。
-初审无其他 actionable finding；P2 修复交回同一代理复核，结论待补。
+同一代理已复核关闭 P2，并复核迁移测试增量；截至 `a0b602a` 无剩余
+actionable finding。原始结论和夹具限制汇总在 `outputs/independent-review.txt`。
+代理只读审查代码与日志，未自行执行测试；这不是用户终审批准或 F1-4 验收。
+
+## 交付检出字节修复
+
+完整回归运行期间，只读交付预检发现 0009 工作文件为 LF，但未固定属性的
+新 Git 检出会变 CRLF，原始 checksum 不同。复现保存在
+`outputs/eol-preflight.json`。完整回归期间不改文件；其完成后仅提交一条
+路径属性 `backend/app/db/migrations/0009_evidence_source_lineage.sql text eol=lf`。
+
+同一独立代理确认这是本包必要的窄修复。新检出在 autocrlf=true/false 下
+均等于 LF 工作字节和临时库登记值
+`49d93f1cae335145e7379ead9eda15d50ed7e68295ad91cbc80a6865132b03e5`；
+`load_migrations()` 读回一致，升级幂等，刻意换成 CRLF 仍被 checksum 校验拒绝。
+旧 0001–0008 未改，未归一化或重写已登记 checksum。已有 CRLF 版 0009
+数据库不会被自动兼容；旧迁移的历史跨平台换行限制也未在本包修复。
+
+代理已对 `54fb60c22fe422ccee51770150022bd725fafbf4` 的实现、双配置检出、
+checksum 正反例、117 文件零字节差异和最终恢复 19/19 复核，关闭该 finding，
+没有剩余 actionable finding。后续仅文档整理；这仍不是终审批准。
+
+因此不重复完整后端：代码/测试/SQL 字节未变，已对属性修复取得独立的新
+检出和恢复定向证据。收尾仅保存文档和累计材料；不进入第二包。
