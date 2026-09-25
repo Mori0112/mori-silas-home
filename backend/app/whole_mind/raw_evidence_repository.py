@@ -5,6 +5,8 @@ import sqlite3
 import time
 
 from ..db.connection import immediate_transaction
+from .source_lineage_storage import SourceLineageStorage
+from .source_lineage import EvidenceUse, EvidenceUseDecision, SourceChangeAuthority, SourceChangeRejected
 from .home_evidence_source import (
     HomeEvidenceSourceInvariantError,
     HomeEvidenceSourceNotFoundError,
@@ -91,6 +93,7 @@ def _evidence_from_row(row: sqlite3.Row) -> RawEvidenceRecord:
         "ingested_at_ms",
         "current_head_version",
         "head_updated_at_ms",
+        "source_lineage_version",
     )
     if any(type(row[name]) is not int or row[name] < 0 for name in integer_fields):
         raise RawEvidenceHeadInvariantError(
@@ -169,6 +172,7 @@ def _evidence_from_row(row: sqlite3.Row) -> RawEvidenceRecord:
         ),
         current_head_version=row["current_head_version"],
         head_updated_at_ms=row["head_updated_at_ms"],
+        source_lineage_version=row["source_lineage_version"],
     )
 
 
@@ -358,12 +362,16 @@ def _validate_event_semantics(event: ValidityEventRecord) -> None:
         )
 
 
-class RawEvidenceRepository:
+class RawEvidenceRepository(SourceLineageStorage):
     """Canonical owner for Raw Evidence, validity history, and its current head."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *,
+                 source_change_authority: SourceChangeAuthority | None = None) -> None:
         self.connection = connection
         self._source_reader = HomeTurnMoriMessageSourceReader(connection)
+        # Server composition only; no route, settings or default runtime injects
+        # this authority. A request's owner/role/trusted fields are not used.
+        self._source_change_authority = source_change_authority
 
     def audit_recovery_state(
         self,
@@ -377,7 +385,7 @@ class RawEvidenceRepository:
         for row in rows:
             record = _evidence_from_row(row)
             self._validate_head(record)
-            records.append(record)
+            records.append(self._with_source_lineage(record))
             events.extend(self.validity_events(record.id))
         stored_event_count = self.connection.execute(
             "SELECT COUNT(*) FROM mind_raw_evidence_validity_events"
@@ -389,6 +397,9 @@ class RawEvidenceRepository:
         return tuple(records), tuple(events)
 
     def get_by_id(self, evidence_id: RawEvidenceId) -> RawEvidenceRecord:
+        return self._with_source_lineage(self._lineage_base_record(evidence_id))
+
+    def _lineage_base_record(self, evidence_id: RawEvidenceId) -> RawEvidenceRecord:
         if type(evidence_id) is not RawEvidenceId:
             raise TypeError("get_by_id requires RawEvidenceId.")
         row = self.connection.execute(
@@ -415,7 +426,7 @@ class RawEvidenceRepository:
             raise RawEvidenceNotFoundError("Raw Evidence was not found.")
         record = _evidence_from_row(row)
         self._validate_head(record)
-        return record
+        return self._with_source_lineage(record)
 
     def validity_events(
         self,
@@ -437,8 +448,29 @@ class RawEvidenceRepository:
         self,
         evidence_id: RawEvidenceId,
     ) -> RawEvidenceRecord:
+        if self.connection.in_transaction:
+            raise SourceChangeRejected(
+                "Use check_current_use explicit result inside an accepting transaction; commit denials."
+            )
+        decision = self.check_current_use(evidence_id)
+        if not decision.allowed:
+            raise RawEvidenceNotCurrentError(
+                "Evidence retained as history; source or lineage restricts current use."
+            )
+        return decision.record
+
+    def check_current_use(self, evidence_id: RawEvidenceId,
+                          use: EvidenceUse | None = None) -> EvidenceUseDecision:
+        """Synchronize source and return a non-throwing eligibility decision.
+
+        If nested, caller owns commit of denials and MUST NOT write its target on
+        denial. Recheck here in the final transaction, not from a cached result.
+        This does not confer read/presentation rights or external authorization.
+        """
         if type(evidence_id) is not RawEvidenceId:
-            raise TypeError("require_current_use requires RawEvidenceId.")
+            raise TypeError("check_current_use requires RawEvidenceId.")
+        if use is not None and type(use) is not EvidenceUse:
+            raise TypeError("A typed evidence use is required.")
         with immediate_transaction(self.connection):
             record = self.get_by_id(evidence_id)
             timestamp = _now_ms()
@@ -455,11 +487,12 @@ class RawEvidenceRepository:
                 )
             else:
                 record = self._synchronize_validated(record, source, timestamp)
-        if record.current_use_eligibility is not CurrentUseEligibility.ELIGIBLE:
-            raise RawEvidenceNotCurrentError(
-                "Raw Evidence is retained as history but is not eligible for current use."
-            )
-        return record
+            record = self._with_source_lineage(record)
+            restrictions = tuple(item for item in record.lineage_restrictions
+                                 if item.authorization.request.scope.restricts(use))
+            return EvidenceUseDecision(record, use,
+                record.current_use_eligibility is CurrentUseEligibility.ELIGIBLE and not restrictions,
+                restrictions)
 
     def admit_home_turn_message(
         self,
@@ -487,16 +520,14 @@ class RawEvidenceRepository:
                     raise RawEvidenceAdmissionError(
                         "A missing source cannot create Raw Evidence."
                     ) from error
-                existing = _evidence_from_row(existing_row)
-                self._validate_head(existing)
+                existing = self.get_by_id(RawEvidenceId.from_database(existing_row["id"]))
                 return self._quarantine_missing(existing, timestamp)
             except HomeEvidenceSourceInvariantError as error:
                 if existing_row is None:
                     raise RawEvidenceAdmissionError(
                         "A corrupt source cannot create Raw Evidence."
                     ) from error
-                existing = _evidence_from_row(existing_row)
-                self._validate_head(existing)
+                existing = self.get_by_id(RawEvidenceId.from_database(existing_row["id"]))
                 return self._quarantine_mismatch(
                     existing,
                     timestamp,
@@ -505,8 +536,7 @@ class RawEvidenceRepository:
                 )
 
             if existing_row is not None:
-                existing = _evidence_from_row(existing_row)
-                self._validate_head(existing)
+                existing = self.get_by_id(RawEvidenceId.from_database(existing_row["id"]))
                 return self._synchronize_validated(existing, source, timestamp)
 
             evidence_id = RawEvidenceId.new()

@@ -59,6 +59,7 @@ def audit_database(
             evidence, validity_events = RawEvidenceRepository(
                 connection
             ).audit_recovery_state()
+            source_lineage = RawEvidenceRepository(connection).audit_source_lineage()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -86,6 +87,7 @@ def audit_database(
         "whole_mind_validity_events": len(validity_events),
         "whole_mind_admission_epochs": len(epochs),
         "whole_mind_admission_obligations": len(obligations),
+        "whole_mind_source_lineage": len(source_lineage),
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

@@ -106,6 +106,36 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.receipt.is_file())
         self.assertNotIn(b"controlled recovery evidence", self.artifact.read_bytes())
 
+    def test_source_lineage_survives_real_encrypted_restore_and_old_gate(self) -> None:
+        from source_lineage_test_support import create_pair, change_for, approval, ControlledSourceChangeAuthority
+        from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+        from app.whole_mind.raw_evidence import RawEvidenceNotCurrentError
+
+        self.database = self.root / "lineage.sqlite3"
+        original, replacement = create_pair(self.database)
+        change = change_for(original, replacement)
+        connection = connect_database(self.database)
+        try:
+            record = RawEvidenceRepository(connection,
+                source_change_authority=ControlledSourceChangeAuthority(approval(change))).record_source_change(change)
+        finally:
+            connection.close()
+        backup = self.backup()
+        target = self.root / "lineage-restored.sqlite3"
+        restored = self.restore(target)
+        self.assertEqual(backup.audit, restored.audit)
+        self.assertEqual(restored.audit.counts["whole_mind_source_lineage"], 1)
+        connection = connect_database(target)
+        try:
+            repo = RawEvidenceRepository(connection)
+            self.assertEqual(repo.source_lineage_history(original.id), (record,))
+            self.assertEqual(repo.get_by_id(original.id).source_fingerprint, original.source_fingerprint)
+            with self.assertRaises(RawEvidenceNotCurrentError):
+                repo.require_current_use(original.id)
+            self.assertEqual(repo.require_current_use(replacement.id), replacement)
+        finally:
+            connection.close()
+
     async def test_restored_database_passes_real_application_lifespan_startup(self) -> None:
         self.backup()
         target = self.root / "startup.sqlite3"

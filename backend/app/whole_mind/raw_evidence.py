@@ -3,6 +3,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .source_lineage import SourceLineageRecord
 
 from .identity import SubjectId
 
@@ -188,6 +192,10 @@ class RawEvidenceRecord:
     effect_force: EffectForce
     current_head_version: int
     head_updated_at_ms: int
+    source_lineage_version: int = 0
+    # History is not a permission. current_use_eligibility above is the A1
+    # source-validity axis; current consumers must use the combined owner gate.
+    lineage_restrictions: tuple[SourceLineageRecord, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
