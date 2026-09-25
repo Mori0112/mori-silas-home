@@ -529,7 +529,9 @@ class DatabaseReadinessTests(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO schema_migrations (
                     version, name, checksum, applied_at_ms
-                ) VALUES (7, 'unknown', 'unknown', 7)
+                )
+                SELECT MAX(version) + 1, 'unknown', 'unknown', 1
+                FROM schema_migrations
                 """
             )
         finally:
