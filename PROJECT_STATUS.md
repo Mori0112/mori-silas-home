@@ -28,13 +28,13 @@ F1-2 Runtime Gate + Typed Ingress Substrate 已通过 PR #20 进入 `main`。它
 
 F1-3A1 Raw Evidence + Validity Canonical Substrate 已通过 PR #21 进入 `main`，建立 canonical Raw Evidence、source fingerprint、append-only validity events 与 current validity head。F1-3A2 Scoped Admission Obligation Substrate 已通过 PR #22 进入 `main`，建立 admission epoch、watermark、fence、pre-begin obligation、Home accepted batch reconciliation 与 A1/A2 atomic settlement。PR #22 合并后的 canonical `main` 为 `641dbfed633fd0b187864947f0b0ed80cd33cc46`。
 
-F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 个 HIGH 和 1 个 MEDIUM finding，全部在 PR #22 合并前完成修正与重新验证。A1/A2 当前仍是 substrate foundation，没有 production Active Raw Evidence admission；F1-2 对该能力的 Active 请求继续 fail closed。
+F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 个 HIGH 和 1 个 MEDIUM finding，全部在 PR #22 合并前完成修正与重新验证。F1-3B Scoped Accepted-Occurrence Admission 已完成并通过 final merge review：canonical default Home Session 的 `/turns` submit Mori `text/link` accepted occurrence 已接入 A2 obligation、Home acceptance binding 与 A1/A2 atomic settlement；不做历史扫描、backfill 或其他 ingress 扩张。Production durable Active 仍受 Stage 2D／Move-in Gate 阻断。
 
 ## 下一步施工
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
-2. 当前主线恢复 **F1-3B｜Scoped Accepted-Occurrence Admission**：只接 canonical default Home Session 的 `/turns` submit Mori `text/link` accepted occurrence，并使用 A2 obligation 与 A1/A2 atomic settlement；不做历史扫描、backfill 或其他 ingress 扩张。代码可以实现并验收，但 durable production Active 继续受 Move-in Gate 阻断。
-3. 其后冻结的 F1 施工顺序为：**F1-4｜Validity Lineage + Dependency + Cause Integrity**、**F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
+2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
+3. 下一施工包为 **F1-4｜Validity Lineage + Dependency + Cause Integrity**，当前尚未开始；其后冻结顺序为 **F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
 4. 旧 `localStorage` 记录导入与附件能力继续后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 Raw Evidence、provenance 与 canonical identity 边界。
 5. 在 F1 稳定推进后定义明确的 `Move-in Gate`：优先形成安全、可恢复、具备必要基础能力的可入住 Home/Mind，而不是等待 F1–F6 与全部产品愿望完成后再首次迁入日常使用。
 
@@ -88,12 +88,13 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 - 2026-09-13：F1-2 Runtime Gate + Typed Ingress Substrate 经 PR #20 合并进入 `main`，实现 immutable scoped runtime gate、pre-admission typed gate material、Off／Shadow isolation 与 unsupported Active fail-closed。
 - 2026-09-14：F1-3A1 Raw Evidence + Validity Canonical Substrate 经 PR #21 合并进入 `main`。
 - 2026-09-15：F1-3A2 Scoped Admission Obligation Substrate 经 PR #22 合并进入 `main`；合并前完成独立 GPT-6 foundation red-team，接受的 1 BLOCKER、2 HIGH、1 MEDIUM finding 全部修正并重新验证。
+- 2026-09-25：F1-3B Scoped Accepted-Occurrence Admission 完成 final merge review；定向 276 项、完整后端 587 项、前端 130 项及构建通过，R1/R2 终审补丁复核通过。Production Active 继续受 Stage 2D／Move-in Gate 阻断；F1-4 尚未开始。
 
 ## 正在进行
 
 - 阶段 0–2B-3B 已完成；服务端是正式消息、turn、版本、分页、动作与搜索权威。
-- Whole Mind F0、F1-1、F1-2、F1-3A1 与 F1-3A2 已完成并合入 `main`；A1/A2 仍为 substrate foundation，没有 production Active Raw Evidence admission。
-- Stage 2D 当前保持 INCOMPLETE，D-1C 已延后到 Move-in Gate；当前施工主线恢复 F1-3B Scoped Accepted-Occurrence Admission，随后按已冻结的 F1-4 至 F1-9 顺序施工。
+- Whole Mind F0、F1-1、F1-2、F1-3A1、F1-3A2 与 F1-3B 已完成；F1-3B 将 accepted Mori `text/link` occurrence 接入 canonical Home `/turns` 路径，但 production Active Raw Evidence admission 仍被 Move-in Gate 阻断。
+- Stage 2D 当前保持 INCOMPLETE，D-1C 已延后到 Move-in Gate；下一施工包为 F1-4 Validity Lineage + Dependency + Cause Integrity，当前尚未开始。
 - Home 产品功能流水线继续停靠；当前优先完成可入住 Mind/Home 的承重基础，而不是恢复旧 2C 线性流水线。
 - 旧 Stage 3 线不恢复；Move-in Gate、2D durable-state hard gate 和既有施工／资源治理继续有效。
 - 旧数据导入、附件、真实模型、生产部署、认证、主动消息与推送均未开始。
@@ -112,8 +113,8 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 - 显式 SQLite schema 升级、校验值保护、并发迁移锁和默认会话初始化
 - canonical Silas `SubjectId`、Home-native SQLite Subject registry 和 read-only Subject authority
 - server-side immutable scoped runtime gate、Home Chat pre-admission gate 与 nondurable Shadow observation substrate
-- canonical Raw Evidence、source fingerprint、validity event/current-head substrate（尚无 production Active admission）
-- admission epoch、watermark、fence、pre-begin obligation 与 reconciliation/atomic-settlement substrate（尚未接入 production route）
+- canonical Raw Evidence、source fingerprint、validity event/current-head substrate（production Active 仍 blocked）
+- admission epoch、watermark、fence、pre-begin obligation、Home acceptance binding、reconciliation／atomic settlement 与 default Home `/turns` submit Mori `text/link` scoped accepted-occurrence admission（production Active 仍 blocked）
 - 最小会话/消息数据访问层
 - 固定 7 键的会话设置契约、默认值读取和逐键乐观版本更新
 - 同步设置 GET/PATCH API、稳定冲突错误与损坏数据失败关闭
@@ -214,6 +215,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 | 2026-09-13 | F1-2 final implementation acceptance | targeted 25/25；production-path regression 36/36；backend 159/159；Python compile 与 diff check 通过；independent code review APPROVED |
 | 2026-09-14 | F1-3A1 final acceptance | Raw Evidence／Validity authoritative SQLite substrate、并发／恢复与 independent code review 通过；PR #21 merged |
 | 2026-09-15 | F1-3A2 final acceptance | Admission epoch／obligation、A1/A2 atomic settlement、process crash/restart 与 foundation red-team remediation 通过；PR #22 merged |
+| 2026-09-25 | F1-3B final acceptance | targeted 276/276；backend 587/587；frontend 130/130；Vite build／Python compile／diff check 通过；R1/R2 independent review 无剩余 actionable finding；production Active remains blocked |
 
 ## 已确定的原则
 
@@ -284,7 +286,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 图片、视频和自定义背景仍以 Data URL 保存，容易触及浏览器存储上限。
 - HTTP API 尚未暴露旧数据导入或附件接口；会话、消息、turn、动作、搜索和同步设置 API 已通过统一 Repository 接入前端。
 - authoritative SQLite data 与未来 Whole Mind 正式 durable state 的自动加密异地备份、真实 restore drill 尚未实现；附件尚未启用，不要求为了 2D 先实现，将来正式启用后必须纳入一致恢复点。
-- Whole Mind F0、F1-1、F1-2、F1-3A1 与 F1-3A2 已完成；A1/A2 仍为 substrate，production Active Raw Evidence admission、Scene／Attempt、Subjective Commit 及 F1 后续 runtime 尚未完成。2D 真实加密异地 backup／restore drill 尚未完成；在其通过前不得让 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据。
+- Whole Mind F0、F1-1、F1-2、F1-3A1、F1-3A2 与 F1-3B 已完成；F1-3B 的 scoped production-path admission 代码已存在，但 production Active 仍被 Move-in Gate 阻断。Scene／Attempt、Subjective Commit 及 F1-4 至 F1-9 runtime 尚未完成。2D 真实加密异地 backup／restore drill 尚未完成；在其通过前不得让 Whole Mind 承载不可丢失的正式长期 durable subjective state 或正式私人数据。
 - 没有真实身份认证、真实模型、长期记忆、主动消息、推送或语音。
 - 没有 CI、脱敏结构化日志和面向用户的正式错误提示；本地受支持 Uvicorn 启动方式已关闭访问日志，未来代理与部署仍需保证不记录含搜索词的查询字符串。
 - 当前版本不能公开部署，也不能承载正式私人聊天数据。
@@ -312,7 +314,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 ### Whole Mind｜当前施工主线
 
 - F0：Implementation Contract（已完成，PR #17）
-- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2 已完成；当前恢复 F1-3B，Stage 2D 的 D-1C 延后到 Move-in Gate）
+- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2、F1-3B 已完成；下一包 F1-4 尚未开始，Stage 2D 的 D-1C 延后到 Move-in Gate）
 - F2：Memory + Recall + Current Context
 - F3：Current Cognition / Motivation
 - F4：Self / Person / Relationship + maturation
