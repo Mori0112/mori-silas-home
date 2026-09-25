@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import Mapping, Protocol, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 
 from .db.message_authority import (
     BeginTurnResult,
@@ -145,6 +145,7 @@ class TurnOrchestrator:
         mori_messages: Sequence[MoriMessageInput],
         regenerate_from_message_id: str | None,
         expected_message_version: int | None,
+        pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
         begin = self.repository.begin(
             session_id=session_id,
@@ -162,7 +163,11 @@ class TurnOrchestrator:
                 recovery_required=begin.snapshot.turn.status == "pending",
                 created=False,
             )
-        return self._execute(begin, created=True)
+        return self._execute(
+            begin,
+            created=True,
+            pre_provider_gate=pre_provider_gate,
+        )
 
     def retry(
         self,
@@ -170,6 +175,7 @@ class TurnOrchestrator:
         session_id: str,
         client_turn_id: str,
         expected_attempt_no: int,
+        pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
         begin = self.repository.retry(
             session_id,
@@ -183,16 +189,41 @@ class TurnOrchestrator:
                 recovery_required=begin.snapshot.turn.status == "pending",
                 created=False,
             )
-        return self._execute(begin, created=False)
+        return self._execute(
+            begin,
+            created=False,
+            pre_provider_gate=pre_provider_gate,
+        )
 
     def _execute(
         self,
         begin: BeginTurnResult,
         *,
         created: bool,
+        pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
         turn = begin.snapshot.turn
         attempt_no = turn.attempt_no
+        if pre_provider_gate is not None and not pre_provider_gate(begin):
+            try:
+                failed = self.repository.fail(
+                    turn.id,
+                    attempt_no,
+                    "WHOLE_MIND_ADMISSION_UNAVAILABLE",
+                )
+            except sqlite3.DatabaseError:
+                return TurnOperationResult(
+                    snapshot=begin.snapshot,
+                    replayed=False,
+                    recovery_required=True,
+                    created=created,
+                )
+            return TurnOperationResult(
+                snapshot=failed.snapshot,
+                replayed=False,
+                recovery_required=failed.snapshot.turn.status == "pending",
+                created=created,
+            )
         try:
             context = self.repository.provider_context(turn.session_id)
         except sqlite3.DatabaseError:

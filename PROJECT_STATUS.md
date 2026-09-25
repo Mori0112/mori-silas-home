@@ -1,6 +1,6 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-15
+> 最后更新：2026-09-25
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -32,8 +32,8 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-1. 立即进入 **D-1｜Stage 2D Encrypted Recovery Gate**；先完成真实 backup／encryption／offsite／restore／startup／authoritative readback 路径与独立 key recovery 证明，不把 2D 写成已完成。
-2. 2D 通过后实施 **F1-3B｜Scoped Accepted-Occurrence Admission**，只接 canonical default Home Session 的 `/turns` submit Mori `text/link` accepted occurrence，并使用 A2 obligation 与 A1/A2 atomic settlement；不做历史扫描、backfill 或其他 ingress 扩张。
+1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
+2. 当前主线恢复 **F1-3B｜Scoped Accepted-Occurrence Admission**：只接 canonical default Home Session 的 `/turns` submit Mori `text/link` accepted occurrence，并使用 A2 obligation 与 A1/A2 atomic settlement；不做历史扫描、backfill 或其他 ingress 扩张。代码可以实现并验收，但 durable production Active 继续受 Move-in Gate 阻断。
 3. 其后冻结的 F1 施工顺序为：**F1-4｜Validity Lineage + Dependency + Cause Integrity**、**F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
 4. 旧 `localStorage` 记录导入与附件能力继续后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 Raw Evidence、provenance 与 canonical identity 边界。
 5. 在 F1 稳定推进后定义明确的 `Move-in Gate`：优先形成安全、可恢复、具备必要基础能力的可入住 Home/Mind，而不是等待 F1–F6 与全部产品愿望完成后再首次迁入日常使用。
@@ -93,7 +93,7 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 
 - 阶段 0–2B-3B 已完成；服务端是正式消息、turn、版本、分页、动作与搜索权威。
 - Whole Mind F0、F1-1、F1-2、F1-3A1 与 F1-3A2 已完成并合入 `main`；A1/A2 仍为 substrate foundation，没有 production Active Raw Evidence admission。
-- 下一步为 D-1 Stage 2D Encrypted Recovery Gate；通过后再进入 F1-3B Scoped Accepted-Occurrence Admission，随后按已冻结的 F1-4 至 F1-9 顺序施工。
+- Stage 2D 当前保持 INCOMPLETE，D-1C 已延后到 Move-in Gate；当前施工主线恢复 F1-3B Scoped Accepted-Occurrence Admission，随后按已冻结的 F1-4 至 F1-9 顺序施工。
 - Home 产品功能流水线继续停靠；当前优先完成可入住 Mind/Home 的承重基础，而不是恢复旧 2C 线性流水线。
 - 旧 Stage 3 线不恢复；Move-in Gate、2D durable-state hard gate 和既有施工／资源治理继续有效。
 - 旧数据导入、附件、真实模型、生产部署、认证、主动消息与推送均未开始。
@@ -312,7 +312,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 ### Whole Mind｜当前施工主线
 
 - F0：Implementation Contract（已完成，PR #17）
-- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2 已完成；下一步为 D-1 Stage 2D，随后 F1-3B 与已冻结的 F1-4 至 F1-9）
+- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2 已完成；当前恢复 F1-3B，Stage 2D 的 D-1C 延后到 Move-in Gate）
 - F2：Memory + Recall + Current Context
 - F3：Current Cognition / Motivation
 - F4：Self / Person / Relationship + maturation

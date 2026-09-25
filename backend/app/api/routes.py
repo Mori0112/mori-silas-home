@@ -40,6 +40,15 @@ from ..settings_contract import (
 )
 from ..schemas import ApiResponse
 from ..turn_service import TurnOrchestrator
+from ..whole_mind.accepted_occurrence_admission import (
+    AcceptedOccurrenceAdmissionCoordinator,
+    PreparedAcceptedOccurrence,
+)
+from ..whole_mind.durable_activation import DurableActivationState
+from ..whole_mind.evidence_admission import (
+    EvidenceAdmissionError,
+    EvidenceAdmissionOutOfScopeError,
+)
 from ..whole_mind.identity import SubjectIdentityRepository
 from ..whole_mind.ingress import (
     build_chat_shadow_observation,
@@ -182,49 +191,155 @@ def _request_hash(payload: TurnCreateRequest) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _apply_whole_mind_chat_gate(
+def _prepare_whole_mind_chat_admission(
     *,
     request: Request,
     connection: sqlite3.Connection,
     session_id: UUID,
     client_turn_id: UUID,
     request_hash: str,
-) -> None:
+    turn_kind: str,
+    expected_mori_message_count: int,
+) -> tuple[
+    AcceptedOccurrenceAdmissionCoordinator,
+    PreparedAcceptedOccurrence,
+] | None:
     decision = request.app.state.whole_mind_runtime_gate.decide(
         CHAT_TYPED_INGRESS_GATE
     )
     if decision.mode is WholeMindMode.OFF:
-        return
-    if decision.mode is WholeMindMode.ACTIVE:
+        return None
+
+    if decision.mode is WholeMindMode.SHADOW:
+        try:
+            subject = SubjectIdentityRepository(connection).resolve_silas()
+            observation = build_chat_shadow_observation(
+                decision=decision,
+                subject=subject,
+                session_id=session_id,
+                client_turn_id=client_turn_id,
+                request_hash=request_hash,
+            )
+            delivered = deliver_shadow_observation(
+                request.app.state.whole_mind_shadow_observer,
+                observation,
+            )
+        except Exception:
+            logger.warning(
+                "Whole Mind Shadow observation was skipped before Home admission."
+            )
+            return None
+        if not delivered:
+            logger.warning(
+                "Whole Mind Shadow observer failed before Home admission."
+            )
+        return None
+
+    # F1-3B owns only newly accepted Mori submit occurrences. Regeneration is
+    # existing Home history and must not mint another Raw Evidence occurrence.
+    if turn_kind != "submit":
+        return None
+
+    durable_activation = request.app.state.whole_mind_durable_activation
+    if durable_activation.state is not DurableActivationState.READY:
         raise ApiProblem(
             status_code=503,
             code="WHOLE_MIND_CAPABILITY_NOT_READY",
             message="Whole Mind 功能尚未开放。",
         )
 
+    coordinator = AcceptedOccurrenceAdmissionCoordinator(
+        connection,
+        runtime_gate_generation=decision.configuration_generation,
+        durable_activation_generation=durable_activation.generation,
+    )
     try:
-        subject = SubjectIdentityRepository(connection).resolve_silas()
-        observation = build_chat_shadow_observation(
-            decision=decision,
-            subject=subject,
+        prepared = coordinator.prepare_submit(
             session_id=session_id,
             client_turn_id=client_turn_id,
             request_hash=request_hash,
+            expected_mori_message_count=expected_mori_message_count,
         )
-        delivered = deliver_shadow_observation(
-            request.app.state.whole_mind_shadow_observer,
-            observation,
-        )
-    except Exception:
+    except EvidenceAdmissionOutOfScopeError:
         logger.warning(
-            "Whole Mind Shadow observation was skipped before Home admission."
+            "Whole Mind Active admission skipped an existing out-of-scope Home occurrence."
         )
-        return
-    if not delivered:
-        logger.warning(
-            "Whole Mind Shadow observer failed before Home admission."
-        )
+        return None
+    except EvidenceAdmissionError as error:
+        logger.warning("Whole Mind Active admission preparation failed closed.")
+        raise ApiProblem(
+            status_code=503,
+            code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
+            message="Whole Mind 暂时无法接纳这条消息。",
+        ) from error
+    return coordinator, prepared
 
+
+def _prepare_whole_mind_retry_admission(
+    *,
+    request: Request,
+    connection: sqlite3.Connection,
+    session_id: UUID,
+    client_turn_id: UUID,
+) -> tuple[
+    AcceptedOccurrenceAdmissionCoordinator,
+    PreparedAcceptedOccurrence,
+] | None:
+    decision = request.app.state.whole_mind_runtime_gate.decide(
+        CHAT_TYPED_INGRESS_GATE
+    )
+    if decision.mode is not WholeMindMode.ACTIVE:
+        return None
+    durable_activation = request.app.state.whole_mind_durable_activation
+    if durable_activation.state is not DurableActivationState.READY:
+        raise ApiProblem(
+            status_code=503,
+            code="WHOLE_MIND_CAPABILITY_NOT_READY",
+            message="Whole Mind 功能尚未开放。",
+        )
+    coordinator = AcceptedOccurrenceAdmissionCoordinator(
+        connection,
+        runtime_gate_generation=decision.configuration_generation,
+        durable_activation_generation=durable_activation.generation,
+    )
+    try:
+        prepared = coordinator.prepare_existing_submit(
+            session_id=session_id,
+            client_turn_id=client_turn_id,
+        )
+    except EvidenceAdmissionOutOfScopeError:
+        return None
+    except EvidenceAdmissionError as error:
+        logger.warning("Whole Mind retry admission preparation failed closed.")
+        raise ApiProblem(
+            status_code=503,
+            code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
+            message="Whole Mind 暂时无法接纳这条消息。",
+        ) from error
+    return None if prepared is None else (coordinator, prepared)
+
+
+def _build_pre_provider_admission_gate(
+    admission: tuple[
+        AcceptedOccurrenceAdmissionCoordinator,
+        PreparedAcceptedOccurrence,
+    ] | None,
+):
+    if admission is None:
+        return None
+    coordinator, prepared = admission
+
+    def gate(_) -> bool:
+        try:
+            coordinator.settle(prepared)
+        except (EvidenceAdmissionError, sqlite3.DatabaseError):
+            logger.warning(
+                "Whole Mind accepted-occurrence settlement failed before provider work."
+            )
+            return False
+        return True
+
+    return gate
 
 def _raise_turn_problem(error: Exception) -> None:
     if isinstance(error, TurnNotFoundError):
@@ -468,12 +583,14 @@ def create_turn(
         for message in payload.mori_messages
     )
     request_hash = _request_hash(payload)
-    _apply_whole_mind_chat_gate(
+    admission = _prepare_whole_mind_chat_admission(
         request=request,
         connection=connection,
         session_id=session_id,
         client_turn_id=payload.client_turn_id,
         request_hash=request_hash,
+        turn_kind=payload.kind,
+        expected_mori_message_count=len(inputs),
     )
     try:
         result = TurnOrchestrator(
@@ -491,6 +608,7 @@ def create_turn(
                 else str(payload.regenerate_from_message_id)
             ),
             expected_message_version=payload.expected_message_version,
+            pre_provider_gate=_build_pre_provider_admission_gate(admission),
         )
     except (
         TurnNotFoundError,
@@ -582,6 +700,12 @@ def retry_turn(
 ) -> ApiResponse[TurnResourceData]:
     resolved_session_id = str(session_id)
     _require_session(connection, resolved_session_id)
+    admission = _prepare_whole_mind_retry_admission(
+        request=request,
+        connection=connection,
+        session_id=session_id,
+        client_turn_id=client_turn_id,
+    )
     try:
         result = TurnOrchestrator(
             connection,
@@ -590,6 +714,7 @@ def retry_turn(
             session_id=resolved_session_id,
             client_turn_id=str(client_turn_id),
             expected_attempt_no=payload.expected_attempt_no,
+            pre_provider_gate=_build_pre_provider_admission_gate(admission),
         )
     except (
         TurnNotFoundError,
