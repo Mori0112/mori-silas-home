@@ -2,13 +2,17 @@
 
 ## R1/R2 final-review follow-up (2026-09-25)
 
-Status: **WIP / NOT APPROVED / production Active blocked**.
+Status: **APPROVED FOR MERGE / production Active blocked**.
 
 - Review input: user-supplied `F1-3B_终审补充材料_2026-09-25.zip`; only R1 and R2 were authorized.
 - Verified starting branch: `agent/whole-mind-f1-3b-scoped-admission-20260925`, clean HEAD `bb0e12e11988da2cc13265624fba774328866170`.
 - New implementation and tested HEAD: `7f6d0b8908705f623779dc0b969fc6f51fea9173`.
 - The subsequent report-only commit changes this document, not the tested production code or tests.
-- No main changes, push, PR, merge, production activation, new migration, model/provider integration, private-database access, VM/USB/B2 drill or next-stage feature. Stage 2D remains INCOMPLETE.
+- PR #31 is open on the verified construction branch. No main merge, production activation, new migration, model/provider integration, private-database access, VM/USB/B2 drill or next-stage feature occurred before final merge review. Stage 2D remains INCOMPLETE.
+
+### Final read-only merge review (2026-09-25)
+
+PR #31 was re-read from GitHub against base `4acbbe33570b96c9acd253b3a748ebd27160a0a4`. The branch is nine commits ahead and not behind; the cumulative diff is exactly 22 files. The tested code/test commit `7f6d0b8908705f623779dc0b969fc6f51fea9173` differs from the pre-closeout PR head only by one documentation-only commit changing this review-status file. The PR is mergeable and had no review comments or commit status contexts. The previously identified R1/R2 findings are closed; no new blocker/high/medium finding was found. Approval is for merge of F1-3B only. Production Active remains blocked and F1-4 remains unstarted.
 
 ### R1 response: isolate candidate decoding without inventing authority
 
