@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import shutil
 import sqlite3
 import subprocess
@@ -29,6 +30,7 @@ from app.whole_mind.source_lineage import (
     SourceChangeKind, SourceChangeScope, EvidenceUse, EvidenceUsePurpose,
     EvidenceVersionPin, SourceChangeRejected, SourceChangeConflict,
 )
+from app.whole_mind.source_lineage_storage import encode_request
 from source_lineage_test_support import (
     ControlledSourceChangeAuthority, approval, change_for, create_pair,
 )
@@ -483,6 +485,70 @@ class SourceLineageTests(unittest.TestCase):
             self.assertFalse(repo.check_current_use(self.old.id).allowed)
         finally:
             connection.close()
+
+    def test_replace_cannot_overwrite_any_unique_lineage_identity(self):
+        change = replace(self.change, scope=SourceChangeScope(
+            EvidenceUsePurpose.EVIDENTIAL_SUPPORT, 100, 200))
+        record = self.writer(change).record_source_change(change)
+        before = self.repo.get_by_id(self.old.id)
+        stored = dict(self.connection.execute(
+            "SELECT * FROM mind_evidence_source_lineage").fetchone())
+        schema = self.connection.execute(
+            "SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").fetchall()
+        self.assertEqual(self.connection.execute("PRAGMA recursive_triggers").fetchone()[0], 0)
+        self.assertEqual(self.connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        self.assertEqual(self.connection.execute("PRAGMA ignore_check_constraints").fetchone()[0], 0)
+        columns = ','.join(f'"{column}"' for column in stored)
+        sql = (f'INSERT OR REPLACE INTO mind_evidence_source_lineage ({columns}) '
+               f'VALUES ({",".join("?" for _ in stored)})')
+        for conflict in ("all", "operation", "sequence", "event"):
+            with self.subTest(conflict=conflict):
+                candidate = dict(stored)
+                # Each single-key case leaves the other unique keys fresh.
+                if conflict not in ("all", "operation"):
+                    candidate["operation_id"] = str(uuid.uuid4())
+                if conflict not in ("all", "sequence"):
+                    candidate["lineage_version"] = 2
+                if conflict not in ("all", "event"):
+                    candidate["source_event_id"] = str(uuid.uuid4())
+                changed = replace(change,
+                    operation_id=uuid.UUID(candidate["operation_id"]),
+                    original=replace(change.original, lineage_version=candidate["lineage_version"] - 1),
+                    scope=SourceChangeScope(EvidenceUsePurpose.EVIDENTIAL_SUPPORT, 200, 300))
+                raw = encode_request(changed)
+                candidate.update(request_json=raw, request_sha256=hashlib.sha256(raw.encode()).hexdigest())
+                # Roll back even on the pre-fix red run, isolating all four probes.
+                self.connection.execute("SAVEPOINT replace_probe")
+                try:
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, "Source lineage is immutable"):
+                        self.connection.execute(sql, tuple(candidate.values()))
+                    self.assertEqual(dict(self.connection.execute(
+                        "SELECT * FROM mind_evidence_source_lineage").fetchone()), stored)
+                    self.assertEqual(self.count(), 1)
+                    self.assertEqual(self.repo.get_by_id(self.old.id), before)
+                    self.assertEqual(self.repo.audit_source_lineage(), (record,))
+                    for purpose, at_ms, allowed in (
+                        (EvidenceUsePurpose.EVIDENTIAL_SUPPORT, 150, False),
+                        (EvidenceUsePurpose.EVIDENTIAL_SUPPORT, 250, True),
+                        (EvidenceUsePurpose.CAUSAL_HISTORY, 150, True),
+                    ):
+                        self.assertEqual(self.repo.check_current_use(
+                            self.old.id, EvidenceUse(purpose, at_ms)).allowed, allowed)
+                finally:
+                    self.connection.execute("ROLLBACK TO replace_probe")
+                    self.connection.execute("RELEASE replace_probe")
+        self.assertEqual(self.connection.execute(
+            "SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").fetchall(), schema)
+        self.assertEqual(self.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(self.connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(self.writer(change).record_source_change(change), record)
+        with self.assertRaises(SourceChangeConflict):
+            changed = replace(change, scope=SourceChangeScope(None))
+            self.writer(changed).record_source_change(changed)
+        appended_change = change_for(before, self.new)
+        appended = self.writer(appended_change).record_source_change(appended_change)
+        self.assertEqual(appended.lineage_version, 2)
+        self.assertEqual(self.repo.source_lineage_history(self.old.id), (record, appended))
 
     def test_owner_readback_rejects_tampered_head_and_missing_history(self):
         self.writer().record_source_change(self.change)

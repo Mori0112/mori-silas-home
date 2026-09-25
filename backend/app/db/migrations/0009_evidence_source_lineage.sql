@@ -19,6 +19,18 @@ CREATE TABLE mind_evidence_source_lineage (
     CHECK (replacement_evidence_id IS NULL OR original_evidence_id != replacement_evidence_id)
 );
 CREATE INDEX mind_source_lineage_replacement ON mind_evidence_source_lineage(replacement_evidence_id);
+-- REPLACE's implicit delete need not fire DELETE triggers. Reject every unique
+-- identity collision before insertion, independently of recursive_triggers.
+CREATE TRIGGER mind_source_lineage_no_replace BEFORE INSERT ON mind_evidence_source_lineage
+WHEN EXISTS (
+    SELECT 1 FROM mind_evidence_source_lineage
+    WHERE operation_id = NEW.operation_id
+       OR (original_evidence_id = NEW.original_evidence_id AND lineage_version = NEW.lineage_version)
+       OR (origin = NEW.origin AND source_event_id = NEW.source_event_id)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'Source lineage is immutable');
+END;
 CREATE TRIGGER mind_source_lineage_no_update BEFORE UPDATE ON mind_evidence_source_lineage
 BEGIN
     SELECT RAISE(ABORT, 'Source lineage is immutable');

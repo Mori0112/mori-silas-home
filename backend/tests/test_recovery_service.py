@@ -128,6 +128,12 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         connection = connect_database(target)
         try:
             repo = RawEvidenceRepository(connection)
+            # Restored schema retains the INSERT guard even on the default
+            # connection where REPLACE's implicit delete bypasses DELETE triggers.
+            self.assertEqual(connection.execute("PRAGMA recursive_triggers").fetchone()[0], 0)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "Source lineage is immutable"):
+                connection.execute("INSERT OR REPLACE INTO mind_evidence_source_lineage "
+                                   "SELECT * FROM mind_evidence_source_lineage")
             self.assertEqual(repo.source_lineage_history(original.id), (record,))
             self.assertEqual(repo.get_by_id(original.id).source_fingerprint, original.source_fingerprint)
             with self.assertRaises(RawEvidenceNotCurrentError):
