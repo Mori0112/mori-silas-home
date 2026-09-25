@@ -100,6 +100,54 @@ The existence of a route, class, schema, table, helper, or unit test is not enou
 
 ## 6. Failure isolation and degradation
 
+### F1-3B startup revocation carve-out (authorized 2026-09-25)
+
+Off is an engineering mode for development/testing, maintenance, fault isolation
+or rollback, not a routine mechanism for periodically "turning Mind off" during
+normal life together. After Move-in, accepted and enabled capabilities normally
+continue under their normal configuration; a same-mode server restart uses
+existing recovery and is not disablement. No everyday "turn Mind off" button for
+Mori is added. Per-capability/per-ingress gates remain independent: this does not
+require unimplemented, unaccepted or unneeded capabilities to be Active, and
+does not introduce a global one-click switch.
+
+Entering Off, Shadow, or blocked durable admission at the immutable startup
+boundary may perform exactly one control-plane operation: append an immutable
+disablement marker to already-existing admission epochs. The A2 admission owner
+owns this marker. It records only epoch identity, contract version, time and
+the effective disablement reason; it cannot create an epoch or an obligation.
+This narrowly qualifies the Off no-read/write rule in sections 1 and 6.
+
+The operation MUST NOT read or admit new Raw Evidence, run subjective processing,
+or produce Memory, Appraisal, Emotion, Desire, Decision, Action or other Mind
+content. It is not general Off-mode Mind access. Startup must commit revocation
+before accepting requests under the disabled snapshot; a failed revocation does
+not prove disablement and cannot permit such acceptance. Repeated disabled
+startup is idempotent. No per-request disabled-mode Mind processing is added.
+
+Returning to accepted Active creates a fresh, independent admission epoch;
+deterministic configuration identity is not episode identity. A restart within
+the same still-valid episode preserves its epoch and legitimate recovery.
+Prepared continuations are fenced in the same local transaction as Home begin,
+and again at Evidence settlement. Disabled/superseded prepared work cannot become
+a new occurrence; already-settled historical results remain replayable without
+new Evidence. Revocation and a concurrent acceptance are ordered by the SQLite
+write transaction. An old process remains pinned to its original epoch and
+cannot silently acquire its successor's authority.
+
+Startup revocation alone does not prove which server instance received a Home
+message. F1-3B must also record the obligation-to-Home-turn acceptance binding
+inside the same transaction as the fenced new Home begin. This A2 operational
+binding carries no subjective content or new Evidence identity. Recovery cannot
+infer Active acceptance merely from matching request payload or timestamps; an
+old Off/Shadow instance still serving requests cannot supply this binding. A
+replay or reply retry cannot retroactively create it. Absence of this proof in
+an unsettled legacy draft obligation remains unresolved, not permission to
+backfill; already-settled historical replay is unchanged.
+
+Production durable Active remains blocked pending its separately required
+acceptance and Move-in Gate. Synthetic READY fixtures confer test authority only.
+
 - In Off mode, existing ordinary server-authoritative chat behaves as if Whole Mind were absent.
 - In Shadow mode, Mind failure may drop/mark diagnostics but cannot alter the ordinary chat reply, context, timeline, or Action surface.
 - In Active mode, a non-authority-critical optional capability may fail closed locally or degrade to a contract-approved lower capability.

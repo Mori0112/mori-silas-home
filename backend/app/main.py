@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from threading import Lock
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,13 +23,26 @@ from .db.connection import connect_existing_database
 from .db.message_authority import TurnRepository
 from .schemas import ApiError, ApiResponse, ChatData, ChatRequest, HealthData
 from .turn_service import FixedTurnProvider, TurnProvider
+from .whole_mind.accepted_occurrence_admission import (
+    AcceptedOccurrenceAdmissionCoordinator,
+)
+from .whole_mind.durable_activation import (
+    DurableActivationSnapshot,
+    DurableActivationState,
+    DurableActivationValidity,
+    build_durable_activation_snapshot,
+)
+from .whole_mind.evidence_admission import EvidenceAdmissionError
+from .whole_mind.evidence_admission_repository import EvidenceAdmissionRepository
 from .whole_mind.ingress import (
     NoOpShadowIngressObserver,
     ShadowIngressObserver,
 )
 from .whole_mind.runtime_gate import (
+    CHAT_TYPED_INGRESS_GATE,
     ConfigurationValidity,
     RuntimeGateSnapshot,
+    WholeMindMode,
     build_runtime_gate_snapshot,
 )
 
@@ -55,6 +69,7 @@ def create_app(
     turn_provider: TurnProvider | None = None,
     whole_mind_runtime_gate: RuntimeGateSnapshot | None = None,
     whole_mind_shadow_observer: ShadowIngressObserver | None = None,
+    whole_mind_durable_activation: DurableActivationSnapshot | None = None,
 ) -> FastAPI:
     resolved_database_path = (
         database_path_from_env()
@@ -62,6 +77,9 @@ def create_app(
         else Path(database_path).expanduser().resolve()
     )
     runtime_gate = whole_mind_runtime_gate or build_runtime_gate_snapshot()
+    durable_activation = (
+        whole_mind_durable_activation or build_durable_activation_snapshot()
+    )
     if runtime_gate.validity is ConfigurationValidity.MALFORMED_EFFECTIVE_OFF:
         logger.error(
             "Whole Mind runtime configuration is invalid; using effective Off "
@@ -70,6 +88,15 @@ def create_app(
             runtime_gate.generation,
             runtime_gate.error_class.value,
         )
+    if (
+        durable_activation.validity
+        is DurableActivationValidity.MALFORMED_EFFECTIVE_BLOCKED
+    ):
+        logger.error(
+            "Whole Mind private durable activation configuration is invalid; "
+            "using effective Blocked (generation=%s).",
+            durable_activation.generation,
+        )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -77,6 +104,30 @@ def create_app(
         connection = connect_existing_database(resolved_database_path)
         try:
             TurnRepository(connection).recover_all_expired()
+            decision = runtime_gate.decide(CHAT_TYPED_INGRESS_GATE)
+            application.state.whole_mind_admission_initialized = True
+            if (
+                decision.mode is WholeMindMode.ACTIVE
+                and durable_activation.state is DurableActivationState.READY
+            ):
+                try:
+                    coordinator = AcceptedOccurrenceAdmissionCoordinator(
+                        connection,
+                        runtime_gate_generation=decision.configuration_generation,
+                        durable_activation_generation=durable_activation.generation,
+                    )
+                    application.state.whole_mind_epoch_fence = coordinator.activate_epoch()
+                    page = coordinator.recover_matching_prepared()
+                    application.state.whole_mind_recovery_cursor = page.next_cursor
+                except (EvidenceAdmissionError, sqlite3.DatabaseError):
+                    logger.warning(
+                        "Whole Mind accepted-occurrence recovery remained fail-closed."
+                    )
+            else:
+                # Only the authorized startup revocation carve-out runs here.
+                # Failure must stop this startup before any Off/Shadow acceptance.
+                reason = decision.mode.value if decision.mode is not WholeMindMode.ACTIVE else "blocked"
+                EvidenceAdmissionRepository(connection).disable_current_epochs(reason=reason)
         finally:
             connection.close()
         yield
@@ -85,6 +136,11 @@ def create_app(
     application.state.database_path = resolved_database_path
     application.state.turn_provider = turn_provider or FixedTurnProvider()
     application.state.whole_mind_runtime_gate = runtime_gate
+    application.state.whole_mind_durable_activation = durable_activation
+    application.state.whole_mind_recovery_cursor = None
+    application.state.whole_mind_epoch_fence = None
+    application.state.whole_mind_admission_initialized = False
+    application.state.whole_mind_admission_lock = Lock()
     application.state.whole_mind_shadow_observer = (
         whole_mind_shadow_observer or NoOpShadowIngressObserver()
     )

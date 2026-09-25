@@ -75,7 +75,7 @@
 - SQLite 与 Whole Mind 正式 durable state 在正式启用前必须纳入加密异地备份和真实 restore drill；附件尚未启用时，不要求为了完成 2D 先实现附件。
 - 加密备份不得把自身解密 root key 打包在受保护数据中；key recovery 必须独立可证，环境／runtime secrets 使用自己的受控恢复路径。production private Raw Evidence admission 前可以使用受控 authoritative test dataset，但必须走真实 backup／encryption／offsite／restore／startup／readback 路径。
 - 将来附件正式启用后，附件必须纳入一致恢复点。
-- 2D 不阻塞 Whole Mind F0/F1 的 contract、feature flag 与 shadow mode 施工；但在 Whole Mind 开始承载不可丢失的正式长期 durable subjective state 或正式私人数据前，必须作为硬门禁完成。此门禁是累计的：后来新增的 durable authority class 必须在 Active 前进入 recovery set 并取得恢复证据。
+- 2D 不阻塞 Whole Mind F0/F1 的 contract、feature flag、shadow mode 或后续代码施工；但 Stage 2D 在 D-1C 完成前保持 INCOMPLETE。D-1C 延后到 Move-in Gate：当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony；Private Raw Evidence 与新的 durable authority 在 Move-in Gate 通过前不得进入生产 Active。此门禁仍是累计的：后来新增的 durable authority class 必须在 Active 前进入 recovery set 并取得恢复证据。
 
 ## Whole Mind｜下一施工主线
 

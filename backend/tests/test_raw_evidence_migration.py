@@ -131,8 +131,8 @@ class RawEvidenceMigrationTests(unittest.TestCase):
 
         result = upgrade_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (5, 6))
-        self.assertEqual(result.current_version, 6)
+        self.assertEqual(result.applied_versions, (5, 6, 7, 8))
+        self.assertEqual(result.current_version, 8)
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         tables = {
@@ -158,9 +158,9 @@ class RawEvidenceMigrationTests(unittest.TestCase):
         first = initialize_database(self.database_path)
         second = upgrade_database(self.database_path)
 
-        self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6))
+        self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8))
         self.assertEqual(second.applied_versions, ())
-        self.assertEqual(second.current_version, 6)
+        self.assertEqual(second.current_version, 8)
 
     def test_evidence_has_only_the_subject_lifecycle_foreign_key(self) -> None:
         initialize_database(self.database_path)

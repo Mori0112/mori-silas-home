@@ -326,6 +326,17 @@ class AdmissionObligationReplay:
 
 
 @dataclass(frozen=True, slots=True)
+class PreparedObligationCursor:
+    """Ephemeral SQLite scan position, never canonical identity or authority."""
+
+    rowid: int
+
+    def __post_init__(self) -> None:
+        if type(self.rowid) is not int or not -(2**63) <= self.rowid < 2**63:
+            raise ValueError("Recovery cursor requires a SQLite row position.")
+
+
+@dataclass(frozen=True, slots=True)
 class CurrentPreparedObligation:
     record: AdmissionObligationRecord
     epoch: AdmissionEpochRecord
@@ -341,6 +352,10 @@ class EvidenceAdmissionNotFoundError(EvidenceAdmissionError):
 
 class EvidenceAdmissionConflictError(EvidenceAdmissionError):
     pass
+
+
+class EvidenceAdmissionRequestConflictError(EvidenceAdmissionConflictError):
+    """The client turn identity was reused with a different request payload."""
 
 
 class EvidenceAdmissionStaleFenceError(EvidenceAdmissionError):
