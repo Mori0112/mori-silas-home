@@ -1,5 +1,70 @@
 # F1-3B review status
 
+## R1/R2 final-review follow-up (2026-09-25)
+
+Status: **WIP / NOT APPROVED / production Active blocked**.
+
+- Review input: user-supplied `F1-3B_终审补充材料_2026-09-25.zip`; only R1 and R2 were authorized.
+- Verified starting branch: `agent/whole-mind-f1-3b-scoped-admission-20260925`, clean HEAD `bb0e12e11988da2cc13265624fba774328866170`.
+- New implementation and tested HEAD: `7f6d0b8908705f623779dc0b969fc6f51fea9173`.
+- The subsequent report-only commit changes this document, not the tested production code or tests.
+- No main changes, push, PR, merge, production activation, new migration, model/provider integration, private-database access, VM/USB/B2 drill or next-stage feature. Stage 2D remains INCOMPLETE.
+
+### R1 response: isolate candidate decoding without inventing authority
+
+The supplied review correctly identified a coverage gap. In the supported existing Windows Python 3.12.14 environment, six new tests failed before the fix with uncaught `ValueError` at page construction. These tests used fully migrated disposable databases with CHECK and foreign-key enforcement enabled, not the package's minimal-schema isolated probe. The failure also propagated through actual Active lifespan and ASGI request paths. The original 579-test result remains valid historical evidence; it did not cover this branch.
+
+The scan cursor now carries only an ephemeral SQLite row position. It is not an AdmissionObligationId, durable checkpoint, accepted occurrence or authority token. Candidate selection does not decode canonical UUID/time fields. Each still-prepared row is loaded and passed through the unchanged strict `_obligation_from_row` decoder inside the per-item error boundary. Unreadable candidates appear separately in `decode_failed` with their scan position, never as invented canonical IDs or successful settlements. Normal decoded failures retain their typed ID in `failed`. Diagnostics contain the scan position, not bad row content.
+
+Recovery never rewrites, deletes, guesses replacements for or settles the damaged row. Existing canonical validation, current fence, matching Home acceptance proof and atomic A1/A2 settlement still control every valid item. A row settled by another worker is no longer a prepared candidate. Keyset continuation advances by the last scanned row position even when that row is unreadable, and the repository rejects recovery page limits above 100. End-of-sweep reset and later-sweep retries remain unchanged.
+
+This is local process recovery, not a persisted cursor contract across restore/compaction or arbitrary database repair. Whole-page SQL failures and invalid engine scan positions still propagate as global errors to the existing fail-closed recovery boundary. The new fault-injection test verifies query failure is not reported as an empty/successful page.
+
+Eight new regressions cover malformed length-valid UUIDs, fractional stored timestamps without coercion, each corruption at the 100-item page boundary with a valid bound item on the next page, real Active startup and request isolation, replay without provider re-execution, retrying a transient failure on a later sweep despite a bad candidate, and propagation of global page-query failure. Tests assert damaged rows remain unchanged and prepared, valid evidence appears once, and provider counts do not increase for recovery/replay.
+
+### R2 response: clarify the existing Off-mode section only
+
+Nine lines were added to the existing F1-3B carve-out in [F0 flags/entry gates](F0_FLAGS_ENTRY_GATES.md). Off is an engineering mode for development/testing, maintenance, fault isolation or rollback, not periodic shutdown during normal life together. Accepted/enabled capabilities normally retain their normal configuration after Move-in; same-mode restart uses recovery rather than disablement. No everyday Mind-off button or global switch is added, and independent capability/ingress gates do not require unimplemented, unaccepted or unneeded capabilities to be Active. The previously approved revocation carve-out and production blocking rule are unchanged.
+
+### New execution evidence (not recycled from the previous package)
+
+- Red stage: six new tests, six errors matching the reported page-construction `ValueError`; `outputs/r1-red.log`.
+- First focused stage: 107 tests passed; `outputs/r1-r2-focused.log`.
+- Final focused A1/A2/identity/gates/entry/turn/migration group: **276 passed**, 26.414 seconds; `outputs/r1-r2-targeted-final.log`.
+- Final full offline backend regression at clean **7f6d0b8**: **587 tests passed, 0 failures/errors, 0 skipped; OK; exit 0; 2484.800 seconds**. Log: `outputs/r1-r2-backend-7f6d0b8.log`.
+- Current-HEAD frontend regression: **130 passed, 0 failed, 0 skipped**; `outputs/r1-r2-frontend.log`. Vite build passed with **52 modules**; `outputs/r1-r2-build.log`.
+- Existing supported interpreter and all 11 locked dependency wheels/installed members reverified; no install, downgrade or replacement. Python compileall and `git diff --check` passed.
+- Only one new final full backend run was launched, after the focused tests and independent review passed. Old logs and `F1-3B-final-review.zip` remain untouched snapshots of the earlier delivery.
+
+Commands use the unchanged environment/interpreter defined in the historical record below. From `backend`:
+
+```powershell
+& $f13bPython -B -m unittest -v test_whole_mind_accepted_occurrence test_admission_disablement test_whole_mind_durable_activation test_whole_mind_runtime_gate test_whole_mind_ingress test_turn_api test_database_readiness test_database_migrations test_evidence_admission_identity test_evidence_admission_epoch test_evidence_admission_obligation test_evidence_admission_reconciliation test_evidence_admission_crash_recovery test_evidence_admission_migration test_raw_evidence_identity test_raw_evidence_repository test_raw_evidence_fingerprint test_raw_evidence_validity test_raw_evidence_migration test_subject_identity
+..\outputs\REPRODUCE.ps1 -Step backend
+..\outputs\REPRODUCE.ps1 -Step compile
+```
+
+From checkout root: `node --test tests/*.test.js`, `.\node_modules\.bin\vite.cmd build`, `git diff --check bb0e12e HEAD`.
+
+### Independent review and exact changed files
+
+A separate ephemeral read-only reviewer inspected actual `7f6d0b8` versus `bb0e12e` and surrounding source/tests/callers. It reported no actionable R1/R2 findings; this is **not approval**. Observed runtime: Codex CLI 0.155.0-alpha.16.4, model gpt-5.6-luna. It did not run the full suite or treat old logs as current verification. Prompt, final conclusion and process record: `outputs/r1-r2-review-request.txt`, `outputs/r1-r2-independent-review.txt`, `outputs/r1-r2-independent-review-process.log`.
+
+Changes relative to the reviewed starting HEAD:
+
+1. `backend/app/whole_mind/evidence_admission.py` — ephemeral scan cursor, no canonical identity weakening.
+2. `backend/app/whole_mind/evidence_admission_repository.py` — bounded scan and strict per-candidate loading.
+3. `backend/app/whole_mind/accepted_occurrence_admission.py` — isolate decode failures and preserve continuation.
+4. `backend/tests/test_whole_mind_accepted_occurrence.py` — eight targeted regressions and disposable-DB helpers.
+5. `docs/whole-mind/F0_FLAGS_ENTRY_GATES.md` — R2 usage paragraph only.
+6. `docs/whole-mind/F1_3B_REVIEW_STATUS.md` — this follow-up evidence record.
+
+Reviewable local repair diff: `outputs/F1-3B-R1-R2.patch` (`git diff bb0e12e HEAD --binary --full-index`). No migrations, normal startup/route wiring, durable/runtime gates, frontend files or dependency pins changed in this follow-up. Production Active remains blocked; no human approval, arbitrary-database-repair guarantee, cross-platform acceptance or next-stage readiness is claimed.
+
+---
+
+## Historical continuation record through bb0e12e (retained, not current R1/R2 evidence)
+
 Status: **WIP / NOT APPROVED / production Active blocked**
 Continuation date: 2026-09-25
 Branch: `agent/whole-mind-f1-3b-scoped-admission-20260925`
