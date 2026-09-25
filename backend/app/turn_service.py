@@ -152,9 +152,10 @@ class TurnOrchestrator:
         regenerate_from_message_id: str | None,
         expected_message_version: int | None,
         pre_begin_gate: Callable[[], None] | None = None,
+        post_begin_gate: Callable[[BeginTurnResult], None] | None = None,
         pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
-        with immediate_transaction(self.repository.connection) if pre_begin_gate else nullcontext():
+        with immediate_transaction(self.repository.connection) if pre_begin_gate or post_begin_gate else nullcontext():
             if pre_begin_gate is not None:
                 pre_begin_gate()
             begin = self.repository.begin(
@@ -166,6 +167,8 @@ class TurnOrchestrator:
                 regenerate_from_message_id=regenerate_from_message_id,
                 expected_message_version=expected_message_version,
             )
+            if post_begin_gate is not None:
+                post_begin_gate(begin)
         if not begin.started:
             if pre_provider_gate is not None and not pre_provider_gate(begin):
                 raise TurnAdmissionUnavailableError("Admission replay remains unresolved.")

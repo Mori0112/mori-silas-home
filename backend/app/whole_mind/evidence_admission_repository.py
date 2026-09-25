@@ -152,6 +152,8 @@ class EvidenceAdmissionRepository:
             self._require_obligation_epoch_binding(obligation, epoch)
             self._require_epoch_subject_authority(epoch)
             result = self._home_reader.resolve(obligation, epoch)
+            if self.has_home_acceptance(obligation.id):
+                self.require_home_acceptance(obligation.id)
             if obligation.state is AdmissionObligationState.SETTLED:
                 if (
                     result.classification
@@ -504,6 +506,55 @@ class EvidenceAdmissionRepository:
                 ),
             )
             return AdmissionObligationReplay(self.get_obligation(obligation_id))
+
+    def has_home_acceptance(self, obligation_id: AdmissionObligationId) -> bool:
+        return self.connection.execute(
+            "SELECT 1 FROM mind_evidence_admission_home_acceptances WHERE obligation_id = ?",
+            (obligation_id.to_database(),),
+        ).fetchone() is not None
+
+    def require_home_acceptance(self, obligation_id: AdmissionObligationId) -> None:
+        row = self.connection.execute(
+            "SELECT * FROM mind_evidence_admission_home_acceptances WHERE obligation_id = ?",
+            (obligation_id.to_database(),),
+        ).fetchone()
+        obligation = self.get_obligation(obligation_id)
+        epoch = self.get_epoch(obligation.epoch_id)
+        result = self._home_reader.resolve(obligation, epoch)
+        if (
+            row is None
+            or row["record_contract_version"] != "whole-mind-home-admission-acceptance-v1"
+            or result.batch is None
+            or row["home_turn_id"] != result.batch.turn_id
+            or row["home_turn_created_at_ms"] != result.batch.turn_created_at_ms
+        ):
+            raise EvidenceAdmissionConflictError("No matching fenced Home acceptance is recorded.")
+
+    def record_home_acceptance(
+        self,
+        obligation_id: AdmissionObligationId,
+        authority: AdmissionSettlementAuthority,
+        *,
+        home_turn_id: str,
+    ) -> None:
+        if not self.connection.in_transaction:
+            raise EvidenceAdmissionOuterTransactionRequiredError(
+                "Home acceptance binding requires the Home begin transaction."
+            )
+        self.require_current_prepared_continuation(obligation_id, authority)
+        result = self.reconcile(obligation_id)
+        if result.batch is None or result.batch.turn_id != home_turn_id:
+            raise EvidenceAdmissionConflictError("Home begin does not match the obligation.")
+        self.connection.execute(
+            """
+            INSERT INTO mind_evidence_admission_home_acceptances (
+                obligation_id, record_contract_version, home_turn_id, home_turn_created_at_ms
+            ) VALUES (?, 'whole-mind-home-admission-acceptance-v1', ?, ?)
+            ON CONFLICT(obligation_id) DO NOTHING
+            """,
+            (obligation_id.to_database(), home_turn_id, result.batch.turn_created_at_ms),
+        )
+        self.require_home_acceptance(obligation_id)
 
     def require_current_prepared_continuation(
         self,

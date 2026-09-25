@@ -4,6 +4,8 @@ import tempfile
 import copy
 import sqlite3
 import threading
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 import uuid
@@ -625,6 +627,92 @@ class AcceptedOccurrenceProductionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 201)
         self.assertEqual(response["data"]["turn"]["status"], "completed")
         self.assertEqual(provider.calls, 1)
+
+    async def test_still_running_off_app_cannot_supply_active_preparation(self) -> None:
+        off = create_app(self.database_path, whole_mind_runtime_gate=build_runtime_gate_snapshot({}))
+        async with off.router.lifespan_context(off):
+            active = self.app()
+            async with active.router.lifespan_context(active):
+                body = self.body()
+                with mock.patch("app.db.message_authority.TurnRepository.begin", side_effect=sqlite3.OperationalError("stop before Home")):
+                    self.assertEqual((await self.post(active, body))[0], 503)
+                self.assertEqual((await self.post(off, body))[0], 201)
+                restarted = self.app()
+                async with restarted.router.lifespan_context(restarted):
+                    pass
+                self.assertEqual(self.counts(), (0, 1, 0))
+                status, replay = await self.post(restarted, body)
+                self.assertEqual(status, 200)
+                self.assertTrue(replay["data"]["replayed"])
+                self.assertEqual(self.counts(), (0, 1, 0))
+
+    async def test_acceptance_binding_failure_rolls_back_home_begin(self) -> None:
+        provider = RecordingProvider()
+        app = self.app(provider)
+        body = self.body()
+        with mock.patch.object(EvidenceAdmissionRepository, "record_home_acceptance", side_effect=sqlite3.OperationalError("binding write failed")):
+            status, _ = await self.post(app, body)
+        self.assertEqual(status, 503)
+        connection = connect_database(self.database_path)
+        try:
+            for table in ("turns", "messages", "mind_evidence_admission_home_acceptances"):
+                self.assertEqual(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+        finally:
+            connection.close()
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(self.counts(), (0, 1, 0))
+        self.assertEqual((await self.post(app, body))[0], 201)
+        self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_stale_process_recovery_does_not_acquire_successor_authority(self) -> None:
+        old_app = self.app()
+        with mock.patch("app.db.message_authority.TurnRepository.begin", side_effect=sqlite3.OperationalError("stop")):
+            await self.post(old_app, self.body())
+        old_fence = old_app.state.whole_mind_epoch_fence
+        off = create_app(self.database_path, whole_mind_runtime_gate=build_runtime_gate_snapshot({}))
+        async with off.router.lifespan_context(off):
+            pass
+        new_app = self.app()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            await self.post(new_app, self.body())
+        connection = connect_database(self.database_path)
+        try:
+            old = AcceptedOccurrenceAdmissionCoordinator(
+                connection,
+                runtime_gate_generation=old_app.state.whole_mind_runtime_gate.generation,
+                durable_activation_generation=old_app.state.whole_mind_durable_activation.generation,
+                epoch_fence=old_fence,
+            )
+            self.assertEqual(old.recover_matching_prepared().settled, ())
+            self.assertEqual(self.counts(), (0, 2, 0))
+            self.assertEqual(len(self.coordinator(connection, new_app).recover_matching_prepared().settled), 1)
+            self.assertEqual(self.counts(), (1, 2, 1))
+        finally:
+            connection.close()
+
+    async def test_process_death_after_fenced_home_begin_recovers_without_provider(self) -> None:
+        script = "\n".join((
+            "import asyncio, os, sys",
+            "from pathlib import Path",
+            "from unittest import mock",
+            "from app.db.repositories import DEFAULT_SESSION_ID",
+            "from app.whole_mind.accepted_occurrence_admission import AcceptedOccurrenceAdmissionCoordinator",
+            "from tests.test_whole_mind_accepted_occurrence import AcceptedOccurrenceProductionTests",
+            "fixture = AcceptedOccurrenceProductionTests()",
+            "fixture.database_path = Path(sys.argv[1])",
+            "fixture.session_id = DEFAULT_SESSION_ID",
+            "with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, 'settle', side_effect=lambda *args: os._exit(73)):",
+            "    asyncio.run(fixture.post(fixture.app(), fixture.body()))",
+        ))
+        child = subprocess.run([sys.executable, "-B", "-c", script, str(self.database_path)], capture_output=True, timeout=30)
+        self.assertEqual(child.returncode, 73, child.stderr.decode(errors="replace"))
+        self.assertEqual(self.counts(), (0, 1, 0))
+        provider = RecordingProvider()
+        restarted = self.app(provider)
+        async with restarted.router.lifespan_context(restarted):
+            pass
+        self.assertEqual(self.counts(), (1, 1, 1))
+        self.assertEqual(provider.calls, 0)
 
 
 if __name__ == "__main__":

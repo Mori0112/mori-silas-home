@@ -126,6 +126,16 @@ new Evidence. Revocation and a concurrent acceptance are ordered by the SQLite
 write transaction. An old process remains pinned to its original epoch and
 cannot silently acquire its successor's authority.
 
+Startup revocation alone does not prove which server instance received a Home
+message. F1-3B must also record the obligation-to-Home-turn acceptance binding
+inside the same transaction as the fenced new Home begin. This A2 operational
+binding carries no subjective content or new Evidence identity. Recovery cannot
+infer Active acceptance merely from matching request payload or timestamps; an
+old Off/Shadow instance still serving requests cannot supply this binding. A
+replay or reply retry cannot retroactively create it. Absence of this proof in
+an unsettled legacy draft obligation remains unresolved, not permission to
+backfill; already-settled historical replay is unchanged.
+
 Production durable Active remains blocked pending its separately required
 acceptance and Move-in Gate. Synthetic READY fixtures confer test authority only.
 

@@ -350,14 +350,18 @@ def _active_admission_coordinator(request: Request, connection: sqlite3.Connecti
 def _continue_admission_recovery(request: Request, coordinator: AcceptedOccurrenceAdmissionCoordinator) -> None:
     # Startup does one bounded page. Subsequent Active ingress continues it;
     # a partial/failed item cannot pin the sweep to the same first 100 rows.
-    cursor = request.app.state.whole_mind_recovery_cursor
-    if cursor is None:
+    state = request.app.state
+    if not state.whole_mind_admission_lock.acquire(blocking=False):
         return
     try:
-        page = coordinator.recover_matching_prepared(after=cursor)
-        request.app.state.whole_mind_recovery_cursor = page.next_cursor
+        cursor = state.whole_mind_recovery_cursor
+        if cursor is not None:
+            page = coordinator.recover_matching_prepared(after=cursor)
+            state.whole_mind_recovery_cursor = page.next_cursor
     except (EvidenceAdmissionError, sqlite3.DatabaseError):
         logger.warning("Whole Mind recovery continuation remained unresolved.")
+    finally:
+        state.whole_mind_admission_lock.release()
 
 
 def _build_pre_provider_admission_gate(
@@ -395,6 +399,23 @@ def _build_pre_begin_admission_gate(admission):
             raise ApiProblem(
                 status_code=503,
                 code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
+                message="Whole Mind 暂时无法接纳这条消息。",
+            ) from error
+
+    return gate
+
+
+def _build_post_begin_admission_gate(admission):
+    if admission is None:
+        return None
+    coordinator, prepared = admission
+
+    def gate(begin) -> None:
+        try:
+            coordinator.bind_home_acceptance(prepared, begin)
+        except EvidenceAdmissionError as error:
+            raise ApiProblem(
+                status_code=503, code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
                 message="Whole Mind 暂时无法接纳这条消息。",
             ) from error
 
@@ -673,6 +694,7 @@ def create_turn(
             ),
             expected_message_version=payload.expected_message_version,
             pre_begin_gate=_build_pre_begin_admission_gate(admission),
+            post_begin_gate=_build_post_begin_admission_gate(admission),
             pre_provider_gate=_build_pre_provider_admission_gate(admission),
         )
     except (

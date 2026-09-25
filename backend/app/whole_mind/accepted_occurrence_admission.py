@@ -18,6 +18,7 @@ from .evidence_admission import (
     CANONICAL_DEFAULT_HOME_SESSION_ID,
     EvidenceAdmissionConflictError,
     EvidenceAdmissionRequestConflictError,
+    EvidenceAdmissionStaleFenceError,
     EvidenceAdmissionError,
     EvidenceAdmissionOutOfScopeError,
     HomeReconciliationClassification,
@@ -177,6 +178,14 @@ class AcceptedOccurrenceAdmissionCoordinator:
                 request_hash=request_hash,
                 expected_mori_message_count=expected_mori_message_count,
             ).record
+            if (
+                repository.reconcile(obligation.id).classification
+                is HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
+                and not repository.has_home_acceptance(obligation.id)
+            ):
+                raise EvidenceAdmissionOutOfScopeError(
+                    "An unfenced Home acceptance cannot be promoted during replay."
+                )
         return PreparedAcceptedOccurrence(
             obligation_id=obligation.id,
             epoch_fence=fence,
@@ -253,6 +262,9 @@ class AcceptedOccurrenceAdmissionCoordinator:
                         prepared.obligation_id, evidence_records=evidence,
                     )
                     return evidence
+                if self.epoch_fence is not None and prepared.epoch_fence != self.epoch_fence:
+                    raise EvidenceAdmissionStaleFenceError("Recovery cannot acquire a successor episode.")
+                repository.require_home_acceptance(prepared.obligation_id)
                 current = repository.require_current_prepared_continuation(
                     prepared.obligation_id,
                     AdmissionSettlementAuthority(prepared.epoch_fence),
@@ -277,6 +289,15 @@ class AcceptedOccurrenceAdmissionCoordinator:
                 "Raw Evidence settlement failed."
             ) from error
 
+    def bind_home_acceptance(self, prepared: PreparedAcceptedOccurrence, begin) -> None:
+        if not begin.started:
+            return
+        EvidenceAdmissionRepository(self.connection).record_home_acceptance(
+            prepared.obligation_id,
+            AdmissionSettlementAuthority(prepared.epoch_fence),
+            home_turn_id=begin.snapshot.turn.id,
+        )
+
     def require_begin_authority(self, prepared: PreparedAcceptedOccurrence) -> None:
         """Called under the same write transaction as Home begin/retry."""
         repository = EvidenceAdmissionRepository(self.connection)
@@ -297,6 +318,7 @@ class AcceptedOccurrenceAdmissionCoordinator:
         after: PreparedObligationCursor | None = None,
     ) -> PreparedRecoveryPage:
         repository = EvidenceAdmissionRepository(self.connection)
+        fence = self.activate_epoch()
         settled: list[AdmissionObligationId] = []
         failed: list[AdmissionObligationId] = []
         candidates = repository.prepared_recovery_candidates(limit=limit, after=after)
@@ -304,7 +326,7 @@ class AcceptedOccurrenceAdmissionCoordinator:
             try:
                 obligation = repository.get_obligation(cursor.obligation_id)
                 epoch = repository.get_epoch(obligation.epoch_id)
-                if epoch.runtime_configuration_generation != self.generation:
+                if epoch.id != fence.epoch_id or epoch.runtime_configuration_generation != self.generation:
                     continue
                 result = repository.reconcile(obligation.id)
                 if result.classification is not HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH:
