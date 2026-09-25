@@ -21,6 +21,7 @@ class DurableActivationState(StrEnum):
 class DurableActivationValidity(StrEnum):
     VALID = "valid"
     MALFORMED_EFFECTIVE_BLOCKED = "malformed_effective_blocked"
+    ACCEPTANCE_PENDING_EFFECTIVE_BLOCKED = "acceptance_pending_effective_blocked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,10 +41,10 @@ class DurableActivationSnapshot:
                 "Durable activation validity must use DurableActivationValidity."
             )
         if (
-            self.validity is DurableActivationValidity.MALFORMED_EFFECTIVE_BLOCKED
+            self.validity is not DurableActivationValidity.VALID
             and self.state is not DurableActivationState.BLOCKED
         ):
-            raise ValueError("Malformed durable activation must fail closed.")
+            raise ValueError("Unaccepted durable activation must fail closed.")
         if self.generation != _generation_for(
             schema_version=self.schema_version,
             state=self.state,
@@ -86,6 +87,15 @@ def build_durable_activation_snapshot(
         except (AttributeError, ValueError):
             state = DurableActivationState.BLOCKED
             validity = DurableActivationValidity.MALFORMED_EFFECTIVE_BLOCKED
+
+    # F1-3B remains unaccepted and Stage 2D is INCOMPLETE. Configuration is
+    # only a request, not proof of recovery or capability acceptance. Until a
+    # separately reviewed activation contract exists, ordinary startup cannot
+    # mint READY. Controlled tests may inject synthetic snapshots into create_app;
+    # those snapshots are not production authorization or recovery evidence.
+    if state is DurableActivationState.READY:
+        state = DurableActivationState.BLOCKED
+        validity = DurableActivationValidity.ACCEPTANCE_PENDING_EFFECTIVE_BLOCKED
 
     generation = _generation_for(
         schema_version=DURABLE_ACTIVATION_SCHEMA_VERSION,

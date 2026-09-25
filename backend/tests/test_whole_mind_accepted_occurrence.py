@@ -13,7 +13,11 @@ from app.main import create_app
 from app.turn_service import FixedTurnProvider
 from app.whole_mind.durable_activation import (
     DURABLE_ACTIVE_GATE_ENV,
+    DURABLE_ACTIVATION_SCHEMA_VERSION,
+    DurableActivationSnapshot,
     DurableActivationState,
+    DurableActivationValidity,
+    _generation_for,
     build_durable_activation_snapshot,
 )
 from app.whole_mind.evidence_admission import EvidenceAdmissionConflictError
@@ -78,15 +82,20 @@ class AcceptedOccurrenceProductionTests(unittest.IsolatedAsyncioTestCase):
         runtime = build_runtime_gate_snapshot(
             {CHAT_INGRESS_MODE_ENV: WholeMindMode.ACTIVE.value}
         )
-        durable = build_durable_activation_snapshot(
-            {
-                DURABLE_ACTIVE_GATE_ENV: (
-                    DurableActivationState.READY.value
-                    if durable_ready
-                    else DurableActivationState.BLOCKED.value
-                )
-            }
-        )
+        durable = build_durable_activation_snapshot({})
+        if durable_ready:
+            # Synthetic authority in a disposable test database, never a
+            # production configuration switch or evidence that Stage 2D passed.
+            durable = DurableActivationSnapshot(
+                schema_version=DURABLE_ACTIVATION_SCHEMA_VERSION,
+                state=DurableActivationState.READY,
+                validity=DurableActivationValidity.VALID,
+                generation=_generation_for(
+                    schema_version=DURABLE_ACTIVATION_SCHEMA_VERSION,
+                    state=DurableActivationState.READY,
+                    validity=DurableActivationValidity.VALID,
+                ),
+            )
         return create_app(
             self.database_path,
             turn_provider=provider or RecordingProvider(),
@@ -145,6 +154,33 @@ class AcceptedOccurrenceProductionTests(unittest.IsolatedAsyncioTestCase):
                 connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
                 0,
             )
+        finally:
+            connection.close()
+
+    async def test_configuration_ready_cannot_bypass_pending_acceptance(self) -> None:
+        provider = RecordingProvider()
+        app = create_app(
+            self.database_path,
+            turn_provider=provider,
+            whole_mind_runtime_gate=build_runtime_gate_snapshot(
+                {CHAT_INGRESS_MODE_ENV: "active"}
+            ),
+            whole_mind_durable_activation=build_durable_activation_snapshot(
+                {DURABLE_ACTIVE_GATE_ENV: "ready"}
+            ),
+        )
+        status, response = await self.post(app, self.body())
+        self.assertEqual(status, 503)
+        self.assertEqual(response["error"]["code"], "WHOLE_MIND_CAPABILITY_NOT_READY")
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(self.counts(), (0, 0, 0))
+        connection = connect_database(self.database_path)
+        try:
+            for table in ("turns", "messages", "mind_evidence_admission_epochs"):
+                self.assertEqual(
+                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                    0,
+                )
         finally:
             connection.close()
 
