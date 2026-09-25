@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Callable, Mapping, Protocol, Sequence
 
@@ -12,6 +13,7 @@ from .db.message_authority import (
     TurnRepository,
     TurnSnapshot,
 )
+from .db.connection import immediate_transaction
 
 
 MAX_PROVIDER_MESSAGES = 8
@@ -26,6 +28,10 @@ class ProviderUnavailableError(RuntimeError):
 
 class ProviderResponseContractError(ValueError):
     pass
+
+
+class TurnAdmissionUnavailableError(RuntimeError):
+    """Home replay exists, but its separate admission could not be reconciled."""
 
 
 class TurnProvider(Protocol):
@@ -145,18 +151,24 @@ class TurnOrchestrator:
         mori_messages: Sequence[MoriMessageInput],
         regenerate_from_message_id: str | None,
         expected_message_version: int | None,
+        pre_begin_gate: Callable[[], None] | None = None,
         pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
-        begin = self.repository.begin(
-            session_id=session_id,
-            client_turn_id=client_turn_id,
-            kind=kind,
-            request_hash=request_hash,
-            mori_messages=mori_messages,
-            regenerate_from_message_id=regenerate_from_message_id,
-            expected_message_version=expected_message_version,
-        )
+        with immediate_transaction(self.repository.connection) if pre_begin_gate else nullcontext():
+            if pre_begin_gate is not None:
+                pre_begin_gate()
+            begin = self.repository.begin(
+                session_id=session_id,
+                client_turn_id=client_turn_id,
+                kind=kind,
+                request_hash=request_hash,
+                mori_messages=mori_messages,
+                regenerate_from_message_id=regenerate_from_message_id,
+                expected_message_version=expected_message_version,
+            )
         if not begin.started:
+            if pre_provider_gate is not None and not pre_provider_gate(begin):
+                raise TurnAdmissionUnavailableError("Admission replay remains unresolved.")
             return TurnOperationResult(
                 snapshot=begin.snapshot,
                 replayed=begin.replayed,
@@ -175,14 +187,20 @@ class TurnOrchestrator:
         session_id: str,
         client_turn_id: str,
         expected_attempt_no: int,
+        pre_begin_gate: Callable[[], None] | None = None,
         pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
-        begin = self.repository.retry(
-            session_id,
-            client_turn_id,
-            expected_attempt_no,
-        )
+        with immediate_transaction(self.repository.connection) if pre_begin_gate else nullcontext():
+            if pre_begin_gate is not None:
+                pre_begin_gate()
+            begin = self.repository.retry(
+                session_id,
+                client_turn_id,
+                expected_attempt_no,
+            )
         if not begin.started:
+            if pre_provider_gate is not None and not pre_provider_gate(begin):
+                raise TurnAdmissionUnavailableError("Admission replay remains unresolved.")
             return TurnOperationResult(
                 snapshot=begin.snapshot,
                 replayed=begin.replayed,

@@ -29,6 +29,7 @@ from .evidence_admission import (
     CANONICAL_DEFAULT_HOME_SESSION_ID,
     CurrentPreparedObligation,
     EvidenceAdmissionConflictError,
+    EvidenceAdmissionRequestConflictError,
     EvidenceAdmissionInvariantError,
     EvidenceAdmissionNotFoundError,
     EvidenceAdmissionOuterTransactionRequiredError,
@@ -38,6 +39,7 @@ from .evidence_admission import (
     HomeSessionId,
     AdmissionObligationReplay,
     RuntimeConfigurationGenerationRef,
+    PreparedObligationCursor,
     fingerprint_admission_epoch_key,
     require_request_hash,
 )
@@ -104,6 +106,8 @@ class EvidenceAdmissionRepository:
             """
         ).fetchall()
         epochs = tuple(self._epoch_from_row(row) for row in epoch_rows)
+        for epoch in epochs:
+            self.is_epoch_disabled(epoch.id)
         by_id = {epoch.id: epoch for epoch in epochs}
         current_bindings: set[tuple[SubjectId, AdmissionSourceScope, HomeSessionId]] = set()
         for epoch in epochs:
@@ -180,7 +184,7 @@ class EvidenceAdmissionRepository:
                     HomeReconciliationClassification.REQUEST_HASH_CONFLICT,
                     HomeReconciliationClassification.WRONG_TURN_KIND,
                 }
-                if epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED:
+                if epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED or self.is_epoch_disabled(epoch.id):
                     allowed = {
                         HomeReconciliationClassification.UNRESOLVED_NO_HOME_TURN,
                         HomeReconciliationClassification.STALE_EPOCH_UNRESOLVED_HISTORY,
@@ -213,6 +217,51 @@ class EvidenceAdmissionRepository:
         if row is None:
             raise EvidenceAdmissionNotFoundError("Admission epoch was not found.")
         return self._epoch_from_row(row)
+
+    def disable_current_epochs(self, *, reason: str) -> None:
+        """Startup-only control-plane carve-out; never read Home/Evidence content."""
+        if reason not in {"off", "shadow", "blocked"}:
+            raise ValueError("Invalid admission disablement reason.")
+        with immediate_transaction(self.connection):
+            self.connection.execute(
+                """
+                INSERT INTO mind_evidence_admission_epoch_disablements (
+                    epoch_id, record_contract_version, disabled_at_ms, reason
+                )
+                SELECT id, 'whole-mind-admission-disablement-v1',
+                       MAX(created_at_ms, ?), ?
+                FROM mind_evidence_admission_epochs
+                WHERE lifecycle = 'current'
+                ON CONFLICT(epoch_id) DO NOTHING
+                """,
+                (_now_ms(), reason),
+            )
+
+    def is_epoch_disabled(self, epoch_id: AdmissionEpochId) -> bool:
+        row = self.connection.execute(
+            "SELECT * FROM mind_evidence_admission_epoch_disablements WHERE epoch_id = ?",
+            (epoch_id.to_database(),),
+        ).fetchone()
+        if row is None:
+            return False
+        epoch = self.get_epoch(epoch_id)
+        if (
+            row["record_contract_version"] != "whole-mind-admission-disablement-v1"
+            or type(row["disabled_at_ms"]) is not int
+            or row["disabled_at_ms"] < epoch.created_at_ms
+            or row["reason"] not in {"off", "shadow", "blocked"}
+        ):
+            raise EvidenceAdmissionInvariantError("Invalid admission disablement record.")
+        return True
+
+    def current_epoch(self, authorization: AdmissionEpochAuthorization) -> AdmissionEpochRecord | None:
+        self._require_authorized_subject(authorization.subject_id)
+        return self._current_epoch(
+            authorization.subject_id, authorization.source_scope, authorization.covered_session_id
+        )
+
+    def obligations_for_client_turn(self, client_turn_id: uuid.UUID) -> tuple[AdmissionObligationRecord, ...]:
+        return self._validated_obligations_for_client_turn(client_turn_id)
 
     def get_obligation(
         self,
@@ -264,7 +313,7 @@ class EvidenceAdmissionRepository:
                     raise EvidenceAdmissionConflictError(
                         "Admission epoch key is bound to different authority material."
                     )
-                if existing.lifecycle is not AdmissionEpochLifecycle.CURRENT:
+                if existing.lifecycle is not AdmissionEpochLifecycle.CURRENT or self.is_epoch_disabled(existing.id):
                     raise EvidenceAdmissionStaleFenceError(
                         "A superseded admission epoch key cannot be reactivated."
                     )
@@ -290,7 +339,7 @@ class EvidenceAdmissionRepository:
                     raise EvidenceAdmissionStaleFenceError(
                         "Replacing a current epoch requires its exact fence."
                     )
-                self._require_current_epoch_fence(current, expected_current_fence)
+                self._require_current_epoch_fence(current, expected_current_fence, replacing=True)
 
             epoch_id = AdmissionEpochId.new()
             if current is not None:
@@ -378,6 +427,10 @@ class EvidenceAdmissionRepository:
                 )
             if matching:
                 existing = matching[0]
+                if existing.request_hash != request_hash:
+                    raise EvidenceAdmissionRequestConflictError(
+                        "Admission obligation request payload differs."
+                    )
                 if (
                     existing.subject_id != epoch_fence.subject_id
                     or existing.source_scope is not epoch_fence.source_scope
@@ -417,7 +470,7 @@ class EvidenceAdmissionRepository:
             ).fetchone()
             if home_row is not None:
                 if home_row["request_hash"] != request_hash:
-                    raise EvidenceAdmissionConflictError(
+                    raise EvidenceAdmissionRequestConflictError(
                         "Existing Home turn has a different request hash."
                     )
                 raise EvidenceAdmissionOutOfScopeError(
@@ -490,7 +543,7 @@ class EvidenceAdmissionRepository:
         result = self._home_reader.resolve(record, epoch)
         if (
             record.state is AdmissionObligationState.PREPARED
-            and epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED
+            and (epoch.lifecycle is AdmissionEpochLifecycle.SUPERSEDED or self.is_epoch_disabled(epoch.id))
             and result.classification
             is HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
         ):
@@ -617,6 +670,35 @@ class EvidenceAdmissionRepository:
             (limit,),
         ).fetchall()
         return tuple(self._obligation_from_row(row) for row in rows)
+
+    def prepared_recovery_candidates(
+        self,
+        *,
+        limit: int = 100,
+        after: PreparedObligationCursor | None = None,
+    ) -> tuple[PreparedObligationCursor, ...]:
+        if type(limit) is not int or not 1 <= limit <= 1_000:
+            raise ValueError("limit must be between 1 and 1000.")
+        if after is not None and type(after) is not PreparedObligationCursor:
+            raise TypeError("Recovery requires a typed continuation cursor.")
+        rows = self.connection.execute(
+            """
+            SELECT id, created_at_ms FROM mind_evidence_admission_obligations
+            WHERE state = 'prepared' AND (created_at_ms, id) > (?, ?)
+            ORDER BY created_at_ms ASC, id ASC LIMIT ?
+            """,
+            (
+                -1 if after is None else after.created_at_ms,
+                "" if after is None else after.obligation_id.to_database(),
+                limit,
+            ),
+        ).fetchall()
+        return tuple(
+            PreparedObligationCursor(
+                row["created_at_ms"], AdmissionObligationId.from_database(row["id"])
+            )
+            for row in rows
+        )
 
     def _capture_validated_watermark(
         self,
@@ -769,10 +851,12 @@ class EvidenceAdmissionRepository:
             == authorization.runtime_configuration_generation
         )
 
-    @staticmethod
     def _require_current_epoch_fence(
+        self,
         epoch: AdmissionEpochRecord,
         fence: AdmissionEpochFence,
+        *,
+        replacing: bool = False,
     ) -> None:
         if (
             epoch.lifecycle is not AdmissionEpochLifecycle.CURRENT
@@ -789,6 +873,8 @@ class EvidenceAdmissionRepository:
             raise EvidenceAdmissionStaleFenceError(
                 "Admission epoch fence is stale or mismatched."
             )
+        if self.is_epoch_disabled(epoch.id) and not replacing:
+            raise EvidenceAdmissionStaleFenceError("Admission epoch was disabled.")
 
     def _settlement_material(
         self,

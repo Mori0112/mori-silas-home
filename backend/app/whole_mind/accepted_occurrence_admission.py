@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -16,10 +17,12 @@ from .evidence_admission import (
     AdmissionSourceScope,
     CANONICAL_DEFAULT_HOME_SESSION_ID,
     EvidenceAdmissionConflictError,
+    EvidenceAdmissionRequestConflictError,
     EvidenceAdmissionError,
     EvidenceAdmissionOutOfScopeError,
     HomeReconciliationClassification,
     RuntimeConfigurationGenerationRef,
+    PreparedObligationCursor,
 )
 from .evidence_admission_repository import EvidenceAdmissionRepository
 from .identity import SubjectId, SubjectIdentityError, SubjectIdentityRepository
@@ -29,10 +32,18 @@ from .raw_evidence_repository import RawEvidenceRepository
 
 _COMBINED_GENERATION_CONTRACT_VERSION = "whole-mind-f1-3b-runtime-generation-v1"
 _EPOCH_KEY_PREFIX = "f1-3b-active:"
+logger = logging.getLogger(__name__)
 
 
 class AcceptedOccurrenceAdmissionError(EvidenceAdmissionError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedRecoveryPage:
+    settled: tuple[AdmissionObligationId, ...]
+    failed: tuple[AdmissionObligationId, ...]
+    next_cursor: PreparedObligationCursor | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,12 +97,46 @@ class AcceptedOccurrenceAdmissionCoordinator:
         *,
         runtime_gate_generation: str,
         durable_activation_generation: str,
+        epoch_fence: AdmissionEpochFence | None = None,
     ) -> None:
         self.connection = connection
         self.generation = _combined_generation(
             runtime_gate_generation,
             durable_activation_generation,
         )
+        self.epoch_fence = epoch_fence
+
+    def activate_epoch(self) -> AdmissionEpochFence:
+        """Reuse a live episode on restart; mint one key per episode boundary."""
+        if self.epoch_fence is not None:
+            return self.epoch_fence
+        try:
+            subject = SubjectIdentityRepository(self.connection).resolve_silas()
+        except SubjectIdentityError as error:
+            raise AcceptedOccurrenceAdmissionError("Canonical Subject authority is unavailable.") from error
+        authorization = AdmissionEpochAuthorization(
+            subject.id,
+            AdmissionSourceScope.HOME_TURN_SUBMIT_ACCEPTED_MORI_MESSAGE_V1,
+            CANONICAL_DEFAULT_HOME_SESSION_ID,
+            self.generation,
+        )
+        repository = EvidenceAdmissionRepository(self.connection)
+        with immediate_transaction(self.connection):
+            current = repository.current_epoch(authorization)
+            if (
+                current is not None
+                and current.runtime_configuration_generation == self.generation
+                and not repository.is_epoch_disabled(current.id)
+            ):
+                epoch = current
+            else:
+                epoch = repository.create_or_replay_epoch(
+                    authorization=authorization,
+                    admission_epoch_key=_EPOCH_KEY_PREFIX + str(uuid.uuid4()),
+                    expected_current_fence=None if current is None else current.fence(),
+                )
+        self.epoch_fence = epoch.fence()
+        return self.epoch_fence
 
     def prepare_submit(
         self,
@@ -117,29 +162,24 @@ class AcceptedOccurrenceAdmissionCoordinator:
                 "Canonical Subject authority is unavailable."
             ) from error
 
-        authorization = AdmissionEpochAuthorization(
-            subject_id=subject.id,
-            source_scope=(
-                AdmissionSourceScope.HOME_TURN_SUBMIT_ACCEPTED_MORI_MESSAGE_V1
-            ),
-            covered_session_id=CANONICAL_DEFAULT_HOME_SESSION_ID,
-            runtime_configuration_generation=self.generation,
-        )
         repository = EvidenceAdmissionRepository(self.connection)
+        fence = self.activate_epoch()
         with immediate_transaction(self.connection):
-            epoch = repository.create_or_replay_epoch(
-                authorization=authorization,
-                admission_epoch_key=_EPOCH_KEY_PREFIX + self.generation.value,
-            )
+            for historical in repository.obligations_for_client_turn(client_turn_id):
+                if historical.state is AdmissionObligationState.SETTLED:
+                    if historical.request_hash != request_hash:
+                        raise EvidenceAdmissionRequestConflictError("Historical request payload differs.")
+                    old_epoch = repository.get_epoch(historical.epoch_id)
+                    return PreparedAcceptedOccurrence(historical.id, old_epoch.fence(), subject.id)
             obligation = repository.create_or_replay_obligation(
-                epoch_fence=epoch.fence(),
+                epoch_fence=fence,
                 client_turn_id=client_turn_id,
                 request_hash=request_hash,
                 expected_mori_message_count=expected_mori_message_count,
             ).record
         return PreparedAcceptedOccurrence(
             obligation_id=obligation.id,
-            epoch_fence=epoch.fence(),
+            epoch_fence=fence,
             subject_id=subject.id,
         )
 
@@ -193,33 +233,8 @@ class AcceptedOccurrenceAdmissionCoordinator:
         repository = EvidenceAdmissionRepository(self.connection)
         raw = RawEvidenceRepository(self.connection)
         try:
-            obligation = repository.get_obligation(prepared.obligation_id)
-            result = repository.reconcile(prepared.obligation_id)
-            if (
-                result.classification
-                is not HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
-                or result.batch is None
-            ):
-                raise EvidenceAdmissionConflictError(
-                    "Home authority cannot prove the accepted occurrence batch."
-                )
-
-            if obligation.state is AdmissionObligationState.SETTLED:
-                evidence = tuple(
-                    raw.get_by_source(prepared.subject_id, source.reference)
-                    for source in result.batch.sources
-                )
-                repository.replay_settlement(
-                    prepared.obligation_id,
-                    evidence_records=evidence,
-                )
-                return evidence
-
             with immediate_transaction(self.connection):
-                current = repository.require_current_prepared_continuation(
-                    prepared.obligation_id,
-                    AdmissionSettlementAuthority(prepared.epoch_fence),
-                )
+                obligation = repository.get_obligation(prepared.obligation_id)
                 result = repository.reconcile(prepared.obligation_id)
                 if (
                     result.classification
@@ -227,8 +242,21 @@ class AcceptedOccurrenceAdmissionCoordinator:
                     or result.batch is None
                 ):
                     raise EvidenceAdmissionConflictError(
-                        "Home authority changed before Evidence settlement."
+                        "Home authority cannot prove the accepted occurrence batch."
                     )
+                if obligation.state is AdmissionObligationState.SETTLED:
+                    evidence = tuple(
+                        raw.get_by_source(prepared.subject_id, source.reference)
+                        for source in result.batch.sources
+                    )
+                    repository.replay_settlement(
+                        prepared.obligation_id, evidence_records=evidence,
+                    )
+                    return evidence
+                current = repository.require_current_prepared_continuation(
+                    prepared.obligation_id,
+                    AdmissionSettlementAuthority(prepared.epoch_fence),
+                )
                 evidence = tuple(
                     raw.admit_home_turn_message(
                         subject_id=prepared.subject_id,
@@ -249,28 +277,49 @@ class AcceptedOccurrenceAdmissionCoordinator:
                 "Raw Evidence settlement failed."
             ) from error
 
+    def require_begin_authority(self, prepared: PreparedAcceptedOccurrence) -> None:
+        """Called under the same write transaction as Home begin/retry."""
+        repository = EvidenceAdmissionRepository(self.connection)
+        obligation = repository.get_obligation(prepared.obligation_id)
+        if obligation.state is AdmissionObligationState.SETTLED:
+            # Historical replay is not fresh authority and cannot create a turn.
+            self.settle(prepared)
+            return
+        repository.require_current_prepared_continuation(
+            prepared.obligation_id,
+            AdmissionSettlementAuthority(prepared.epoch_fence),
+        )
+
     def recover_matching_prepared(
         self,
         *,
         limit: int = 100,
-    ) -> tuple[AdmissionObligationId, ...]:
+        after: PreparedObligationCursor | None = None,
+    ) -> PreparedRecoveryPage:
         repository = EvidenceAdmissionRepository(self.connection)
         settled: list[AdmissionObligationId] = []
-        for obligation in repository.list_prepared(limit=limit):
-            epoch = repository.get_epoch(obligation.epoch_id)
-            if epoch.runtime_configuration_generation != self.generation:
-                continue
-            result = repository.reconcile(obligation.id)
-            if (
-                result.classification
-                is not HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH
-            ):
-                continue
-            prepared = PreparedAcceptedOccurrence(
-                obligation_id=obligation.id,
-                epoch_fence=epoch.fence(),
-                subject_id=obligation.subject_id,
-            )
-            self.settle(prepared)
-            settled.append(obligation.id)
-        return tuple(settled)
+        failed: list[AdmissionObligationId] = []
+        candidates = repository.prepared_recovery_candidates(limit=limit, after=after)
+        for cursor in candidates:
+            try:
+                obligation = repository.get_obligation(cursor.obligation_id)
+                epoch = repository.get_epoch(obligation.epoch_id)
+                if epoch.runtime_configuration_generation != self.generation:
+                    continue
+                result = repository.reconcile(obligation.id)
+                if result.classification is not HomeReconciliationClassification.MATCHING_ACCEPTED_BATCH:
+                    continue
+                prepared = PreparedAcceptedOccurrence(
+                    obligation_id=obligation.id,
+                    epoch_fence=epoch.fence(),
+                    subject_id=obligation.subject_id,
+                )
+                self.settle(prepared)
+                settled.append(obligation.id)
+            except (EvidenceAdmissionError, sqlite3.DatabaseError):
+                failed.append(cursor.obligation_id)
+                logger.warning("Whole Mind prepared recovery item remained unresolved.")
+        return PreparedRecoveryPage(
+            tuple(settled), tuple(failed),
+            candidates[-1] if len(candidates) == limit else None,
+        )

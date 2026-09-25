@@ -39,7 +39,7 @@ from ..settings_contract import (
     setting_definition,
 )
 from ..schemas import ApiResponse
-from ..turn_service import TurnOrchestrator
+from ..turn_service import TurnAdmissionUnavailableError, TurnOrchestrator
 from ..whole_mind.accepted_occurrence_admission import (
     AcceptedOccurrenceAdmissionCoordinator,
     PreparedAcceptedOccurrence,
@@ -48,6 +48,7 @@ from ..whole_mind.durable_activation import DurableActivationState
 from ..whole_mind.evidence_admission import (
     EvidenceAdmissionError,
     EvidenceAdmissionOutOfScopeError,
+    EvidenceAdmissionRequestConflictError,
 )
 from ..whole_mind.identity import SubjectIdentityRepository
 from ..whole_mind.ingress import (
@@ -237,7 +238,7 @@ def _prepare_whole_mind_chat_admission(
 
     # F1-3B owns only newly accepted Mori submit occurrences. Regeneration is
     # existing Home history and must not mint another Raw Evidence occurrence.
-    if turn_kind != "submit":
+    if turn_kind != "submit" or str(session_id) != DEFAULT_SESSION_ID:
         return None
 
     durable_activation = request.app.state.whole_mind_durable_activation
@@ -248,11 +249,8 @@ def _prepare_whole_mind_chat_admission(
             message="Whole Mind 功能尚未开放。",
         )
 
-    coordinator = AcceptedOccurrenceAdmissionCoordinator(
-        connection,
-        runtime_gate_generation=decision.configuration_generation,
-        durable_activation_generation=durable_activation.generation,
-    )
+    coordinator = _active_admission_coordinator(request, connection)
+    _continue_admission_recovery(request, coordinator)
     try:
         prepared = coordinator.prepare_submit(
             session_id=session_id,
@@ -260,6 +258,9 @@ def _prepare_whole_mind_chat_admission(
             request_hash=request_hash,
             expected_mori_message_count=expected_mori_message_count,
         )
+    except EvidenceAdmissionRequestConflictError as error:
+        _raise_turn_problem(TurnIdempotencyConflictError(str(error)))
+        raise AssertionError("unreachable")
     except EvidenceAdmissionOutOfScopeError:
         logger.warning(
             "Whole Mind Active admission skipped an existing out-of-scope Home occurrence."
@@ -290,6 +291,14 @@ def _prepare_whole_mind_retry_admission(
     )
     if decision.mode is not WholeMindMode.ACTIVE:
         return None
+    if str(session_id) != DEFAULT_SESSION_ID:
+        return None
+    existing = connection.execute(
+        "SELECT kind FROM turns WHERE session_id = ? AND client_turn_id = ?",
+        (str(session_id), str(client_turn_id)),
+    ).fetchone()
+    if existing is None or existing["kind"] != "submit":
+        return None
     durable_activation = request.app.state.whole_mind_durable_activation
     if durable_activation.state is not DurableActivationState.READY:
         raise ApiProblem(
@@ -297,11 +306,8 @@ def _prepare_whole_mind_retry_admission(
             code="WHOLE_MIND_CAPABILITY_NOT_READY",
             message="Whole Mind 功能尚未开放。",
         )
-    coordinator = AcceptedOccurrenceAdmissionCoordinator(
-        connection,
-        runtime_gate_generation=decision.configuration_generation,
-        durable_activation_generation=durable_activation.generation,
-    )
+    coordinator = _active_admission_coordinator(request, connection)
+    _continue_admission_recovery(request, coordinator)
     try:
         prepared = coordinator.prepare_existing_submit(
             session_id=session_id,
@@ -317,6 +323,41 @@ def _prepare_whole_mind_retry_admission(
             message="Whole Mind 暂时无法接纳这条消息。",
         ) from error
     return None if prepared is None else (coordinator, prepared)
+
+
+def _active_admission_coordinator(request: Request, connection: sqlite3.Connection):
+    state = request.app.state
+    with state.whole_mind_admission_lock:
+        coordinator = AcceptedOccurrenceAdmissionCoordinator(
+            connection,
+            runtime_gate_generation=state.whole_mind_runtime_gate.generation,
+            durable_activation_generation=state.whole_mind_durable_activation.generation,
+            epoch_fence=state.whole_mind_epoch_fence,
+        )
+        try:
+            if state.whole_mind_admission_initialized and state.whole_mind_epoch_fence is None:
+                raise EvidenceAdmissionError("Startup admission authority is unavailable.")
+            # Also supports in-process ASGI fixtures which omit the lifespan.
+            state.whole_mind_epoch_fence = coordinator.activate_epoch()
+        except EvidenceAdmissionError as error:
+            raise ApiProblem(
+                status_code=503, code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
+                message="Whole Mind 暂时无法接纳这条消息。",
+            ) from error
+        return coordinator
+
+
+def _continue_admission_recovery(request: Request, coordinator: AcceptedOccurrenceAdmissionCoordinator) -> None:
+    # Startup does one bounded page. Subsequent Active ingress continues it;
+    # a partial/failed item cannot pin the sweep to the same first 100 rows.
+    cursor = request.app.state.whole_mind_recovery_cursor
+    if cursor is None:
+        return
+    try:
+        page = coordinator.recover_matching_prepared(after=cursor)
+        request.app.state.whole_mind_recovery_cursor = page.next_cursor
+    except (EvidenceAdmissionError, sqlite3.DatabaseError):
+        logger.warning("Whole Mind recovery continuation remained unresolved.")
 
 
 def _build_pre_provider_admission_gate(
@@ -341,7 +382,30 @@ def _build_pre_provider_admission_gate(
 
     return gate
 
+
+def _build_pre_begin_admission_gate(admission):
+    if admission is None:
+        return None
+    coordinator, prepared = admission
+
+    def gate() -> None:
+        try:
+            coordinator.require_begin_authority(prepared)
+        except EvidenceAdmissionError as error:
+            raise ApiProblem(
+                status_code=503,
+                code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
+                message="Whole Mind 暂时无法接纳这条消息。",
+            ) from error
+
+    return gate
+
 def _raise_turn_problem(error: Exception) -> None:
+    if isinstance(error, TurnAdmissionUnavailableError):
+        raise ApiProblem(
+            status_code=503, code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
+            message="Whole Mind 接纳结算暂不可用；已接收的聊天记录保持不变。",
+        ) from error
     if isinstance(error, TurnNotFoundError):
         raise ApiProblem(status_code=404, code="TURN_NOT_FOUND", message="生成记录不存在。") from error
     if isinstance(error, TurnIdempotencyConflictError):
@@ -608,9 +672,11 @@ def create_turn(
                 else str(payload.regenerate_from_message_id)
             ),
             expected_message_version=payload.expected_message_version,
+            pre_begin_gate=_build_pre_begin_admission_gate(admission),
             pre_provider_gate=_build_pre_provider_admission_gate(admission),
         )
     except (
+        TurnAdmissionUnavailableError,
         TurnNotFoundError,
         TurnIdempotencyConflictError,
         RegenerationTargetNotLatestError,
@@ -714,9 +780,11 @@ def retry_turn(
             session_id=resolved_session_id,
             client_turn_id=str(client_turn_id),
             expected_attempt_no=payload.expected_attempt_no,
+            pre_begin_gate=_build_pre_begin_admission_gate(admission),
             pre_provider_gate=_build_pre_provider_admission_gate(admission),
         )
     except (
+        TurnAdmissionUnavailableError,
         TurnNotFoundError,
         TurnAttemptMismatchError,
         TurnStateNotActionableError,

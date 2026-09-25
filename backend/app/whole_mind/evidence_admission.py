@@ -326,6 +326,18 @@ class AdmissionObligationReplay:
 
 
 @dataclass(frozen=True, slots=True)
+class PreparedObligationCursor:
+    created_at_ms: int
+    obligation_id: AdmissionObligationId
+
+    def __post_init__(self) -> None:
+        if type(self.created_at_ms) is not int or self.created_at_ms < 0:
+            raise ValueError("Recovery cursor time must be non-negative.")
+        if type(self.obligation_id) is not AdmissionObligationId:
+            raise TypeError("Recovery cursor requires AdmissionObligationId.")
+
+
+@dataclass(frozen=True, slots=True)
 class CurrentPreparedObligation:
     record: AdmissionObligationRecord
     epoch: AdmissionEpochRecord
@@ -341,6 +353,10 @@ class EvidenceAdmissionNotFoundError(EvidenceAdmissionError):
 
 class EvidenceAdmissionConflictError(EvidenceAdmissionError):
     pass
+
+
+class EvidenceAdmissionRequestConflictError(EvidenceAdmissionConflictError):
+    """The client turn identity was reused with a different request payload."""
 
 
 class EvidenceAdmissionStaleFenceError(EvidenceAdmissionError):

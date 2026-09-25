@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import tempfile
+import copy
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 import uuid
 from pathlib import Path
@@ -11,6 +15,11 @@ from app.db.migrator import initialize_database
 from app.db.repositories import DEFAULT_SESSION_ID
 from app.main import create_app
 from app.turn_service import FixedTurnProvider
+from app.whole_mind.accepted_occurrence_admission import (
+    AcceptedOccurrenceAdmissionCoordinator,
+    PreparedAcceptedOccurrence,
+)
+from app.whole_mind.evidence_admission_repository import EvidenceAdmissionRepository
 from app.whole_mind.durable_activation import (
     DURABLE_ACTIVE_GATE_ENV,
     DURABLE_ACTIVATION_SCHEMA_VERSION,
@@ -20,7 +29,10 @@ from app.whole_mind.durable_activation import (
     _generation_for,
     build_durable_activation_snapshot,
 )
-from app.whole_mind.evidence_admission import EvidenceAdmissionConflictError
+from app.whole_mind.evidence_admission import (
+    AdmissionEpochAuthorization,
+    EvidenceAdmissionConflictError,
+)
 from app.whole_mind.runtime_gate import (
     CHAT_INGRESS_MODE_ENV,
     WholeMindMode,
@@ -264,6 +276,355 @@ class AcceptedOccurrenceProductionTests(unittest.IsolatedAsyncioTestCase):
             pass
 
         self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_off_interval_does_not_promote_interrupted_preparation(self) -> None:
+        body = self.body()
+        active = self.app()
+        with mock.patch(
+            "app.db.message_authority.TurnRepository.begin",
+            side_effect=sqlite3.OperationalError("synthetic stop before begin"),
+        ):
+            status, _ = await self.post(active, body)
+        self.assertEqual(status, 503)
+        self.assertEqual(self.counts(), (0, 1, 0))
+        off = create_app(
+            self.database_path,
+            whole_mind_runtime_gate=build_runtime_gate_snapshot({}),
+        )
+        async with off.router.lifespan_context(off):
+            status, _ = await self.post(off, body)
+        self.assertEqual(status, 201)
+        restarted = self.app()
+        async with restarted.router.lifespan_context(restarted):
+            pass
+        self.assertEqual(self.counts(), (0, 1, 0))
+
+    async def test_submit_replay_settles_without_second_provider_or_messages(self) -> None:
+        provider = RecordingProvider()
+        app = self.app(provider)
+        body = self.body(count=2)
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            status, first = await self.post(app, body)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.counts(), (0, 1, 0))
+        status, replay = await self.post(app, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(first["data"]["turn"], replay["data"]["turn"])
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(self.counts(), (2, 1, 1))
+        connection = connect_database(self.database_path)
+        try:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 3)
+        finally:
+            connection.close()
+
+    async def test_retry_replay_settles_without_second_provider(self) -> None:
+        provider = RecordingProvider(fail=True)
+        app = self.app(provider)
+        body = self.body()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            await self.post(app, body)
+            provider.fail = False
+            status, _ = await request(
+                app, "POST",
+                f"/api/sessions/{self.session_id}/turns/{body['client_turn_id']}/retry",
+                {"expected_attempt_no": 1},
+            )
+            self.assertEqual(status, 200)
+        status, response = await request(
+            app, "POST",
+            f"/api/sessions/{self.session_id}/turns/{body['client_turn_id']}/retry",
+            {"expected_attempt_no": 1},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(response["data"]["replayed"])
+        self.assertEqual(provider.calls, 2)
+        self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_request_payload_conflict_is_409(self) -> None:
+        provider = RecordingProvider()
+        app = self.app(provider)
+        body = self.body()
+        await self.post(app, body)
+        changed = copy.deepcopy(body)
+        changed["mori_messages"][0]["content"] = "different"
+        status, response = await self.post(app, changed)
+        self.assertEqual(status, 409)
+        self.assertEqual(response["error"]["code"], "TURN_IDEMPOTENCY_CONFLICT")
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_supersession_between_prepare_and_begin_rejects_home_write(self) -> None:
+        original = AcceptedOccurrenceAdmissionCoordinator.prepare_submit
+
+        def supersede(coordinator, **kwargs):
+            prepared = original(coordinator, **kwargs)
+            fence = prepared.epoch_fence
+            EvidenceAdmissionRepository(coordinator.connection).create_or_replay_epoch(
+                authorization=AdmissionEpochAuthorization(
+                    subject_id=fence.subject_id,
+                    source_scope=fence.source_scope,
+                    covered_session_id=fence.covered_session_id,
+                    runtime_configuration_generation=fence.runtime_configuration_generation,
+                ),
+                admission_epoch_key="synthetic-successor",
+                expected_current_fence=fence,
+            )
+            return prepared
+
+        provider = RecordingProvider()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "prepare_submit", supersede):
+            status, response = await self.post(self.app(provider), self.body())
+        self.assertEqual(status, 503)
+        self.assertEqual(response["error"]["code"], "WHOLE_MIND_ADMISSION_UNAVAILABLE")
+        self.assertEqual(provider.calls, 0)
+        connection = connect_database(self.database_path)
+        try:
+            for table in ("turns", "messages", "mind_raw_evidence"):
+                self.assertEqual(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+        finally:
+            connection.close()
+
+    def coordinator(self, connection, app):
+        return AcceptedOccurrenceAdmissionCoordinator(
+            connection,
+            runtime_gate_generation=app.state.whole_mind_runtime_gate.generation,
+            durable_activation_generation=app.state.whole_mind_durable_activation.generation,
+        )
+
+    async def test_recovery_page_advances_past_unresolved_prefix(self) -> None:
+        app = self.app()
+        connection = connect_database(self.database_path)
+        try:
+            coordinator = self.coordinator(connection, app)
+            for _ in range(101):
+                coordinator.prepare_submit(
+                    session_id=uuid.UUID(self.session_id),
+                    client_turn_id=uuid.uuid4(), request_hash="a" * 64,
+                    expected_mori_message_count=1,
+                )
+            connection.execute(
+                "UPDATE mind_evidence_admission_obligations SET created_at_ms = 0, head_updated_at_ms = 0"
+            )
+            with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+                await self.post(app, self.body())
+            first = coordinator.recover_matching_prepared(limit=100)
+            self.assertEqual(self.counts(), (0, 102, 0))
+            self.assertIsNotNone(first.next_cursor)
+            second = coordinator.recover_matching_prepared(limit=100, after=first.next_cursor)
+            self.assertEqual(len(second.settled), 1)
+            self.assertIsNone(second.next_cursor)
+            self.assertEqual(self.counts(), (1, 102, 1))
+        finally:
+            connection.close()
+
+    async def test_recovery_isolates_one_settlement_failure(self) -> None:
+        app = self.app()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            await self.post(app, self.body())
+            await self.post(app, self.body())
+        connection = connect_database(self.database_path)
+        try:
+            first = EvidenceAdmissionRepository(connection).list_prepared()[0].id
+            original = AcceptedOccurrenceAdmissionCoordinator.settle
+
+            def fail_one(coordinator, prepared):
+                if prepared.obligation_id == first:
+                    raise EvidenceAdmissionConflictError("synthetic item failure")
+                return original(coordinator, prepared)
+
+            with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle", fail_one):
+                result = self.coordinator(connection, app).recover_matching_prepared()
+            self.assertEqual(result.failed, (first,))
+            self.assertEqual(len(result.settled), 1)
+            self.assertEqual(self.counts(), (1, 2, 1))
+        finally:
+            connection.close()
+
+    async def test_replay_settlement_failure_keeps_completed_home_result(self) -> None:
+        provider = RecordingProvider()
+        app = self.app(provider)
+        body = self.body()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            _, first = await self.post(app, body)
+        with mock.patch.object(
+            AcceptedOccurrenceAdmissionCoordinator, "settle",
+            side_effect=EvidenceAdmissionConflictError("synthetic settlement failure"),
+        ):
+            status, replay = await self.post(app, body)
+        self.assertEqual(status, 503)
+        self.assertEqual(replay["error"]["code"], "WHOLE_MIND_ADMISSION_UNAVAILABLE")
+        lookup_status, replay = await request(
+            app, "GET", f"/api/sessions/{self.session_id}/turns/{body['client_turn_id']}"
+        )
+        self.assertEqual(lookup_status, 200)
+        self.assertFalse(replay["data"]["recovery_required"])
+        self.assertEqual(replay["data"]["turn"], first["data"]["turn"])
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(self.counts(), (0, 1, 0))
+
+    async def test_shadow_and_blocked_startup_fence_old_episode(self) -> None:
+        for mode, ready in (("shadow", True), ("active", False)):
+            with self.subTest(mode=mode):
+                active = self.app()
+                body = self.body()
+                with mock.patch("app.db.message_authority.TurnRepository.begin", side_effect=sqlite3.OperationalError("stop")):
+                    self.assertEqual((await self.post(active, body))[0], 503)
+                old_fence = active.state.whole_mind_epoch_fence
+                disabled = self.app(durable_ready=ready) if mode == "active" else create_app(
+                    self.database_path,
+                    whole_mind_runtime_gate=build_runtime_gate_snapshot({CHAT_INGRESS_MODE_ENV: mode}),
+                )
+                async with disabled.router.lifespan_context(disabled):
+                    if mode == "shadow":
+                        self.assertEqual((await self.post(disabled, body))[0], 201)
+                # Revocation survives a second disabled startup and does not read
+                # source content or resolve Subject authority.
+                with mock.patch("app.whole_mind.identity.SubjectIdentityRepository.resolve_silas", side_effect=AssertionError("disabled Subject read")):
+                    async with disabled.router.lifespan_context(disabled):
+                        pass
+                self.assertEqual((await self.post(active, self.body()))[0], 503)
+                restarted = self.app()
+                async with restarted.router.lifespan_context(restarted):
+                    self.assertNotEqual(old_fence.epoch_id, restarted.state.whole_mind_epoch_fence.epoch_id)
+                    self.assertEqual(old_fence.runtime_configuration_generation, restarted.state.whole_mind_epoch_fence.runtime_configuration_generation)
+                self.assertEqual(self.counts()[0], 0)
+
+    async def test_same_episode_restart_preserves_pre_begin_obligation(self) -> None:
+        active = self.app()
+        body = self.body()
+        with mock.patch("app.db.message_authority.TurnRepository.begin", side_effect=sqlite3.OperationalError("stop")):
+            self.assertEqual((await self.post(active, body))[0], 503)
+        old_fence = active.state.whole_mind_epoch_fence
+        restarted = self.app()
+        async with restarted.router.lifespan_context(restarted):
+            self.assertEqual(old_fence, restarted.state.whole_mind_epoch_fence)
+            self.assertEqual((await self.post(restarted, body))[0], 201)
+        self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_historical_settlement_replays_after_disabled_epoch(self) -> None:
+        active = self.app()
+        body = self.body()
+        _, original = await self.post(active, body)
+        off = create_app(self.database_path, whole_mind_runtime_gate=build_runtime_gate_snapshot({}))
+        async with off.router.lifespan_context(off):
+            pass
+        provider = RecordingProvider()
+        restarted = self.app(provider)
+        async with restarted.router.lifespan_context(restarted):
+            status, replay = await self.post(restarted, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(original["data"]["turn"], replay["data"]["turn"])
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_disablement_between_prepare_and_begin_rejects_home_write(self) -> None:
+        original = AcceptedOccurrenceAdmissionCoordinator.prepare_submit
+
+        def disable(coordinator, **kwargs):
+            prepared = original(coordinator, **kwargs)
+            EvidenceAdmissionRepository(coordinator.connection).disable_current_epochs(reason="off")
+            return prepared
+
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "prepare_submit", disable):
+            status, _ = await self.post(self.app(), self.body())
+        self.assertEqual(status, 503)
+        self.assertEqual(self.counts(), (0, 1, 0))
+        connection = connect_database(self.database_path)
+        try:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM turns").fetchone()[0], 0)
+        finally:
+            connection.close()
+
+    async def test_failed_disablement_stops_startup_before_acceptance(self) -> None:
+        await self.post(self.app(), self.body())
+        off = create_app(self.database_path, whole_mind_runtime_gate=build_runtime_gate_snapshot({}))
+        with mock.patch.object(EvidenceAdmissionRepository, "disable_current_epochs", side_effect=sqlite3.OperationalError("revocation unavailable")):
+            with self.assertRaises(sqlite3.OperationalError):
+                async with off.router.lifespan_context(off):
+                    self.fail("Startup must not yield before revocation commits.")
+
+    async def test_pending_submit_replay_settles_without_dispatch(self) -> None:
+        provider = RecordingProvider()
+        app = self.app(provider)
+        body = self.body()
+        with mock.patch("app.turn_service.TurnOrchestrator._execute", side_effect=sqlite3.OperationalError("stop after begin")):
+            self.assertEqual((await self.post(app, body))[0], 503)
+        status, replay = await self.post(app, body)
+        self.assertEqual(status, 202)
+        self.assertEqual(replay["data"]["turn"]["status"], "pending")
+        self.assertTrue(replay["data"]["recovery_required"])
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(self.counts(), (1, 1, 1))
+
+    async def test_regenerate_and_its_retry_are_outside_blocked_admission(self) -> None:
+        off = create_app(self.database_path, whole_mind_runtime_gate=build_runtime_gate_snapshot({}))
+        _, submitted = await self.post(off, self.body())
+        target = submitted["data"]["silas_messages"][-1]
+        body = {
+            "client_turn_id": str(uuid.uuid4()), "kind": "regenerate",
+            "mori_messages": [], "regenerate_from_message_id": target["id"],
+            "expected_message_version": target["version"],
+        }
+        provider = RecordingProvider(fail=True)
+        app = self.app(provider, durable_ready=False)
+        status, failed = await self.post(app, body)
+        self.assertEqual(status, 201)
+        self.assertEqual(failed["data"]["turn"]["error_code"], "PROVIDER_UNAVAILABLE")
+        provider.fail = False
+        status, retried = await request(
+            app, "POST", f"/api/sessions/{self.session_id}/turns/{body['client_turn_id']}/retry",
+            {"expected_attempt_no": 1},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(retried["data"]["turn"]["status"], "completed")
+        self.assertEqual(self.counts(), (0, 0, 0))
+
+    async def test_concurrent_settlement_converges_on_same_evidence(self) -> None:
+        app = self.app()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            await self.post(app, self.body(count=2))
+        connection = connect_database(self.database_path)
+        try:
+            obligation = EvidenceAdmissionRepository(connection).list_prepared()[0]
+            epoch = EvidenceAdmissionRepository(connection).get_epoch(obligation.epoch_id)
+            prepared = PreparedAcceptedOccurrence(obligation.id, epoch.fence(), obligation.subject_id)
+        finally:
+            connection.close()
+        barrier = threading.Barrier(2)
+
+        def settle(_):
+            connection = connect_database(self.database_path)
+            try:
+                barrier.wait(timeout=10)
+                return tuple(record.id for record in self.coordinator(connection, app).settle(prepared))
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first, second = executor.map(settle, range(2))
+        self.assertEqual(first, second)
+        self.assertEqual(self.counts(), (2, 1, 1))
+
+    async def test_provider_runs_after_home_transaction_commits(self) -> None:
+        provider = RecordingProvider()
+        original = provider.generate
+
+        def check(context, *, kind):
+            connection = connect_database(self.database_path, timeout_seconds=0.1)
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM messages WHERE role = 'mori'").fetchone()[0], 1)
+                connection.rollback()
+            finally:
+                connection.close()
+            return original(context, kind=kind)
+
+        provider.generate = check
+        status, response = await self.post(self.app(provider), self.body())
+        self.assertEqual(status, 201)
+        self.assertEqual(response["data"]["turn"]["status"], "completed")
+        self.assertEqual(provider.calls, 1)
 
 
 if __name__ == "__main__":
