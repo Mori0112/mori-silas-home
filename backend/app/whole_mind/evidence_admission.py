@@ -327,14 +327,13 @@ class AdmissionObligationReplay:
 
 @dataclass(frozen=True, slots=True)
 class PreparedObligationCursor:
-    created_at_ms: int
-    obligation_id: AdmissionObligationId
+    """Ephemeral SQLite scan position, never canonical identity or authority."""
+
+    rowid: int
 
     def __post_init__(self) -> None:
-        if type(self.created_at_ms) is not int or self.created_at_ms < 0:
-            raise ValueError("Recovery cursor time must be non-negative.")
-        if type(self.obligation_id) is not AdmissionObligationId:
-            raise TypeError("Recovery cursor requires AdmissionObligationId.")
+        if type(self.rowid) is not int or not -(2**63) <= self.rowid < 2**63:
+            raise ValueError("Recovery cursor requires a SQLite row position.")
 
 
 @dataclass(frozen=True, slots=True)

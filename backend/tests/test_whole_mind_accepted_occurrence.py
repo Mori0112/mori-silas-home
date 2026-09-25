@@ -727,6 +727,191 @@ class AcceptedOccurrenceProductionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post(restarted, self.body()))[0], 201)
         self.assertEqual(self.counts(), (2, 2, 2))
 
+    async def seed_poisoned_recovery_page(self, app, *, corrupt_time=False, prefix=1):
+        """Full migrated disposable DB; keep CHECK/FK enforcement enabled."""
+        connection = connect_database(self.database_path)
+        try:
+            coordinator = self.coordinator(connection, app)
+            ids = []
+            for _ in range(prefix):
+                prepared = coordinator.prepare_submit(
+                    session_id=uuid.UUID(self.session_id),
+                    client_turn_id=uuid.uuid4(), request_hash="a" * 64,
+                    expected_mori_message_count=1,
+                )
+                ids.append(prepared.obligation_id.to_database())
+            connection.execute(
+                "UPDATE mind_evidence_admission_obligations SET created_at_ms = 0, head_updated_at_ms = 0"
+            )
+            body = self.body()
+            with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+                self.assertEqual((await self.post(app, body))[0], 201)
+            # Corrupt the final prefix row, including the page boundary case.
+            bad_id = ids[-1]
+            if corrupt_time:
+                connection.execute(
+                    "UPDATE mind_evidence_admission_obligations "
+                    "SET created_at_ms = 1.5, head_updated_at_ms = 2 WHERE id = ?",
+                    (bad_id,),
+                )
+            else:
+                connection.execute(
+                    "UPDATE mind_evidence_admission_obligations SET id = ? WHERE id = ?",
+                    ("z" * 36, bad_id),
+                )
+                bad_id = "z" * 36
+            self.assertEqual(connection.execute("PRAGMA ignore_check_constraints").fetchone()[0], 0)
+            self.assertEqual(connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            bad_row = tuple(connection.execute(
+                "SELECT * FROM mind_evidence_admission_obligations WHERE id = ?", (bad_id,),
+            ).fetchone())
+            return body, bad_id, bad_row
+        finally:
+            connection.close()
+
+    def assert_poisoned_obligation_unchanged(self, bad_id, expected_row):
+        connection = connect_database(self.database_path)
+        try:
+            row = connection.execute(
+                "SELECT * FROM mind_evidence_admission_obligations WHERE id = ?", (bad_id,),
+            ).fetchone()
+            self.assertEqual(tuple(row), expected_row)
+            self.assertEqual(row["state"], "prepared")
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM mind_evidence_admission_home_acceptances WHERE obligation_id = ?",
+                (bad_id,),
+            ).fetchone()[0], 0)
+        finally:
+            connection.close()
+
+    async def test_recovery_isolates_malformed_uuid_before_valid_bound_obligation(self):
+        provider = RecordingProvider()
+        app = self.app(provider)
+        _, bad_id, bad_row = await self.seed_poisoned_recovery_page(app)
+        connection = connect_database(self.database_path)
+        try:
+            with self.assertLogs("app.whole_mind.accepted_occurrence_admission", level="WARNING"):
+                page = self.coordinator(connection, app).recover_matching_prepared()
+            self.assertEqual(len(page.decode_failed), 1)
+            self.assertEqual(page.failed, ())
+            self.assertEqual(len(page.settled), 1)
+            self.assertEqual(self.counts(), (1, 2, 1))
+            self.assertEqual(provider.calls, 1)
+            self.assert_poisoned_obligation_unchanged(bad_id, bad_row)
+        finally:
+            connection.close()
+
+    async def test_recovery_isolates_noninteger_stored_time_without_coercion(self):
+        provider = RecordingProvider()
+        app = self.app(provider)
+        _, bad_id, bad_row = await self.seed_poisoned_recovery_page(app, corrupt_time=True)
+        connection = connect_database(self.database_path)
+        try:
+            page = self.coordinator(connection, app).recover_matching_prepared()
+            self.assertEqual(len(page.decode_failed), 1)
+            self.assertEqual(len(page.settled), 1)
+            self.assertEqual(self.counts(), (1, 2, 1))
+            self.assertEqual(provider.calls, 1)
+            self.assert_poisoned_obligation_unchanged(bad_id, bad_row)
+        finally:
+            connection.close()
+
+    async def test_recovery_cursor_crosses_poisoned_page_boundary_with_100_item_cap(self):
+        await self.assert_recovery_crosses_poisoned_boundary(corrupt_time=False)
+
+    async def test_recovery_cursor_crosses_noninteger_time_at_page_boundary(self):
+        await self.assert_recovery_crosses_poisoned_boundary(corrupt_time=True)
+
+    async def assert_recovery_crosses_poisoned_boundary(self, *, corrupt_time):
+        provider = RecordingProvider()
+        app = self.app(provider)
+        _, bad_id, bad_row = await self.seed_poisoned_recovery_page(
+            app, prefix=100, corrupt_time=corrupt_time,
+        )
+        sizes = []
+        original = EvidenceAdmissionRepository.prepared_recovery_candidates
+
+        def record_page(repository, **kwargs):
+            candidates = original(repository, **kwargs)
+            sizes.append(len(candidates))
+            return candidates
+
+        connection = connect_database(self.database_path)
+        try:
+            coordinator = self.coordinator(connection, app)
+            with mock.patch.object(EvidenceAdmissionRepository, "prepared_recovery_candidates", record_page):
+                first = coordinator.recover_matching_prepared()
+                self.assertEqual(first.settled, ())
+                self.assertEqual(len(first.decode_failed), 1)
+                self.assertIsNotNone(first.next_cursor)
+                second = coordinator.recover_matching_prepared(after=first.next_cursor)
+            self.assertEqual(sizes, [100, 1])
+            self.assertEqual(len(second.settled), 1)
+            self.assertIsNone(second.next_cursor)
+            self.assertEqual(self.counts(), (1, 101, 1))
+            self.assertEqual(provider.calls, 1)
+            with self.assertRaises(ValueError):
+                coordinator.recover_matching_prepared(limit=101)
+            self.assert_poisoned_obligation_unchanged(bad_id, bad_row)
+        finally:
+            connection.close()
+
+    async def test_active_startup_isolates_bad_uuid_and_replay_does_not_regenerate(self):
+        original_provider = RecordingProvider()
+        body, bad_id, bad_row = await self.seed_poisoned_recovery_page(self.app(original_provider))
+        provider = RecordingProvider()
+        restarted = self.app(provider)
+        async with restarted.router.lifespan_context(restarted):
+            self.assertEqual(self.counts(), (1, 2, 1))
+            self.assertEqual(provider.calls, 0)
+            status, replay = await self.post(restarted, body)
+            self.assertEqual(status, 200)
+            self.assertTrue(replay["data"]["replayed"])
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(original_provider.calls, 1)
+        self.assertEqual(self.counts(), (1, 2, 1))
+        self.assert_poisoned_obligation_unchanged(bad_id, bad_row)
+
+    async def test_active_ingress_isolates_bad_time_before_accepting_its_own_message(self):
+        provider = RecordingProvider()
+        app = self.app(provider)
+        _, bad_id, bad_row = await self.seed_poisoned_recovery_page(app, corrupt_time=True)
+        status, response = await self.post(app, self.body())
+        self.assertEqual(status, 201)
+        self.assertEqual(response["data"]["turn"]["status"], "completed")
+        self.assertEqual(self.counts(), (2, 3, 2))
+        self.assertEqual(provider.calls, 2)
+        self.assert_poisoned_obligation_unchanged(bad_id, bad_row)
+
+    async def test_bad_candidate_does_not_prevent_transient_failure_retry_next_sweep(self):
+        _, bad_id, bad_row = await self.seed_poisoned_recovery_page(self.app())
+        provider = RecordingProvider()
+        restarted = self.app(provider)
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle", side_effect=EvidenceAdmissionConflictError("temporary failure")):
+            async with restarted.router.lifespan_context(restarted):
+                pass
+        self.assertEqual(self.counts(), (0, 2, 0))
+        self.assertIsNone(restarted.state.whole_mind_recovery_cursor)
+        self.assertEqual((await self.post(restarted, self.body()))[0], 201)
+        self.assertEqual(self.counts(), (2, 3, 2))
+        self.assertEqual(provider.calls, 1)
+        self.assert_poisoned_obligation_unchanged(bad_id, bad_row)
+
+    async def test_recovery_page_query_failure_remains_global(self):
+        connection = connect_database(self.database_path)
+        try:
+            coordinator = self.coordinator(connection, self.app())
+            with mock.patch.object(
+                EvidenceAdmissionRepository, "prepared_recovery_candidates",
+                side_effect=sqlite3.DatabaseError("page query unavailable"),
+            ):
+                with self.assertRaises(sqlite3.DatabaseError):
+                    coordinator.recover_matching_prepared()
+            self.assertEqual(self.counts(), (0, 0, 0))
+        finally:
+            connection.close()
+
 
 if __name__ == "__main__":
     unittest.main()

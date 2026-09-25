@@ -102,6 +102,15 @@ The existence of a route, class, schema, table, helper, or unit test is not enou
 
 ### F1-3B startup revocation carve-out (authorized 2026-09-25)
 
+Off is an engineering mode for development/testing, maintenance, fault isolation
+or rollback, not a routine mechanism for periodically "turning Mind off" during
+normal life together. After Move-in, accepted and enabled capabilities normally
+continue under their normal configuration; a same-mode server restart uses
+existing recovery and is not disablement. No everyday "turn Mind off" button for
+Mori is added. Per-capability/per-ingress gates remain independent: this does not
+require unimplemented, unaccepted or unneeded capabilities to be Active, and
+does not introduce a global one-click switch.
+
 Entering Off, Shadow, or blocked durable admission at the immutable startup
 boundary may perform exactly one control-plane operation: append an immutable
 disablement marker to already-existing admission epochs. The A2 admission owner

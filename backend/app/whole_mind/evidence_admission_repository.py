@@ -728,28 +728,42 @@ class EvidenceAdmissionRepository:
         limit: int = 100,
         after: PreparedObligationCursor | None = None,
     ) -> tuple[PreparedObligationCursor, ...]:
-        if type(limit) is not int or not 1 <= limit <= 1_000:
-            raise ValueError("limit must be between 1 and 1000.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Recovery limit must be between 1 and 100.")
         if after is not None and type(after) is not PreparedObligationCursor:
             raise TypeError("Recovery requires a typed continuation cursor.")
         rows = self.connection.execute(
             """
-            SELECT id, created_at_ms FROM mind_evidence_admission_obligations
-            WHERE state = 'prepared' AND (created_at_ms, id) > (?, ?)
-            ORDER BY created_at_ms ASC, id ASC LIMIT ?
+            SELECT rowid AS scan_rowid FROM mind_evidence_admission_obligations
+            WHERE state = 'prepared' AND (? IS NULL OR rowid > ?)
+            ORDER BY rowid ASC LIMIT ?
             """,
             (
-                -1 if after is None else after.created_at_ms,
-                "" if after is None else after.obligation_id.to_database(),
+                None if after is None else after.rowid,
+                None if after is None else after.rowid,
                 limit,
             ),
         ).fetchall()
-        return tuple(
-            PreparedObligationCursor(
-                row["created_at_ms"], AdmissionObligationId.from_database(row["id"])
-            )
-            for row in rows
-        )
+        # Do not decode canonical fields while constructing the page: a bad
+        # UUID/time must not prevent reaching later rows. This cursor lives only
+        # within local sweeps; it is not a durable checkpoint or an owner ID.
+        try:
+            return tuple(PreparedObligationCursor(row["scan_rowid"]) for row in rows)
+        except (TypeError, ValueError) as error:
+            raise EvidenceAdmissionInvariantError("Recovery scan position is invalid.") from error
+
+    def prepared_recovery_obligation(
+        self, cursor: PreparedObligationCursor,
+    ) -> AdmissionObligationRecord | None:
+        if type(cursor) is not PreparedObligationCursor:
+            raise TypeError("Recovery requires a typed scan position.")
+        row = self.connection.execute(
+            "SELECT * FROM mind_evidence_admission_obligations WHERE rowid = ? AND state = 'prepared'",
+            (cursor.rowid,),
+        ).fetchone()
+        # A concurrent settlement may have removed this row from the pending set.
+        # All canonical identity/version/time checks still run before authority.
+        return None if row is None else self._obligation_from_row(row)
 
     def _capture_validated_watermark(
         self,

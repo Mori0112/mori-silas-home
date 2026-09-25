@@ -45,6 +45,7 @@ class PreparedRecoveryPage:
     settled: tuple[AdmissionObligationId, ...]
     failed: tuple[AdmissionObligationId, ...]
     next_cursor: PreparedObligationCursor | None
+    decode_failed: tuple[PreparedObligationCursor, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,10 +322,14 @@ class AcceptedOccurrenceAdmissionCoordinator:
         fence = self.activate_epoch()
         settled: list[AdmissionObligationId] = []
         failed: list[AdmissionObligationId] = []
+        decode_failed: list[PreparedObligationCursor] = []
         candidates = repository.prepared_recovery_candidates(limit=limit, after=after)
         for cursor in candidates:
+            obligation = None
             try:
-                obligation = repository.get_obligation(cursor.obligation_id)
+                obligation = repository.prepared_recovery_obligation(cursor)
+                if obligation is None:
+                    continue
                 epoch = repository.get_epoch(obligation.epoch_id)
                 if epoch.id != fence.epoch_id or epoch.runtime_configuration_generation != self.generation:
                     continue
@@ -339,9 +344,17 @@ class AcceptedOccurrenceAdmissionCoordinator:
                 self.settle(prepared)
                 settled.append(obligation.id)
             except (EvidenceAdmissionError, sqlite3.DatabaseError):
-                failed.append(cursor.obligation_id)
-                logger.warning("Whole Mind prepared recovery item remained unresolved.")
+                if obligation is None:
+                    decode_failed.append(cursor)
+                    logger.warning(
+                        "Whole Mind prepared recovery candidate could not be decoded (scan_rowid=%s).",
+                        cursor.rowid,
+                    )
+                else:
+                    failed.append(obligation.id)
+                    logger.warning("Whole Mind prepared recovery item remained unresolved.")
         return PreparedRecoveryPage(
             tuple(settled), tuple(failed),
             candidates[-1] if len(candidates) == limit else None,
+            tuple(decode_failed),
         )
