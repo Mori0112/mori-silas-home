@@ -348,16 +348,15 @@ def _active_admission_coordinator(request: Request, connection: sqlite3.Connecti
 
 
 def _continue_admission_recovery(request: Request, coordinator: AcceptedOccurrenceAdmissionCoordinator) -> None:
-    # Startup does one bounded page. Subsequent Active ingress continues it;
-    # a partial/failed item cannot pin the sweep to the same first 100 rows.
+    # Each Active ingress does at most one page. End-of-sweep None starts a
+    # new sweep on the next ingress, retrying failures without pinning progress.
     state = request.app.state
     if not state.whole_mind_admission_lock.acquire(blocking=False):
         return
     try:
         cursor = state.whole_mind_recovery_cursor
-        if cursor is not None:
-            page = coordinator.recover_matching_prepared(after=cursor)
-            state.whole_mind_recovery_cursor = page.next_cursor
+        page = coordinator.recover_matching_prepared(after=cursor)
+        state.whole_mind_recovery_cursor = page.next_cursor
     except (EvidenceAdmissionError, sqlite3.DatabaseError):
         logger.warning("Whole Mind recovery continuation remained unresolved.")
     finally:

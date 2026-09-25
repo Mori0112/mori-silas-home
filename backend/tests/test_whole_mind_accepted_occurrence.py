@@ -714,6 +714,19 @@ class AcceptedOccurrenceProductionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.counts(), (1, 1, 1))
         self.assertEqual(provider.calls, 0)
 
+    async def test_active_ingress_retries_failed_recovery_after_sweep_end(self) -> None:
+        app = self.app()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle"):
+            await self.post(app, self.body())
+        restarted = self.app()
+        with mock.patch.object(AcceptedOccurrenceAdmissionCoordinator, "settle", side_effect=EvidenceAdmissionConflictError("temporary failure")):
+            async with restarted.router.lifespan_context(restarted):
+                pass
+        self.assertEqual(self.counts(), (0, 1, 0))
+        self.assertIsNone(restarted.state.whole_mind_recovery_cursor)
+        self.assertEqual((await self.post(restarted, self.body()))[0], 201)
+        self.assertEqual(self.counts(), (2, 2, 2))
+
 
 if __name__ == "__main__":
     unittest.main()
