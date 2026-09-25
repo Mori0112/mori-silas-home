@@ -1,1 +1,2 @@
 backend/recovery-tools.lock.json text eol=lf
+backend/app/db/migrations/0009_evidence_source_lineage.sql text eol=lf

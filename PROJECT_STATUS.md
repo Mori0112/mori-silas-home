@@ -1,6 +1,6 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-25
+> 最后更新：2026-09-26
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -34,7 +34,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
-3. 下一施工包为 **F1-4｜Validity Lineage + Dependency + Cause Integrity**，当前尚未开始；其后冻结顺序为 **F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
+3. **F1-4｜Validity Lineage + Dependency + Cause Integrity** 仅第一小包“来源沿革”已在独立分支实现与测试，NOT APPROVED，待独立终审；Dependency 和 CauseReceipt 未启动，F1-4 未完成。记录见 [F1-4 来源沿革审查材料](docs/whole-mind/F1_4_SOURCE_LINEAGE_REVIEW.md)。其后冻结顺序仍为 **F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
 4. 旧 `localStorage` 记录导入与附件能力继续后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 Raw Evidence、provenance 与 canonical identity 边界。
 5. 在 F1 稳定推进后定义明确的 `Move-in Gate`：优先形成安全、可恢复、具备必要基础能力的可入住 Home/Mind，而不是等待 F1–F6 与全部产品愿望完成后再首次迁入日常使用。
 
@@ -46,6 +46,8 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 
 ## 最近完成
 
+- 2026-09-26（R1 补修）：来源沿革只修 REPLACE 不可变边界，覆盖三业务唯一键及独立复核发现的隐式 rowid；定向 153/153、迁移 49/49、恢复 19/19 和新 checksum 检出验证通过。旧 620/620 不代表本修补全量结果；未重跑全量／前端。未推送、PR、合并或启用正式 Active，第二包未开始；NOT APPROVED、F1-4 未完成。详见 `docs/whole-mind/F1_4_SOURCE_LINEAGE_R1_REVIEW.md`。
+- 2026-09-26：F1-4 第一小包来源沿革在独立分支实现，定向 151 项、迁移 49 项、完整后端 620 项及最终恢复 19 项通过；独立只读代理发现的历史读快照 P2 已修复复核。新 0009 固定 LF 检出并验证 checksum；未改旧迁移。未 push／开 PR／合并，未启用生产，状态仍 NOT APPROVED；第一小包待独立代码审查，F1-4 未完成。
 - 2026-07-27：完成首次完整代码审查，本地页面与两个初始 API 连通。
 - 2026-07-28：代码安全进入 GitHub 私有仓库，并从远程独立恢复全部受控文件。
 - 2026-07-28：固定前后端依赖，统一 API 成功/错误外壳，增加 3 条后端 API 契约测试。
@@ -94,7 +96,7 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 
 - 阶段 0–2B-3B 已完成；服务端是正式消息、turn、版本、分页、动作与搜索权威。
 - Whole Mind F0、F1-1、F1-2、F1-3A1、F1-3A2 与 F1-3B 已完成；F1-3B 将 accepted Mori `text/link` occurrence 接入 canonical Home `/turns` 路径，但 production Active Raw Evidence admission 仍被 Move-in Gate 阻断。
-- Stage 2D 当前保持 INCOMPLETE，D-1C 已延后到 Move-in Gate；下一施工包为 F1-4 Validity Lineage + Dependency + Cause Integrity，当前尚未开始。
+- Stage 2D 当前保持 INCOMPLETE，D-1C 已延后到 Move-in Gate；F1-4 仅第一小包来源沿革待独立终审，不能视为 F1-4 完成。Production Active blocked；无生产编辑/分支 authority，新来源变化仍仅受控适配验证。
 - Home 产品功能流水线继续停靠；当前优先完成可入住 Mind/Home 的承重基础，而不是恢复旧 2C 线性流水线。
 - 旧 Stage 3 线不恢复；Move-in Gate、2D durable-state hard gate 和既有施工／资源治理继续有效。
 - 旧数据导入、附件、真实模型、生产部署、认证、主动消息与推送均未开始。
@@ -216,6 +218,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 | 2026-09-14 | F1-3A1 final acceptance | Raw Evidence／Validity authoritative SQLite substrate、并发／恢复与 independent code review 通过；PR #21 merged |
 | 2026-09-15 | F1-3A2 final acceptance | Admission epoch／obligation、A1/A2 atomic settlement、process crash/restart 与 foundation red-team remediation 通过；PR #22 merged |
 | 2026-09-25 | F1-3B final acceptance | targeted 276/276；backend 587/587；frontend 130/130；Vite build／Python compile／diff check 通过；R1/R2 independent review 无剩余 actionable finding；production Active remains blocked |
+| 2026-09-26 | F1-4 第一小包来源沿革（未批准） | targeted 151/151；migration 49/49；backend 620/620（一次）；最终 recovery 19/19；新检出 checksum／117 文件字节一致性通过；前端未变不重复构建；完整证据与审查限制见本包记录 |
 
 ## 已确定的原则
 
@@ -314,7 +317,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 ### Whole Mind｜当前施工主线
 
 - F0：Implementation Contract（已完成，PR #17）
-- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2、F1-3B 已完成；下一包 F1-4 尚未开始，Stage 2D 的 D-1C 延后到 Move-in Gate）
+- F1：Reality + Subjective Runtime（施工中；F1-1、F1-2、F1-3A1、F1-3A2、F1-3B 已完成；F1-4 仅第一小包来源沿革待独立终审，F1-4 未完成；Stage 2D 的 D-1C 延后到 Move-in Gate）
 - F2：Memory + Recall + Current Context
 - F3：Current Cognition / Motivation
 - F4：Self / Person / Relationship + maturation

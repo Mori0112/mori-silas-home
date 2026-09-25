@@ -106,6 +106,45 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.receipt.is_file())
         self.assertNotIn(b"controlled recovery evidence", self.artifact.read_bytes())
 
+    def test_source_lineage_survives_real_encrypted_restore_and_old_gate(self) -> None:
+        from source_lineage_test_support import create_pair, change_for, approval, ControlledSourceChangeAuthority
+        from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+        from app.whole_mind.raw_evidence import RawEvidenceNotCurrentError
+
+        self.database = self.root / "lineage.sqlite3"
+        original, replacement = create_pair(self.database)
+        change = change_for(original, replacement)
+        connection = connect_database(self.database)
+        try:
+            record = RawEvidenceRepository(connection,
+                source_change_authority=ControlledSourceChangeAuthority(approval(change))).record_source_change(change)
+        finally:
+            connection.close()
+        backup = self.backup()
+        target = self.root / "lineage-restored.sqlite3"
+        restored = self.restore(target)
+        self.assertEqual(backup.audit, restored.audit)
+        self.assertEqual(restored.audit.counts["whole_mind_source_lineage"], 1)
+        connection = connect_database(target)
+        try:
+            repo = RawEvidenceRepository(connection)
+            # Restored schema retains the INSERT guard even on the default
+            # connection where REPLACE's implicit delete bypasses DELETE triggers.
+            self.assertEqual(connection.execute("PRAGMA recursive_triggers").fetchone()[0], 0)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "Source lineage is immutable"):
+                connection.execute("INSERT OR REPLACE INTO mind_evidence_source_lineage "
+                                   "SELECT * FROM mind_evidence_source_lineage")
+            for alias in ("rowid", "_rowid_", "oid"):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "no such column: " + alias):
+                    connection.execute(f"SELECT {alias} FROM mind_evidence_source_lineage")
+            self.assertEqual(repo.source_lineage_history(original.id), (record,))
+            self.assertEqual(repo.get_by_id(original.id).source_fingerprint, original.source_fingerprint)
+            with self.assertRaises(RawEvidenceNotCurrentError):
+                repo.require_current_use(original.id)
+            self.assertEqual(repo.require_current_use(replacement.id), replacement)
+        finally:
+            connection.close()
+
     async def test_restored_database_passes_real_application_lifespan_startup(self) -> None:
         self.backup()
         target = self.root / "startup.sqlite3"
