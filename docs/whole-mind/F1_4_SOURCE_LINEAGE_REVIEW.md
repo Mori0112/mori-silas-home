@@ -1,6 +1,6 @@
 # F1-4 第一小包：来源沿革施工与审查记录
 
-状态：第一小包待独立代码审查；F1-4 未完成；production Active blocked。
+状态：NOT APPROVED；第一小包待独立代码审查；F1-4 未完成；production Active blocked。
 
 ## 基线与计划
 
@@ -71,3 +71,21 @@ B2、5GB、VM 或 U 盘演练。无 push、PR 或合并。
 - 完整命令/环境见本工位 `outputs/REPRODUCE.ps1`。恢复 targeted 需要已提交
   且 clean 的真实 runtime revision；后端 full 只在定向与复核收敛后运行。
 - 施工中；最终测试、被测提交、HEAD 差异及独立审查结论待补。
+
+## 独立审查过程
+
+经用户明确授权，使用一个只读独立代理，未让它改代码/提交或访问私人数据。
+初审 `76ba1bd7ae41a41d8bca8effe09195b8b5a08818` 及随后模式测试增量，发现
+P2：历史 getter 的基础 head 与沿革 history 没有共用快照，可能返回矛盾
+版本或把并发提交误报为损坏。接受此 finding；新增双连接屏障测试，在五个
+读入口取得基础数据后令另一连接完成提交，原实现稳定失败（3 failures、
+2 errors），日志 `outputs/review-P2-red.log`。
+
+修复只为 owner 历史读取增加共享 deferred read snapshot，复用已有事务，
+不提交/回滚调用者事务；最终接受仍用原 IMMEDIATE 事务。相同测试转绿，
+`outputs/review-P2-green.log`；补齐调用者事务保留与自身失败清理测试。
+定向 151/151 通过，22.721 秒，`outputs/targeted-P2-fixed.log`。
+
+审查明确：/turns→A2→A1 为真实路径，但四类新来源变化是受控模拟；当前
+最终接受测试证明 gate 重检，不是尚不存在的主观目标写入消费者验收。
+初审无其他 actionable finding；P2 修复交回同一代理复核，结论待补。

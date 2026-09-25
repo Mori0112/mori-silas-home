@@ -10,6 +10,7 @@ import json
 import time
 import uuid
 from dataclasses import replace
+from functools import wraps
 
 from ..db.connection import immediate_transaction
 from .identity import SubjectId, SubjectIdentityRepository
@@ -24,6 +25,27 @@ from .source_lineage import (
     SourceChangeRejected, SourceChangeRequest, SourceChangeScope,
     SourceLineageRecord, integer,
 )
+
+
+def evidence_read_snapshot(method):
+    """One owner read, one SQLite snapshot; never commit a caller's transaction.
+
+    Deferred BEGIN is deliberately read-only here: WAL writers may commit while
+    history is read. Accepting operations still acquire their IMMEDIATE lock.
+    """
+    @wraps(method)
+    def read(self, *args, **kwargs):
+        if self.connection.in_transaction:
+            return method(self, *args, **kwargs)
+        self.connection.execute("BEGIN")
+        try:
+            result = method(self, *args, **kwargs)
+            self.connection.commit()
+            return result
+        except BaseException:
+            self.connection.rollback()
+            raise
+    return read
 
 
 def _pin_value(pin):
@@ -121,6 +143,7 @@ class SourceLineageStorage:
             raise RawEvidenceStaleHeadError("Source change version is stale.")
         return base
 
+    @evidence_read_snapshot
     def source_lineage_history(self, evidence_id) -> tuple[SourceLineageRecord, ...]:
         base = self._lineage_base_record(evidence_id)
         rows = self.connection.execute(
@@ -154,6 +177,7 @@ class SourceLineageStorage:
     def _with_source_lineage(self, record):
         return replace(record, lineage_restrictions=self.source_lineage_history(record.id))
 
+    @evidence_read_snapshot
     def audit_source_lineage(self) -> tuple[SourceLineageRecord, ...]:
         records = []
         for row in self.connection.execute("SELECT id FROM mind_raw_evidence ORDER BY id"):

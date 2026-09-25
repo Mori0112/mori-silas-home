@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import json
-import os
+import asyncio
 import shutil
 import sqlite3
 import subprocess
@@ -15,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from app.db.connection import connect_database, immediate_transaction, backup_database
+from app.db.connection import connect_database, connect_existing_database, immediate_transaction, backup_database
 from app.db.migrator import MIGRATIONS_DIR, upgrade_database
 from app.db.repositories import DEFAULT_SESSION_ID, MessageRepository
 from app.api.database import validate_datastore
@@ -132,6 +131,42 @@ class SourceLineageTests(unittest.TestCase):
             with self.assertRaises(SourceChangeRejected):
                 writer.record_source_change(self.change)
         self.assertEqual(self.count(), 0)
+
+    def test_real_off_shadow_and_config_active_do_not_access_or_activate_lineage(self):
+        from app.main import create_app
+        from app.whole_mind.runtime_gate import build_runtime_gate_snapshot, CHAT_INGRESS_MODE_ENV
+        from tests.asgi import request
+
+        existing = self.writer().record_source_change(self.change)
+        attempts = []
+        def authorized_connection(*args, **kwargs):
+            connection = connect_existing_database(*args, **kwargs)
+            def authorize(action, table, column, database, trigger):
+                if table == "mind_evidence_source_lineage" or (
+                    table == "mind_raw_evidence" and column == "source_lineage_version"
+                ):
+                    attempts.append((action, table, column))
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+            connection.set_authorizer(authorize)
+            return connection
+        for mode in ("off", "shadow", "active"):
+            app = create_app(self.path, whole_mind_runtime_gate=build_runtime_gate_snapshot(
+                {CHAT_INGRESS_MODE_ENV: mode}))  # no synthetic durable READY
+            body = dict(client_turn_id=str(uuid.uuid4()), kind="submit", mori_messages=[
+                dict(client_id=f"plain-{mode}", type="text", content="ordinary controlled chat",
+                     reply_to_id=None, group_id=None, metadata={})])
+            async def exercise():
+                async with app.router.lifespan_context(app):
+                    return await request(app, "POST", f"/api/sessions/{DEFAULT_SESSION_ID}/turns", body)
+            with patch("app.main.connect_existing_database", side_effect=authorized_connection), patch(
+                "app.api.database.connect_existing_database", side_effect=authorized_connection
+            ):
+                status, _ = asyncio.run(exercise())
+            self.assertEqual(status, 503 if mode == "active" else 201)
+        self.assertEqual(attempts, [])
+        self.assertEqual(self.repo.source_lineage_history(self.old.id), (existing,))
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM mind_raw_evidence").fetchone()[0], 2)
 
     def test_unknown_alias_versions_and_unsupported_owner_are_rejected(self):
         for kwargs in (
@@ -349,6 +384,58 @@ class SourceLineageTests(unittest.TestCase):
         self.assertEqual(sum(item is not None for item in results), 1)
         self.assertEqual(self.count(), 2)
 
+    def test_history_queries_share_one_snapshot_during_concurrent_lineage_commit(self):
+        for entry in ("get_by_id", "get_by_source", "source_lineage_history",
+                      "audit_source_lineage", "audit_recovery_state"):
+            with self.subTest(entry=entry):
+                original = self.repo.get_by_id(self.old.id)
+                change = change_for(original, self.new)
+                base_read, committed = threading.Event(), threading.Event()
+                def read():
+                    connection = connect_database(self.path)
+                    try:
+                        repo = RawEvidenceRepository(connection)
+                        hook = "_source_row" if entry == "get_by_source" else "_lineage_base_record"
+                        original_read = getattr(repo, hook)
+                        blocked = False
+                        def intercept(*args):
+                            nonlocal blocked
+                            result = original_read(*args)
+                            if not blocked:
+                                blocked = True
+                                base_read.set()
+                                if not committed.wait(10):
+                                    raise AssertionError("writer did not commit")
+                            return result
+                        with patch.object(repo, hook, side_effect=intercept):
+                            if entry == "get_by_source":
+                                result = repo.get_by_source(self.old.subject_id, self.old.source_ref)
+                            elif entry.startswith("audit_"):
+                                result = getattr(repo, entry)()
+                            else:
+                                result = getattr(repo, entry)(self.old.id)
+                        self.assertFalse(connection.in_transaction)
+                        return result
+                    finally:
+                        connection.close()
+                with ThreadPoolExecutor(1) as pool:
+                    reading = pool.submit(read)
+                    self.assertTrue(base_read.wait(10))
+                    try:
+                        self.writer(change).record_source_change(change)
+                    finally:
+                        committed.set()
+                    result = reading.result(timeout=10)
+                if entry == "audit_recovery_state":
+                    result = next(item for item in result[0] if item.id == self.old.id)
+                if entry in ("source_lineage_history", "audit_source_lineage"):
+                    self.assertEqual(len(result), original.source_lineage_version)
+                else:
+                    self.assertEqual(result.source_lineage_version, original.source_lineage_version)
+                    self.assertEqual(len(result.lineage_restrictions), result.source_lineage_version)
+                self.assertEqual(self.repo.get_by_id(self.old.id).source_lineage_version,
+                                 original.source_lineage_version + 1)
+
     def test_insert_then_failure_rolls_back_record_and_head_together(self):
         writer = self.writer()
         real = writer._append_source_lineage
@@ -362,6 +449,25 @@ class SourceLineageTests(unittest.TestCase):
         self.assertEqual(self.repo.get_by_id(self.old.id).source_lineage_version, 0)
         writer.record_source_change(self.change)
         self.assertEqual(self.count(), 1)
+
+    def test_history_snapshot_reuses_caller_transaction_and_closes_own_on_error(self):
+        with self.assertRaisesRegex(RuntimeError, "controlled outer rollback"):
+            with immediate_transaction(self.connection):
+                self.connection.execute("UPDATE messages SET is_favorite=1 WHERE id=?",
+                                        (self.old.source_ref.to_database(),))
+                self.repo.get_by_id(self.old.id)
+                self.repo.get_by_source(self.old.subject_id, self.old.source_ref)
+                self.repo.source_lineage_history(self.old.id)
+                self.repo.audit_source_lineage()
+                self.repo.audit_recovery_state()
+                self.assertTrue(self.connection.in_transaction)
+                raise RuntimeError("controlled outer rollback")
+        self.assertEqual(self.connection.execute("SELECT is_favorite FROM messages WHERE id=?",
+                                                (self.old.source_ref.to_database(),)).fetchone()[0], 0)
+        self.connection.execute("UPDATE mind_raw_evidence SET source_lineage_version=1 WHERE id=?", (self.old.id.to_database(),))
+        with self.assertRaises(RawEvidenceHeadInvariantError):
+            self.repo.get_by_id(self.old.id)
+        self.assertFalse(self.connection.in_transaction)
 
     def test_immutable_sql_and_independent_owner_backup_readback(self):
         result = self.writer().record_source_change(self.change)

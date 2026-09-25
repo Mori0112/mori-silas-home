@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 from ..db.connection import immediate_transaction
-from .source_lineage_storage import SourceLineageStorage
+from .source_lineage_storage import SourceLineageStorage, evidence_read_snapshot
 from .source_lineage import EvidenceUse, EvidenceUseDecision, SourceChangeAuthority, SourceChangeRejected
 from .home_evidence_source import (
     HomeEvidenceSourceInvariantError,
@@ -373,6 +373,7 @@ class RawEvidenceRepository(SourceLineageStorage):
         # this authority. A request's owner/role/trusted fields are not used.
         self._source_change_authority = source_change_authority
 
+    @evidence_read_snapshot
     def audit_recovery_state(
         self,
     ) -> tuple[tuple[RawEvidenceRecord, ...], tuple[ValidityEventRecord, ...]]:
@@ -396,6 +397,7 @@ class RawEvidenceRepository(SourceLineageStorage):
             )
         return tuple(records), tuple(events)
 
+    @evidence_read_snapshot
     def get_by_id(self, evidence_id: RawEvidenceId) -> RawEvidenceRecord:
         return self._with_source_lineage(self._lineage_base_record(evidence_id))
 
@@ -412,6 +414,7 @@ class RawEvidenceRepository(SourceLineageStorage):
         self._validate_head(record)
         return record
 
+    @evidence_read_snapshot
     def get_by_source(
         self,
         subject_id: SubjectId,
