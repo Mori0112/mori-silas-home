@@ -41,7 +41,7 @@ class SourceLineageRecoveryTests(unittest.TestCase):
         self.assertEqual(summary.counts["whole_mind_admission_obligations"], 1)
         self.assertEqual(self.repo.audit_source_lineage(), (self.record,))
 
-    def test_v2_roundtrip_and_v1_unknown_or_missing_inventory_fail_closed(self):
+    def test_v3_roundtrip_and_old_unknown_or_missing_inventory_fail_closed(self):
         summary = self.audit()
         manifest = PrivateRecoveryManifest.create(
             backup_id=str(self.change.operation_id), created_at_ms=1,
@@ -50,14 +50,23 @@ class SourceLineageRecoveryTests(unittest.TestCase):
             migrations=summary.migrations, recovery_counts=summary.counts,
         )
         self.assertEqual(PrivateRecoveryManifest.parse(manifest.to_bytes()), manifest)
-        self.assertEqual(manifest.as_value()["contract_version"], "mori-silas-home-private-recovery-manifest-v2")
-        for failure in ("v1", "future", "missing", "unknown_class"):
+        self.assertEqual(manifest.as_value()["contract_version"], "mori-silas-home-private-recovery-manifest-v3")
+        for failure in ("v1", "v2", "future", "missing", "missing_dependency", "unknown_class"):
             value = manifest.as_value()
             if failure == "v1":
                 value["contract_version"] = "mori-silas-home-private-recovery-manifest-v1"
                 value["recovery_set"]["contract_version"] = "mori-silas-home-authoritative-recovery-set-v1"
                 value["recovery_set"]["classes"].remove("whole_mind_source_lineage")
                 del value["recovery_set"]["counts"]["whole_mind_source_lineage"]
+            elif failure == "v2":
+                value["contract_version"] = "mori-silas-home-private-recovery-manifest-v2"
+                value["recovery_set"]["contract_version"] = "mori-silas-home-authoritative-recovery-set-v2"
+                for key in tuple(value["recovery_set"]["classes"]):
+                    if key.startswith("whole_mind_dependency_"):
+                        value["recovery_set"]["classes"].remove(key)
+                        del value["recovery_set"]["counts"][key]
+            elif failure == "missing_dependency":
+                del value["recovery_set"]["counts"]["whole_mind_dependency_obligations"]
             elif failure == "future":
                 value["recovery_set"]["contract_version"] = "future-v99"
             elif failure == "missing":

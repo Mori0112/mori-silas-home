@@ -371,6 +371,68 @@ class DependencyIntegrityTests(unittest.TestCase):
         finally:
             c.close()
 
+    def test_process_crash_revalidation_preserves_old_restriction_and_atomic_result(self):
+        old = self.commit(manifest_for(edge(self.a)))
+        self.invalidate()
+        for committed in (False, True):
+            new = manifest_for(edge(self.b), previous=old, excluded=old.inputs)
+            process = multiprocessing.get_context("spawn").Process(
+                target=crash_commit, args=(str(self.path), new.encode(), committed))
+            process.start()
+            process.join(30)
+            self.assertFalse(process.is_alive())
+            self.assertEqual(process.exitcode, 72 if committed else 71)
+            self.assertEqual(self.repo.get(old.target), old)
+            self.assertTrue(self.repo.is_restricted(old))
+            self.assertEqual(self.repo.audit_recovery_state(), (2, 2, 1, 1) if committed else (1, 1, 1, 0))
+            if committed:
+                self.assertTrue(self.check(new).allowed)
+            else:
+                self.assertIsNone(self.owner.read(self.c, new.target))
+
+    def test_revalidation_racing_new_premise_invalidation_cannot_escape(self):
+        old = self.commit(manifest_for(edge(self.a)))
+        self.invalidate()
+        new = manifest_for(edge(self.b), previous=old, excluded=old.inputs)
+        entered, release, invalidating = threading.Event(), threading.Event(), threading.Event()
+        results, errors = [], []
+        def rebuild():
+            c = connect_database(self.path)
+            try:
+                owner = ControlledOwner(c)
+                owner.approve(new)
+                owner.before_commit = lambda: (entered.set(), release.wait(10))
+                results.append(DependencyGate(c, owners={OWNER: owner}).capture_and_commit(OWNER, new.operation))
+            except Exception as error:
+                errors.append(error)
+            finally:
+                c.close()
+        def invalidate_b():
+            c = connect_database(self.path)
+            try:
+                change = change_for(self.b, kind=SourceChangeKind.WITHDRAWAL)
+                invalidating.set()
+                RawEvidenceRepository(c, source_change_authority=ControlledSourceChangeAuthority(
+                    approval(change))).record_source_change(change)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                c.close()
+        first = threading.Thread(target=rebuild)
+        second = threading.Thread(target=invalidate_b)
+        first.start()
+        self.assertTrue(entered.wait(10))
+        second.start()
+        self.assertTrue(invalidating.wait(10))
+        release.set()
+        first.join(15)
+        second.join(15)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(results[0].allowed)
+        self.assertFalse(self.check(new, accept=True).allowed)
+        self.assertTrue(self.repo.is_restricted(new))
+
     def test_concurrent_invalidation_and_dependent_commit_serializes(self):
         m = manifest_for(edge(self.a))
         entered, release = threading.Event(), threading.Event()
