@@ -2,6 +2,10 @@
 
 状态：NOT APPROVED；第一小包待独立代码审查；F1-4 未完成；production Active blocked。
 
+> 后续终审 R1（REPLACE 不可变保护）及当前交回证据见
+> [R1 定向修补记录](F1_4_SOURCE_LINEAGE_R1_REVIEW.md)。以下测试数字、checksum
+> 和 outputs 根目录交付材料是原 7f9b39a 阶段历史证据，不代表 R1 修补后版本。
+
 ## 基线与计划
 
 - 2026-09-26 通过 GitHub main 与 `git fetch github main` 双重核对基线
