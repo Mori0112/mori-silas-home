@@ -41,5 +41,88 @@ owners must add their own durable class, recovery readback and entry acceptance.
 
 ## Evidence
 
-Implementation, targeted tests and independent review pending. No previous
-package test count is evidence for this version.
+- Implementation candidate: `d0e4dab1a12c549db73809b032e81ba1e717820a`.
+- Additional revalidation crash/race tests and strict recovery-v3 assertions:
+  `dbf7d4e1387d2389678080db3c219b781e247968` (no runtime/SQL change).
+- Initial 27 dependency / 49 migration / 153 source-lineage+A1+3B regression
+  passed; expanded dependency set 29 passed. Initial recovery run: 40 passed,
+  1 failed on the old hard-coded v2 assertion (not a data-restore failure).
+  Corrected explicitly to v3, also testing rejection of v1/v2 and missing classes.
+- Independent review identified P1 A1 partial-write error handling, P2 depth
+  deduplication and P2 acceptance-trigger work accounting. All three have local
+  targeted repairs and real file-SQLite regression tests; 32 dependency tests
+  pass. Same reviewer verified and closed only those three repairs. Full finding history is
+  in `F1_4_DEPENDENCY_INTEGRITY_INDEPENDENT_REVIEW.md`.
+- The pre-remediation full backend run was deliberately interrupted after these
+  findings. Its partial log is preserved and is **not** a full-suite success.
+- Final tested commit/results and disposition will be recorded after validation.
+  No previous package count is evidence for this version.
+
+## Structural behavior and limits
+
+- Four durable classes: manifests (actual accepted inputs + capture/audit event,
+  configuration and target pin), direct edges, obligations, revalidation results.
+  Append-only `WITHOUT ROWID` tables guard all declared unique REPLACE identities.
+- Direct invalidation is synchronous with canonical A1 head or source-lineage
+  acceptance, using indexed one-hop SQL triggers; it never traverses descendants.
+  A Home source mutation not yet synchronized to A1 is reread at the gate, and
+  A1 synchronization plus direct obligations is one savepoint-protected unit.
+  No extra Off-mode Home route or Mind write is added.
+- A new owner version similarly restricts its direct consumers. The accepting
+  transaction budgets the trigger too; insufficient work allowance rejects the
+  entire acceptance, not a partially propagated version.
+- Default limits: 64 visited `(pin, role)` nodes, 256 traversed edges, depth 16,
+  4,096 work units. Hard configurable maxima: 128/512/32/8,192. A work unit is
+  one counted traversal/history step or at most 100 SQLite VM instructions;
+  manifest bytes <=65,536; inputs/exclusions <=32 each. Shared subtrees cache
+  remaining height, so depth checks cannot depend on input order. Owner ports
+  are trusted bounded local functions; they cannot make network/model calls or
+  end the transaction. This is not a general sandbox for untrusted Python.
+- Gates are standalone `BEGIN IMMEDIATE` operations. No outer transaction or
+  reusable allowed token is accepted. The owner consumes the checked state in
+  the same transaction. Execution errors roll back an atomic unit; ordinary
+  denial preserves complete A1 quarantine and restrictions.
+- Five roles retain distinct restriction impacts: support review, reason
+  review, authority blocked, history only, content review. None erases an
+  occurrence or grants/changes domain effect force. Historical causal/reason
+  records remain readable as history, not proof of current privileged authority.
+- Successful owner reconstruction advances its canonical version, explicitly
+  partitions old premises between accepted and excluded, records new inputs
+  and a revalidation result, and preserves old restrictions. Excluded history
+  is checked for existence/binding, not treated as a new current dependency.
+  New versions inherit only their own actual inputs, not an old poisoned cache.
+  Infrastructure cannot declare a psychological conclusion true or false.
+
+## Recovery and acceptance boundary
+
+Private recovery manifest and authoritative-set contracts advance v2 → v3;
+envelope, receipt and cryptographic tool contracts stay unchanged. v1/v2 are
+rejected by this runtime: recover with the matching pinned old runtime, then
+explicitly migrate. Inventories remain exact, not permissive supersets.
+
+Nonempty structural records undergo the dependency repository's own canonical
+readback (digest/edge alignment, pinned historical references, prior/new result
+links, obligations and intervals). File-SQLite backup/reopen tests preserve a
+durable fixture owner and prove old denial/new-version use after restore.
+The real encrypted recovery test uses a TEMP controlled owner to keep the
+canonical production schema unmodified: it proves the four structural classes
+survive encryption/restore and that absent owners remain blocked. It does NOT
+prove a future psychological owner's recovery or authorize production use.
+
+Controlled capture is an exact pre-approved operation/digest fixture. Actual
+future owner input instrumentation, domain semantics/effect force, additional
+owner recovery classes and production ingress acceptance remain future work.
+This limitation cannot be represented as production acceptance.
+
+## Verification scope decision
+
+One complete post-remediation backend run is warranted because every fresh
+Home database includes migration 0010 and the closed recovery inventory version
+affects the backup/offsite chain. Targeted tests were run first. No frontend
+files, dependencies, visual behavior or build configuration changed, so frontend
+tests/build are not repeated. No network account or production database is used.
+
+First package source-lineage/A1 implementation, migrations 0001–0009 and six F0
+contracts remain unchanged; old tests change only migration/version inventory
+expectations. Third package CauseReceipt remains unstarted. No push, PR, merge,
+production activation or second-package approval is implied by these records.

@@ -28,7 +28,9 @@ class _Traversal:
     def __init__(self, gate, subject, now):
         self.gate, self.subject, self.now = gate, subject, now
         self.nodes = self.edges = self.work = 0
-        self.seen = set()
+        # Completed subtree height, not merely a visited bit. A shared subtree
+        # revisited along a longer path still consumes the depth allowance.
+        self.seen = {}
         self.stack = set()
 
     def spend(self, amount=1):
@@ -53,7 +55,10 @@ class _Traversal:
         if pin in self.stack:
             raise _Denied("cycle")
         if key in self.seen:
-            return
+            height = self.seen[key]
+            if depth + height > self.gate.limits.depth:
+                raise _Denied("depth_limit")
+            return height
         self.nodes += 1
         if self.nodes > self.gate.limits.nodes:
             raise _Denied("node_limit")
@@ -66,11 +71,15 @@ class _Traversal:
                     f"SELECT 1 FROM {table} WHERE {column}=? LIMIT ?",
                     (pin.evidence_id.to_database(), self.gate.limits.work + 1)).fetchall()
                 self.spend(len(rows))
-            decision = self.gate.evidence.check_current_use(pin.evidence_id, EvidenceUse(item.role, self.now))
+            # A1 appends an event before updating its head. A failing head or
+            # direct-obligation trigger must not commit the preceding event.
+            with self.gate._atomic("dependency_source_sync"):
+                decision = self.gate.evidence.check_current_use(pin.evidence_id, EvidenceUse(item.role, self.now))
             if decision.record.subject_id != self.subject:
                 raise _Denied("subject_mismatch")
             if not decision.allowed or EvidenceVersionPin.of(decision.record) != pin:
                 raise _Denied("evidence_pin_restricted")
+            height = 0
         else:
             if pin.subject != self.subject:
                 raise _Denied("subject_mismatch")
@@ -79,10 +88,10 @@ class _Traversal:
             self.gate.require_header(m, current=True)
             if self.gate.repository.is_restricted(m):
                 raise _Denied("owner_version_requires_revalidation")
-            for child in m.inputs:
-                self.walk(child, depth + 1)
+            height = 1 + max(self.walk(child, depth + 1) for child in m.inputs)
             self.stack.remove(pin)
-        self.seen.add(key)
+        self.seen[key] = height
+        return height
 
 
 class DependencyGate:
@@ -115,6 +124,25 @@ class DependencyGate:
             yield
         finally:
             self.connection.set_progress_handler(None, 0)
+
+    @contextmanager
+    def _atomic(self, name):
+        """Rollback an entire owner unit on execution error, not normal denial.
+
+        An interrupt can auto-rollback SQLite's whole transaction. Never invent
+        a replacement transaction or keep accepting after that event. Cleanup
+        itself must not be interrupted by an already exhausted work budget.
+        """
+        self.connection.execute("SAVEPOINT " + name)
+        try:
+            yield
+            self.connection.execute("RELEASE " + name)
+        except Exception:
+            self.connection.set_progress_handler(None, 0)
+            if self.connection.in_transaction:
+                self.connection.execute("ROLLBACK TO " + name)
+                self.connection.execute("RELEASE " + name)
+            raise
 
     def _inputs(self, m, now, traversal=None):
         traversal = traversal or _Traversal(self, m.target.subject, now)
@@ -190,17 +218,11 @@ class DependencyGate:
                     return decision
                 # Roll back only owner acceptance if its compare-and-commit or
                 # readback fails; don't erase previously synchronized restrictions.
-                self.connection.execute("SAVEPOINT dependency_accept")
-                try:
+                with self._budget(traversal), self._atomic("dependency_accept"):
+                    traversal.spend()
                     self.repository.append(m, now)
                     owner.commit(self.connection, m)
                     self.require_header(m, current=True)
-                except Exception:
-                    if self.connection.in_transaction:
-                        self.connection.execute("ROLLBACK TO dependency_accept")
-                        self.connection.execute("RELEASE dependency_accept")
-                    raise
-                self.connection.execute("RELEASE dependency_accept")
                 return DependencyDecision(True, "owner_version_committed", revalidation="not_required")
             except (DependencyError, RawEvidenceError, sqlite3.DatabaseError):
                 return DependencyDecision(False, "capture_conflict_or_corruption")
@@ -232,22 +254,17 @@ class DependencyGate:
                 if self.repository.is_restricted(m):
                     return DependencyDecision(False, "owner_version_requires_revalidation",
                                               self.repository.restricted_impacts(m))
-                decision, ordinal = self._inputs(m, int(time.time() * 1000))
+                traversal = _Traversal(self, m.target.subject, int(time.time() * 1000))
+                decision, ordinal = self._inputs(m, traversal.now, traversal)
                 if not decision.allowed:
                     if self.connection.in_transaction:
                         self.repository.restrict(m, ordinal, "gate:" + decision.reason, int(time.time() * 1000))
                     return decision
                 if accept:
-                    self.connection.execute("SAVEPOINT dependency_use")
-                    try:
+                    with self._budget(traversal), self._atomic("dependency_use"):
+                        traversal.spend()
                         owner.use(self.connection, operation, pin)
                         self.require_header(m, current=True)
-                    except Exception:
-                        if self.connection.in_transaction:
-                            self.connection.execute("ROLLBACK TO dependency_use")
-                            self.connection.execute("RELEASE dependency_use")
-                        raise
-                    self.connection.execute("RELEASE dependency_use")
                 return decision
             except (DependencyError, RawEvidenceError, sqlite3.DatabaseError) as error:
                 return DependencyDecision(False, str(error) if type(error) is _Denied else "corrupt_or_unverifiable_target")

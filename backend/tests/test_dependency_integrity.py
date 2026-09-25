@@ -257,6 +257,94 @@ class DependencyIntegrityTests(unittest.TestCase):
         finally:
             self.c.rollback()
 
+    def test_a1_head_trigger_failure_never_commits_an_orphan_validity_event(self):
+        targets = [self.commit(manifest_for(edge(self.a))) for _ in range(3)]
+        candidate = manifest_for(edge(self.a))
+        self.owner.approve(candidate)
+        self.c.execute("UPDATE messages SET content='controlled mismatch' WHERE id=?",
+                       (self.a.source_ref.to_database(),))
+        self.c.execute("""CREATE TRIGGER fixture_fail_direct_obligation
+            BEFORE INSERT ON mind_dependency_obligations WHEN NEW.cause LIKE 'evidence:%'
+            BEGIN SELECT RAISE(ABORT, 'controlled direct obligation failure'); END""")
+        operations = (lambda: self.check(targets[0]),
+                      lambda: self.check(targets[1], accept=True),
+                      lambda: self.gate.capture_and_commit(OWNER, candidate.operation))
+        for operation in operations:
+            self.assertFalse(operation().allowed)
+            raw = RawEvidenceRepository(self.c)
+            self.assertEqual(raw.get_by_id(self.a.id).current_head_version, 1)
+            self.assertEqual(len(raw.validity_events(self.a.id)), 1)
+            self.assertEqual(self.c.execute("SELECT count(*) FROM fixture_uses").fetchone()[0], 0)
+        self.c.execute("DROP TRIGGER fixture_fail_direct_obligation")
+        # The ordinary quarantine denial now persists the COMPLETE atomic unit.
+        self.assertFalse(self.check(targets[2], accept=True).allowed)
+        raw = RawEvidenceRepository(self.c)
+        self.assertEqual(raw.get_by_id(self.a.id).current_head_version, 2)
+        self.assertEqual(len(raw.validity_events(self.a.id)), 2)
+        for m in targets:
+            self.assertTrue(self.repo.is_restricted(m))
+
+    def test_shared_subtree_depth_limit_is_independent_of_input_order(self):
+        a = self.commit(manifest_for(edge(self.a)))
+        b = self.commit(manifest_for(edge(a.target)))
+        limited = DependencyGate(self.c, owners={OWNER: self.owner}, limits=GateLimits(depth=2))
+        for refs in ((a.target, b.target), (b.target, a.target)):
+            m = self.commit(manifest_for(*(edge(pin) for pin in refs)))
+            d = self.check(m, gate=limited, accept=True)
+            self.assertFalse(d.allowed)
+            self.assertEqual(d.reason, "depth_limit")
+        gate = DependencyGate(self.c, owners={OWNER: self.owner}, limits=GateLimits(depth=3))
+        for refs in ((a.target, b.target), (b.target, a.target)):
+            enough = self.commit(manifest_for(*(edge(pin) for pin in refs)))
+            self.assertTrue(self.check(enough, gate=gate, accept=True).allowed)
+
+    def test_owner_use_exhaustion_rolls_back_its_partial_write(self):
+        m = self.commit(manifest_for(edge(self.a)))
+        normal_use = self.owner.use
+        entered = []
+        def excessive_use(connection, operation, pin):
+            normal_use(connection, operation, pin)
+            entered.append(True)
+            connection.execute("""WITH RECURSIVE work(n) AS (
+                SELECT 1 UNION ALL SELECT n+1 FROM work WHERE n<1000000)
+                SELECT sum(n) FROM work""").fetchone()
+        self.owner.use = excessive_use
+        limited = DependencyGate(self.c, owners={OWNER: self.owner}, limits=GateLimits(work=100))
+        self.assertFalse(self.check(m, gate=limited, accept=True).allowed)
+        self.assertEqual(entered, [True])
+        self.assertFalse(self.c.in_transaction)
+        self.assertEqual(self.c.execute("SELECT count(*) FROM fixture_uses").fetchone()[0], 0)
+        self.assertEqual(self.repo.get(m.target), m)
+        self.owner.use = normal_use
+        self.assertTrue(self.check(m, accept=True).allowed)
+
+    def test_high_fanout_acceptance_trigger_obeys_same_work_budget_atomically(self):
+        old = self.commit(manifest_for(edge(self.a)))
+        # Real file SQLite and real gate acceptance; no mock trigger or hand-built edges.
+        dependents = [self.commit(manifest_for(edge(old.target))) for _ in range(1500)]
+        new = manifest_for(edge(self.b), previous=old, excluded=old.inputs)
+        self.owner.approve(new)
+        limited = DependencyGate(self.c, owners={OWNER: self.owner}, limits=GateLimits(work=100))
+        entered_acceptance = []
+        self.c.set_trace_callback(lambda sql: entered_acceptance.append(True)
+            if sql.startswith("INSERT INTO mind_dependency_manifests") else None)
+        try:
+            result = limited.capture_and_commit(OWNER, new.operation)
+        finally:
+            self.c.set_trace_callback(None)
+        self.assertTrue(entered_acceptance, "Failure must actually reach the accepting trigger")
+        self.assertFalse(result.allowed)
+        self.assertFalse(self.c.in_transaction)
+        self.assertIsNone(self.owner.read(self.c, new.target))
+        self.assertEqual(self.c.execute("SELECT count(*) FROM mind_dependency_revalidations").fetchone()[0], 0)
+        self.assertEqual(self.c.execute("SELECT count(*) FROM mind_dependency_obligations").fetchone()[0], 0)
+        self.assertTrue(self.check(old).allowed)
+        # A budget large enough commits the new version and ALL direct restrictions together.
+        large = DependencyGate(self.c, owners={OWNER: self.owner}, limits=GateLimits(work=8192))
+        self.assertTrue(large.capture_and_commit(OWNER, new.operation).allowed)
+        self.assertEqual(self.c.execute("SELECT count(*) FROM mind_dependency_obligations").fetchone()[0], 1500)
+        self.assertFalse(self.check(dependents[-1]).allowed)
+
     def test_home_recall_and_quarantine_denial_commit_a1_and_obligations(self):
         from app.db.repositories import DEFAULT_SESSION_ID, MessageRepository
         first = self.commit(manifest_for(edge(self.a)))
