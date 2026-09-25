@@ -72,7 +72,7 @@ class AdmissionDisablementTests(unittest.TestCase):
         old_path = self.root / "old.sqlite3"
         initialize_database(old_path, migrations_dir=migrations)
         result = upgrade_database(old_path)
-        self.assertEqual(result.applied_versions, (7, 8, 9))
+        self.assertEqual(result.applied_versions, (7, 8, 9, 10))
         connection = connect_database(old_path)
         try:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM mind_evidence_admission_epoch_disablements").fetchone()[0], 0)

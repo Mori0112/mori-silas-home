@@ -12,6 +12,8 @@
 
 ## 现在在哪
 
+F1-4 第二小包 Dependency Integrity｜依赖完整性正在独立施工，状态为**待终审 / NOT APPROVED**。第一小包来源沿革已终审通过并合入（PR #32），其语义不变。第二包只提供结构性依赖记录、直接限制／复核义务和最终事务递归 gate；不实现心理 owner。F1-4 整体未完成，CauseReceipt 尚未开始，production durable Active 继续 blocked。Stage 2D 仍 INCOMPLETE，D-1C 延后至 Move-in Gate。施工与测试记录见 `docs/whole-mind/F1_4_DEPENDENCY_INTEGRITY_REVIEW.md`；下文旧记录中的“Dependency Integrity 尚未开始”保留为第一包交付时的历史状态。
+
 项目是一个可在本地运行的移动端优先原型，已完成开屏、进入动画、主页和基础聊天界面。
 
 阶段 0、阶段 1、阶段 2 开工前审查、阶段 2A SQLite 数据基础和阶段 2B-1 会话与消息 API 均已完成。阶段 2B-2 也已完成：实现了 `0002_session_settings.sql` 前向迁移、7 键集中式设置契约、Repository、GET/PATCH API、逐键版本与冲突语义，以及损坏数据失败关闭。跨阶段工程地基能力、产品决定边界和文档职责已经完成整理。

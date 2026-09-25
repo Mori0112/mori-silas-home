@@ -145,6 +145,48 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         finally:
             connection.close()
 
+    def test_dependency_structural_authority_survives_real_encrypted_restore(self) -> None:
+        import uuid
+        from tests.source_lineage_test_support import create_pair, change_for, approval, ControlledSourceChangeAuthority
+        from tests.dependency_test_support import ControlledOwner, OWNER, edge, manifest_for
+        from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+        from app.whole_mind.dependency_gate import DependencyGate
+        from app.whole_mind.dependency_repository import DependencyRepository
+
+        self.database = self.root / "dependency.sqlite3"
+        a, b = create_pair(self.database)
+        connection = connect_database(self.database)
+        try:
+            # Fixture domain state is TEMP, not smuggled into canonical schema
+            # or backed up as a new production Mind owner. This test proves the
+            # four real structural classes; no domain activation after restore.
+            owner = ControlledOwner(connection, temporary=True)
+            gate = DependencyGate(connection, owners={OWNER: owner})
+            old = owner.approve(manifest_for(edge(a)))
+            self.assertTrue(gate.capture_and_commit(OWNER, old.operation).allowed)
+            change = change_for(a, b)
+            RawEvidenceRepository(connection,
+                source_change_authority=ControlledSourceChangeAuthority(approval(change))).record_source_change(change)
+            new = owner.approve(manifest_for(edge(b), previous=old, excluded=old.inputs))
+            self.assertTrue(gate.capture_and_commit(OWNER, new.operation).allowed)
+        finally:
+            connection.close()
+        backup = self.backup()
+        target = self.root / "dependency-restored.sqlite3"
+        restored = self.restore(target)
+        self.assertEqual(backup.audit, restored.audit)
+        connection = connect_database(target)
+        try:
+            repo = DependencyRepository(connection)
+            self.assertEqual(repo.audit_recovery_state(), (2, 2, 1, 1))
+            self.assertEqual(repo.get(old.target), old)
+            self.assertEqual(repo.get(new.target), new)
+            self.assertEqual(repo.restrictions(old.target)[0]["interval_disposition"], "superseded_not_restored")
+            self.assertFalse(DependencyGate(connection).use(uuid.uuid4(), new.target).allowed)
+            self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master WHERE name='fixture_owner'").fetchone())
+        finally:
+            connection.close()
+
     async def test_restored_database_passes_real_application_lifespan_startup(self) -> None:
         self.backup()
         target = self.root / "startup.sqlite3"
