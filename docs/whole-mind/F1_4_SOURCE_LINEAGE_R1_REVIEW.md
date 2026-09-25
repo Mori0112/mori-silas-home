@@ -1,7 +1,7 @@
 # F1-4 来源沿革：R1 定向修补交回
 
-状态：NOT APPROVED；第一小包待终审；F1-4 未完成；production Active blocked。
-只处理 R1 及其 SQL 不可变边界，不推送、开 PR、合并或开始第二包。
+最终状态：第一小包“来源沿革”已完成并通过最终独立终审，PR #32 已合并；Dependency Integrity 与 CauseReceipt 尚未开始，F1-4 整体未完成；production durable Active blocked。Stage 2D 仍 INCOMPLETE，D-1C 延至 Move-in Gate。
+本记录保留 R1 的原始复现、修补和差异审查历史；正式收尾仅更新状态与 PR/合并记录。
 
 ## 对象、复现和最小修补
 

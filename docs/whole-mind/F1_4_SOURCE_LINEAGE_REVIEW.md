@@ -1,6 +1,6 @@
 # F1-4 第一小包：来源沿革施工与审查记录
 
-状态：NOT APPROVED；第一小包待独立代码审查；F1-4 未完成；production Active blocked。
+最终状态：第一小包“来源沿革”已完成并通过最终独立终审，PR #32 已合并；Dependency Integrity 与 CauseReceipt 尚未开始，F1-4 整体未完成；production durable Active blocked。Stage 2D 仍 INCOMPLETE，D-1C 延至 Move-in Gate。下方施工期状态和审查记录保留当时结论，不覆盖原始问题与修复轨迹。
 
 > 后续终审 R1（REPLACE 不可变保护）及当前交回证据见
 > [R1 定向修补记录](F1_4_SOURCE_LINEAGE_R1_REVIEW.md)。以下测试数字、checksum
