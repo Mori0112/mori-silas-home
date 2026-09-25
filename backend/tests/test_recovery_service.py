@@ -134,6 +134,9 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(sqlite3.IntegrityError, "Source lineage is immutable"):
                 connection.execute("INSERT OR REPLACE INTO mind_evidence_source_lineage "
                                    "SELECT * FROM mind_evidence_source_lineage")
+            for alias in ("rowid", "_rowid_", "oid"):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "no such column: " + alias):
+                    connection.execute(f"SELECT {alias} FROM mind_evidence_source_lineage")
             self.assertEqual(repo.source_lineage_history(original.id), (record,))
             self.assertEqual(repo.get_by_id(original.id).source_fingerprint, original.source_fingerprint)
             with self.assertRaises(RawEvidenceNotCurrentError):

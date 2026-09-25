@@ -2,6 +2,8 @@
 ALTER TABLE mind_raw_evidence ADD COLUMN source_lineage_version INTEGER NOT NULL
     DEFAULT 0 CHECK (typeof(source_lineage_version) = 'integer' AND source_lineage_version >= 0);
 
+-- No hidden rowid: the three declared unique identities are the only possible
+-- REPLACE conflict targets, all guarded below.
 CREATE TABLE mind_evidence_source_lineage (
     operation_id TEXT PRIMARY KEY NOT NULL,
     subject_id TEXT NOT NULL REFERENCES mind_subjects(id) ON DELETE RESTRICT,
@@ -17,7 +19,7 @@ CREATE TABLE mind_evidence_source_lineage (
     UNIQUE (original_evidence_id, lineage_version),
     UNIQUE (origin, source_event_id),
     CHECK (replacement_evidence_id IS NULL OR original_evidence_id != replacement_evidence_id)
-);
+) WITHOUT ROWID;
 CREATE INDEX mind_source_lineage_replacement ON mind_evidence_source_lineage(replacement_evidence_id);
 -- REPLACE's implicit delete need not fire DELETE triggers. Reject every unique
 -- identity collision before insertion, independently of recursive_triggers.

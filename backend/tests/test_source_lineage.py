@@ -556,6 +556,39 @@ class SourceLineageTests(unittest.TestCase):
         with self.assertRaises(RawEvidenceHeadInvariantError):
             self.repo.get_by_id(self.old.id)
 
+    def test_replace_cannot_address_a_hidden_rowid(self):
+        record = self.writer().record_source_change(self.change)
+        before = self.repo.get_by_id(self.old.id)
+        stored = dict(self.connection.execute(
+            "SELECT * FROM mind_evidence_source_lineage").fetchone())
+        # All three business unique keys are fresh, isolating the hidden key.
+        change = change_for(before, self.new, scope=SourceChangeScope(None, 200))
+        raw = encode_request(change)
+        candidate = dict(stored, operation_id=str(change.operation_id),
+                         source_event_id=str(approval(change).source_event_id),
+                         lineage_version=2, request_json=raw,
+                         request_sha256=hashlib.sha256(raw.encode()).hexdigest())
+        columns = ','.join(f'"{column}"' for column in candidate)
+        for alias in ("rowid", "_rowid_", "oid"):
+            with self.subTest(alias=alias):
+                self.connection.execute("SAVEPOINT hidden_key_probe")
+                try:
+                    # The first row of a disposable pre-fix table has rowid 1.
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "has no column named " + alias):
+                        self.connection.execute(
+                            f'INSERT OR REPLACE INTO mind_evidence_source_lineage ("{alias}",{columns}) '
+                            f'VALUES (1,{",".join("?" for _ in candidate)})', tuple(candidate.values()))
+                    self.assertEqual(dict(self.connection.execute(
+                        "SELECT * FROM mind_evidence_source_lineage").fetchone()), stored)
+                    self.assertEqual(self.count(), 1)
+                    self.assertEqual(self.repo.get_by_id(self.old.id), before)
+                    self.assertEqual(self.repo.audit_source_lineage(), (record,))
+                    self.assertFalse(self.repo.check_current_use(self.old.id,
+                        EvidenceUse(EvidenceUsePurpose.EVIDENTIAL_SUPPORT, 150)).allowed)
+                finally:
+                    self.connection.execute("ROLLBACK TO hidden_key_probe")
+                    self.connection.execute("RELEASE hidden_key_probe")
+
     def test_upgrade_from_frozen_0008_preserves_actual_evidence_and_ids(self):
         migrations = Path(self.temp.name) / "old-migrations"
         migrations.mkdir()
