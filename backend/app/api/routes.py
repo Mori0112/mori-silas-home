@@ -386,6 +386,15 @@ def _build_pre_provider_admission_gate(
     return gate
 
 
+def _budget_dispatcher(request, connection):
+    composition = request.app.state.whole_mind_budget
+    decision = request.app.state.whole_mind_runtime_gate.decide(CHAT_TYPED_INGRESS_GATE)
+    if composition is None or composition.enabled is not True or decision.mode is not WholeMindMode.ACTIVE:
+        return None
+    # A configured Active budget path has no fallback to unmetered generate.
+    return composition.bind(connection)
+
+
 def _build_pre_begin_admission_gate(admission):
     if admission is None:
         return None
@@ -680,6 +689,7 @@ def create_turn(
         result = TurnOrchestrator(
             connection,
             request.app.state.turn_provider,
+            budget_dispatcher=_budget_dispatcher(request, connection),
         ).create(
             session_id=resolved_session_id,
             client_turn_id=str(payload.client_turn_id),
@@ -797,6 +807,7 @@ def retry_turn(
         result = TurnOrchestrator(
             connection,
             request.app.state.turn_provider,
+            budget_dispatcher=_budget_dispatcher(request, connection),
         ).retry(
             session_id=resolved_session_id,
             client_turn_id=str(client_turn_id),

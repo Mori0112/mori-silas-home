@@ -70,6 +70,7 @@ def create_app(
     whole_mind_runtime_gate: RuntimeGateSnapshot | None = None,
     whole_mind_shadow_observer: ShadowIngressObserver | None = None,
     whole_mind_durable_activation: DurableActivationSnapshot | None = None,
+    whole_mind_budget=None,
 ) -> FastAPI:
     resolved_database_path = (
         database_path_from_env()
@@ -123,6 +124,8 @@ def create_app(
                     logger.warning(
                         "Whole Mind accepted-occurrence recovery remained fail-closed."
                     )
+                if whole_mind_budget is not None and whole_mind_budget.enabled is True:
+                    whole_mind_budget.startup(connection)
             else:
                 # Only the authorized startup revocation carve-out runs here.
                 # Failure must stop this startup before any Off/Shadow acceptance.
@@ -136,6 +139,7 @@ def create_app(
     application.state.database_path = resolved_database_path
     application.state.turn_provider = turn_provider or FixedTurnProvider()
     application.state.whole_mind_runtime_gate = runtime_gate
+    application.state.whole_mind_budget = whole_mind_budget
     application.state.whole_mind_durable_activation = durable_activation
     application.state.whole_mind_recovery_cursor = None
     application.state.whole_mind_epoch_fence = None

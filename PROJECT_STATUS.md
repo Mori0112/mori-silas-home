@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-26
-> 本轮收尾：F1-4 第三小包 CauseReceipt 与 CR-R1 已通过最终终审（APPROVED for merge closeout），待本轮 PR 合并。Source Lineage 与 Dependency Integrity 已分别经 PR #32/#33 合并。当前 PR 合并后 F1-4 整体 COMPLETE。production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-5 尚未开始。
+> 最后更新：2026-09-27
+> 当前施工：F1-4 已经 PR #32/#33/#34 合入，整体 COMPLETE。F1-5 Canonical Budget Runtime 正在独立工位本地实现与验证，NOT APPROVED / 待终审；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-6 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
+
+2026-09-27：F1-5 采用一个施工包、账本/派发两个内部步骤。实现、边界、恢复信任前提及测试历史统一记录于 [F1_5_BUDGET_RUNTIME_REVIEW.md](docs/whole-mind/F1_5_BUDGET_RUNTIME_REVIEW.md)。仅本地施工与提交，不推送、不开 PR、不合并、不启用生产。下文 2026-09-26 记录是对应提交时的历史收尾状态，不覆盖 F1-4 已合并完成的当前事实。
 
 2026-09-26 正式收尾：F1-4 第一小包 Source Lineage（PR #32）与第二小包 Dependency Integrity（PR #33）均已完成、通过终审并合入 main。第三小包 CauseReceipt 与 CR-R1 已通过最终终审（APPROVED for merge closeout），待本轮 PR 合并；该 PR 合并后 F1-4 Validity Lineage + Dependency + Cause Integrity 整体 COMPLETE。production durable Active 继续 blocked；Stage 2D 仍 INCOMPLETE，D-1C deferred to Move-in Gate；F1-5 尚未开始。CR-R1 后验证为定向 5/5、相关回归 158/158（含真实加密恢复）；旧 693/693 属于 `a2d2cc67`，不冒充 CR-R1 后全量。Source Lineage R1 与 Dependency Integrity 的既有修补证据亦保持各自原记录。CauseReceipt 的预审 P2、CR-R1 finding、原红测、修补与测试历史均保留。详见 `docs/whole-mind/F1_4_CAUSE_RECEIPT_REVIEW.md` 及第一、第二小包审查记录。
 

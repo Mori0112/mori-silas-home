@@ -1,0 +1,112 @@
+# F1-5 Canonical Budget Runtime — implementation / review record
+
+Status: LOCAL IMPLEMENTATION / NOT APPROVED. Production durable Active blocked.
+Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F1-6 not started.
+Base: c0454294f60625e70fbeeaff4c0bfe0447e5b3bc.
+Branch: agent/whole-mind-f1-5-budget-runtime-20260927.
+
+## Challenge survey and implementation
+
+KEEP: F0 sole Budget owner; stable work admission and ancestor/shared ceilings;
+reserve before external handoff, unknown conservatism, final aggregate measurement,
+immutable facts, controlled expansion and strict recovery. Source Lineage,
+Dependency Integrity and CauseReceipt are already complete via PR32/33/34.
+Their local GateLimits/_Traversal remain engineering checks, not persistent quotas.
+
+SIMPLIFY: one package, two internal steps (ledger then dispatch). Four logical
+concepts use two physical SQLite tables: append-only events and checked object
+heads. Pools, immutable chains, reservations and deployment control are closed
+versioned record kinds, not a policy DSL or universal ownership graph.
+The SQL append trigger applies all head updates atomically; replay reconstructs
+them in scratch SQLite and compares every durable head. No daemon/propagator.
+
+CONFLICT: no F0 relaxation. Six F0 contracts and migrations 0001–0011 unchanged.
+No original chat-plan reconstruction or historical Spike work was required.
+
+The trusted WorkAdmissionAuthority resolves an exact typed operation, Subject,
+scope, inputs and authorization before and inside BEGIN IMMEDIATE. BudgetRuntime
+alone issues chain identities. Home composition derives work from canonical turn
+ID, excluding attempt number; children preserve parent/root and inherited pools.
+New independent turns still share Home/window ceilings. Background descendants
+cannot drop their background restriction. Pools are deduplicated: one settlement
+fact updates multiple projections, not multiple fees.
+
+## Units, boundaries, state
+
+Contract: home-budget-v1. Unit:
+canonical-utf8-input-output-bytes-and-dispatch-count-v1.
+Vectors are [dispatch count, canonical UTF-8 input bytes, output bytes].
+Integers are nonnegative, non-boolean, at most 2^53−1; no tokens/money/SQL mixing.
+Engineering maxima: depth 8; at most 10 unique applicable pools; 20 changed
+objects/event; 64KiB command/result, 128KiB changes, 16KiB/object; prepared request
+at most 1MiB. Replay uses the same transition and shape limits, not live allowance.
+Whole recovery input also retains the existing bounded recovery envelope.
+These are supported engineering shapes, not approved production spend amounts.
+
+reserved -> handed_off -> settled / unknown; reserved -> cancelled_unsent.
+Unknown retains at least the original hold or larger known floor. A trustworthy
+late final settlement records all consumption including an overrun; it is never
+clipped to a cap. Settlement is independent of spend allowance. Same operation
+replay is idempotent; payload/evidence conflicts cannot overwrite settled facts.
+Cancel/handoff linearize in a short transaction using object versions; dispatch
+occurs outside the transaction, only for a newly consumed (not replayed) handoff.
+
+Each startup advances a persisted fence without erasing chain/pool consumption.
+Old handed-off attempts are never sent again with their old permit. The only
+installed controlled dispatch contract is fixed-provider generation; no unknown
+tool effect is automatically retried. A new budget reservation is not action
+retry permission. Provider errors/invalid responses do not prove non-consumption.
+
+The existing pre_provider_gate retains Evidence admission. Budget measurement
+occurs after provider_context and adapter assembly. The frozen canonical bytes
+include messages/metadata, tools, output ceiling, capability, configuration and
+unit; final handoff rechecks the exact object/binding. Actual API create/retry
+reach the real ledger and dispatcher. Failures never fall back to old generate.
+Ordinary Off/Shadow and blocked paths do not acquire budget access. No production
+composition or real model is installed.
+
+## Restore trust boundary and limits
+
+Recovery private manifest / authoritative set are explicitly v5, adding budget
+events and projections. Old v4 artifacts require their pinned old runtime for
+restore, followed by explicit controlled upgrade/restore admission; v5 does not
+silently accept v4 inventory. Migration 0012 is LF-pinned and forward-only.
+
+The supported restore path publishes a private target-bound deployment receipt
+BEFORE publishing the restored DB. A restored ready ledger/config/new process ID
+does not authorize spending. Startup sees the receipt and preserves quarantine;
+normal subsequent startup cannot clear it. Only a newly authorized, scoped
+verified-no-post-snapshot-spend assertion is supported for clearing this gap.
+Unknown holds remain after that assertion. Other spending gaps remain blocked;
+no external reconciler exists. Normal same-store startup needs no manual Mori
+unlock, preserves history and advances the execution fence.
+
+Trust premise: the local controlled deployment port attests same-store continuity
+and preserves the supported restore receipt. Arbitrary out-of-band rollback plus
+receipt deletion cannot be detected from the rolled-back SQLite alone; this is
+not global exactly-once. Production deployment admission is not installed.
+Accounting/restore ports do not grant Off-mode general writes or widen A2.
+
+## Evidence history (development; final commit evidence to be appended)
+
+Supported existing Python 3.12.14 / SQLite 3.53.1 / FastAPI 0.139.2 and pinned
+age 1.3.2; no dependencies installed, real provider or private Home used.
+All test Home databases/keys are disposable fixtures and excluded from delivery.
+
+- budget-targeted-01: initial environment probe included unavailable optional
+  httpx (not a project dependency); removed that probe. Ledger test fixture also
+  failed cleanup due to an unclosed connection; fixed fixture, preserved log.
+- budget-targeted-02: 12 passed.
+- budget-dispatch-01: 19 passed.
+- budget-process-01: 22 passed, including actual process exits before external
+  call and after response but before settlement, and competing processes.
+- budget-migration-01: 56 run, 2 stale expected-migration-count failures; updated
+  assertions for 0012, without changing older SQL.
+- budget-boundaries-01: 87 run, 1 test-only cross-thread SQLite connection error
+  in the external-lock probe; probe now opens its connection on the dispatch
+  thread. Original failure preserved.
+
+These development runs used a dirty worktree at the base and are NOT claimed as
+clean implementation-commit evidence. Final targeted, recovery, independent
+pre-review and frozen full-backend evidence will identify their actual commits.
+No frontend change or unrelated frontend/full recovery deployment drill planned.

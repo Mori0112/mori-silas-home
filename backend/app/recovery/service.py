@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from ..db.connection import backup_database
+from ..whole_mind.budget_restore import restore_boundary_bytes, restore_boundary_path
 from .age_tool import VerifiedAgeTool, decrypt_with_age, encrypt_with_age
 from .archive import create_recovery_envelope, extract_recovery_envelope
 from .audit import RecoveryAuditError, RecoveryAuditSummary, audit_database
@@ -220,6 +221,13 @@ def restore_encrypted_backup(
         target.parent.mkdir(parents=True, exist_ok=True)
         result = RestoreResult(target, manifest, audit)
         _require_unused_sqlite_namespace(target)
+        # Publish the deployment quarantine BEFORE the restored DB can be used.
+        # A crash between these publications leaves a blocked namespace, never a
+        # spend-ready rollback. This receipt contains no private payload or key.
+        boundary = stage / "budget-restore.json"
+        boundary.write_bytes(restore_boundary_bytes(manifest))
+        _restrict_file(boundary)
+        _publish_no_replace(boundary, restore_boundary_path(target))
         _publish_no_replace(extracted.database_path, target)
         _notify(_stage_observer, "restore_target_published")
         foreign_sidecars = tuple(
@@ -345,7 +353,7 @@ def _sqlite_sidecars(target: Path) -> tuple[Path, Path, Path]:
 def _require_unused_sqlite_namespace(target: Path) -> None:
     if os.path.lexists(target):
         raise FileExistsError("Restore target already exists; overwrite is forbidden.")
-    if any(os.path.lexists(path) for path in _sqlite_sidecars(target)):
+    if any(os.path.lexists(path) for path in (*_sqlite_sidecars(target), restore_boundary_path(target))):
         raise RecoveryTargetNamespaceError(
             "Restore target SQLite namespace is already occupied."
         )

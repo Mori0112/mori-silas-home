@@ -137,9 +137,11 @@ class TurnOrchestrator:
         self,
         connection: sqlite3.Connection,
         provider: TurnProvider,
+        budget_dispatcher=None,
     ) -> None:
         self.repository = TurnRepository(connection)
         self.provider = provider
+        self.budget_dispatcher = budget_dispatcher
 
     def create(
         self,
@@ -255,10 +257,10 @@ class TurnOrchestrator:
                 created=created,
             )
         try:
-            raw = self.provider.generate(
-                context,
-                kind=turn.kind,
-            )
+            if self.budget_dispatcher is not None:
+                raw = self.budget_dispatcher.generate(context, turn)
+            else:
+                raw = self.provider.generate(context, kind=turn.kind)
         except Exception:
             try:
                 failed = self.repository.fail(

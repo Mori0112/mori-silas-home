@@ -1,0 +1,210 @@
+"""Final immutable byte request -> reservation -> one-use handoff -> usage evidence.
+
+Only trusted local composition can install this port. No production budget
+activation, price calibration, Scene or Action implementation is provided.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import time
+import uuid
+
+from .budget import (BudgetCommand, BudgetError, BudgetOperationId, UNIT, canonical,
+                     decode, digest, integer, require, text, units)
+from .budget_runtime import BudgetRuntime
+from .identity import SubjectIdentityRepository
+from .budget_restore import read_restore_boundary
+
+
+@dataclass(frozen=True)
+class BudgetPolicy:
+    configuration: str
+    chain_cap: tuple[int, int, int]
+    home_cap: tuple[int, int, int]
+    background_cap: tuple[int, int, int]
+    request_limit: int
+    output_limit: int
+    window_ms: int
+
+    def __post_init__(self):
+        text(self.configuration)
+        for cap in (self.chain_cap, self.home_cap, self.background_cap):
+            require(type(cap) is tuple, "Immutable policy caps required")
+            units(list(cap))
+        for value in (self.request_limit, self.output_limit, self.window_ms):
+            require(integer(value) > 0, "Invalid policy bound")
+        require(self.request_limit <= 1048576, "Unsupported request shape")
+
+
+@dataclass(frozen=True)
+class FrozenRequest:
+    wire: bytes
+
+    def __post_init__(self):
+        require(type(self.wire) is bytes and len(self.wire) <= 1048576, "Immutable bounded request required")
+        body = decode(self.wire.decode("utf-8"), 1048576)
+        require(type(body) is dict and body.get("unit") == UNIT, "Unknown request measurement")
+
+    @property
+    def fingerprint(self):
+        import hashlib
+        return hashlib.sha256(self.wire).hexdigest()
+
+
+@dataclass(frozen=True)
+class UsageEvidence:
+    request_digest: str
+    output: bytes
+    usage: tuple[int, int, int]
+    reference: str
+    unit: str = UNIT
+
+
+class ControlledFixedAdapter:
+    """Protocol-faithful byte fixture, not a real model/token/money guarantee.
+
+    Output bound is known and enforced BEFORE handoff; no after-the-fact clipping.
+    dispatch consumes the same bytes measured by the Budget Runtime.
+    """
+    capability = "controlled-provider-v1"
+
+    def __init__(self, reply=None, tools=()):
+        self.output = canonical(reply if reply is not None else [
+            {"role": "silas", "type": "text", "content": "我在。", "metadata": {}}
+        ]).encode("utf-8")
+        self.tools = canonical(list(tools))
+        self.calls = 0
+
+    def prepare(self, context, kind, policy):
+        require(len(self.output) <= policy.output_limit, "Adapter cannot enforce requested output ceiling")
+        messages = [{"id": m.id, "version": m.version, "role": m.role, "type": m.type,
+                     "content": m.content, "metadata": m.metadata} for m in context]
+        return FrozenRequest(canonical({"messages": messages, "kind": kind,
+            "tools": decode(self.tools), "output_limit": policy.output_limit,
+            "configuration": policy.configuration, "capability": self.capability, "unit": UNIT}).encode("utf-8"))
+
+    def validate(self, request, policy):
+        require(type(request) is FrozenRequest, "Wrong prepared request")
+        body = decode(request.wire.decode("utf-8"), 1048576)
+        require(body["output_limit"] == policy.output_limit and body["configuration"] == policy.configuration
+                and body["capability"] == self.capability and body["tools"] == decode(self.tools), "Changed prepared request")
+        require(len(self.output) <= body["output_limit"], "Output contract changed before dispatch")
+
+    def dispatch(self, request):
+        body = decode(request.wire.decode("utf-8"), 1048576)
+        require(len(self.output) <= body["output_limit"], "Output cannot fit before dispatch")
+        self.calls += 1
+        return UsageEvidence(request.fingerprint, self.output, (1, len(request.wire), len(self.output)),
+                             "controlled-response:" + request.fingerprint)
+
+
+class _ExactAuthority:
+    enabled = True
+
+    def __init__(self, command, guard):
+        self.command, self.guard = command, guard
+
+    def resolve(self, operation):
+        return self.command if operation == self.command.operation and self.guard() else None
+
+
+class BudgetComposition:
+    """An injected, per-capability startup composition for controlled acceptance.
+
+    deployment_check(path) is a trusted deployment assertion of same-store
+    continuity, not a caller field. Official restores leave an independently
+    checked deployment receipt, overriding same-store claims. Arbitrary filesystem
+    rollback with a removed receipt cannot be detected from SQLite alone. No
+    production composition/environment switch installs this authority.
+    """
+    def __init__(self, policy, adapter, deployment_check, *, enabled=False, clock=None):
+        require(adapter.capability == "controlled-provider-v1", "Unsupported dispatch/retry contract")
+        self.policy, self.adapter = policy, adapter
+        self.deployment_check, self.enabled = deployment_check, enabled
+        self.clock = clock or (lambda: time.time_ns() // 1000000)
+        self.epoch = None
+        self.path = None
+
+    def startup(self, connection):
+        require(self.enabled is True and self.epoch is None, "Disabled/already started budget composition")
+        path = Path(connection.execute("PRAGMA database_list").fetchone()[2]).resolve()
+        require(self.deployment_check(path) is True, "Deployment continuity was not admitted")
+        boundary = read_restore_boundary(path)
+        subject = SubjectIdentityRepository(connection).resolve_silas().id
+        command = BudgetCommand(BudgetOperationId(uuid.uuid4()), subject, "start", canonical({
+            "continuity": "restored" if boundary else "same_store", "backup": boundary,
+            "configuration": self.policy.configuration, "window_ms": self.policy.window_ms}),
+            "trusted-local-deployment-v1")
+        authority = _ExactAuthority(command, lambda: self.enabled is True and self.deployment_check(path) is True)
+        result = BudgetRuntime(connection, authority).execute(command.operation)
+        self.epoch, self.path = result.value["epoch"], path
+
+    def bind(self, connection):
+        require(self.enabled is True and self.epoch is not None, "Budget runtime not admitted at startup")
+        path = Path(connection.execute("PRAGMA database_list").fetchone()[2]).resolve()
+        require(path == self.path, "Foreign budget datastore")
+        return MeteredDispatcher(connection, self)
+
+
+class MeteredDispatcher:
+    def __init__(self, connection, composition):
+        self.connection, self.composition = connection, composition
+
+    def generate(self, context, turn):
+        c, p = self.composition, self.composition.policy
+        require(c.enabled is True, "Budget dispatch disabled")
+        subject = SubjectIdentityRepository(self.connection).resolve_silas().id
+
+        def pending():
+            row = self.connection.execute("SELECT status,attempt_no,session_id FROM turns WHERE id=?", (turn.id,)).fetchone()
+            return c.enabled is True and row is not None and tuple(row) == ("pending", turn.attempt_no, turn.session_id)
+
+        def execute(action, args, stage, guard=pending):
+            # Stable operation identities make replay inspectable, but a replayed
+            # handoff is never permission to dispatch again.
+            op = BudgetOperationId(uuid.uuid5(uuid.UUID(turn.id), str(turn.attempt_no) + ":budget:" + stage))
+            command = BudgetCommand(op, subject, action, canonical(args), "home-turn-controlled-budget-v1")
+            authority = _ExactAuthority(command, guard)
+            return BudgetRuntime(self.connection, authority).execute(op)
+
+        # Named-work authority uses the actual canonical Home turn, with retry
+        # attempt excluded from the work key. New turns still share Home quotas.
+        chain = execute("admit", dict(epoch=c.epoch, work="home-turn:" + turn.id, issuer="home-turn-v1",
+            parent=None, background=False, capability=c.adapter.capability, cap=list(p.chain_cap)), "admit").value
+        request = c.adapter.prepare(context, turn.kind, p)
+        require(type(request) is FrozenRequest, "Unknown prepared request type")
+        measured_wire = request.wire
+        c.adapter.validate(request, p)
+        reservation = execute("reserve", dict(epoch=c.epoch, chain=chain["id"], attempt=str(turn.attempt_no),
+            payload=request.fingerprint, input=len(request.wire), output=p.output_limit, unit=UNIT,
+            configuration=p.configuration, now_ms=integer(c.clock()), home_cap=list(p.home_cap),
+            background_cap=list(p.background_cap), request_limit=p.request_limit), "reserve").value
+
+        def handoff_guard():
+            c.adapter.validate(request, p)
+            require(request.wire == measured_wire, "Request changed after measurement")
+            # Re-read cancellation/attempt authority within the accepting DB tx.
+            return pending()
+
+        handed = execute("handoff", dict(reservation=reservation["id"], expected_version=reservation["version"],
+            epoch=c.epoch, payload=request.fingerprint), "handoff", handoff_guard)
+        require(not handed.replayed, "Consumed dispatch permit cannot be replayed")
+        r = handed.value
+        require(not self.connection.in_transaction, "External dispatch cannot hold a DB transaction")
+        try:
+            evidence = c.adapter.dispatch(request)
+            require(type(evidence) is UsageEvidence and evidence.request_digest == request.fingerprint
+                    and evidence.unit == UNIT, "Missing/mismatched usage evidence")
+            units(list(evidence.usage)); text(evidence.reference)
+            require(type(evidence.output) is bytes, "Unknown response encoding")
+            # This fixture's byte contract covers the exact response; unknown
+            # provider usage never falls back to measured response length.
+            require(tuple(evidence.usage) == (1, len(request.wire), len(evidence.output)), "Conflicting byte evidence")
+        except Exception:
+            execute("unknown", dict(reservation=r["id"], expected_version=r["version"], reason="unverified-consumption",
+                floor=[0, 0, 0], evidence="dispatch-interruption"), "unknown", lambda: c.enabled is True)
+            raise
+        execute("settle", dict(reservation=r["id"], expected_version=r["version"], usage=list(evidence.usage),
+            evidence=evidence.reference, unit=UNIT), "settle", lambda: c.enabled is True)
+        return decode(evidence.output.decode("utf-8"), 1048576)
