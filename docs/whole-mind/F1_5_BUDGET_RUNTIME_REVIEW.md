@@ -1,6 +1,8 @@
 # F1-5 Canonical Budget Runtime — implementation / review record
 
 Status: LOCAL IMPLEMENTATION / NOT APPROVED. Production durable Active blocked.
+Implementation, directed validation and independent pre-review remediation are
+complete locally; final external review/approval is still pending.
 Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F1-6 not started.
 Base: c0454294f60625e70fbeeaff4c0bfe0447e5b3bc.
 Branch: agent/whole-mind-f1-5-budget-runtime-20260927.
@@ -154,3 +156,55 @@ admission actually happened; initial disabled uses the existing ordinary path,
 while post-admission loss still fails closed. budget-review-disabled-fix: 14/14.
 fb2cd2c clean targeted/recovery evidence is 75/75 (budget-final-targeted); it does
 not cover the final startup-admission correction.
+
+## Final verified implementation and delivery
+
+Final runtime/code/SQL/tests:
+83a36de901c81af0641761093d504c0a00663f58.
+
+| Evidence | Exact revision | Result |
+| --- | --- | --- |
+| budget-final-targeted-v2.log | 83a36de901c81af0641761093d504c0a00663f58 | 77/77, 32.128s, no skips |
+| budget-backend-final.log | 83a36de901c81af0641761093d504c0a00663f58 | 739/739, 1857.936s, exit 0, no skips |
+| Same-agent final narrow review | 83a36de901c81af0641761093d504c0a00663f58 | Last P2 closed; no substantive new issue in the limited correction |
+
+Full backend command: python -B -m unittest discover. Exactly one full run;
+code stayed frozen/clean throughout. It was warranted by migration, strict
+recovery-format evolution and shared turn/API paths. Existing offsite tests use
+instrumented fakes/local fixtures, not a real B2 account or a reopened deployment
+drill. No frontend code changed, so no unrelated frontend test/build was run.
+There was no real provider, actual billing calibration or production activation.
+
+The final status-only commit changes PROJECT_STATUS.md and this file, not the
+above tested implementation. Exact final HEAD, all cumulative paths/stat/patch,
+post-test per-file diff, original command logs and independent-review records are
+exported in git-state.json and the review ZIP. Failed logs remain originals.
+ZIP CRC/member hashes and application of the cumulative binary patch to the
+exact base (result tree equal to HEAD) are verified during export.
+
+### Acceptance trace and explicit scope
+
+| Boundary | Concrete evidence |
+| --- | --- |
+| Identity, exact approval, no foreign writes | budget_runtime subject/disabled authority; budget_boundaries final-transaction revocation |
+| Atomic shared ceilings, children, window/CAS | runtime concurrent connections/children/window; process last-capacity competition; boundary maximum 8 ancestors/10 pools |
+| Retry/replay, unknown, cancellation | runtime replay/floor/late settlement; review cancel/refund/retry; process real exits |
+| Final aggregate payload, output ceiling, no fallback | dispatch actual API/create/retry, aggregate/output tests; boundaries payload/tools mutation and outside-transaction lock probe |
+| Concurrent handoff/cancel and debt | boundary two-connection race; review overrun and unknown-floor block already-reserved work |
+| Expansion and no domain ownership | runtime approved/denied expansion; only budget-owned objects are mutated |
+| Normal restart versus older backup | process/review actual restart/retry; recovery real encrypted restore and persistent quarantine |
+| Immutability, corruption, version, migration | runtime UPDATE/DELETE/REPLACE/rowid negatives; boundaries deleted projection/unknown version; recovery clean checkout LF/checksum/0011 upgrade/repeat/negative |
+| Off/Shadow/blocked and old Active | dispatch mode tests; review dual-instance disablement at reserve/handoff, blocked regenerate/retry, initial-disabled versus lost-admission |
+| Prior packages | full 739-test backend includes Source Lineage, Dependency Integrity, CauseReceipt and CR-R1 recovery regressions |
+
+Future Scene/Context/tool consumers have only the exact-operation authority,
+ledger and controlled dispatch protocol. There is no real Scene identity,
+Context ranking/degradation, tool-effect retry owner, provider tokenizer, pricing
+or external reconciliation implementation. Initial absent/disabled budget
+composition keeps the prior fixed-provider path; only an admitted controlled
+budget path is budget-protected, and that path cannot fail back to old generate.
+This is not a production allowance or proof of real token/money hard caps.
+
+Final status: F1-5 local implementation pending final review / NOT APPROVED;
+production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in
+Gate. No push, PR, merge, F1-6 work or additional governance package.
