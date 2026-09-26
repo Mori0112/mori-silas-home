@@ -195,6 +195,7 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.whole_mind.cause_admission import CauseAdmission, CauseReceiptGate
         from app.whole_mind.cause_receipt import CauseRequest, CauseRevocation, CauseUseRequirement, RevocationKind
         from app.whole_mind.cause_repository import CauseRepository
+        from app.whole_mind.dependency import GateLimits
         from app.whole_mind.dependency_gate import DependencyGate
         from app.whole_mind.source_lineage import EvidenceUsePurpose
 
@@ -204,11 +205,16 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         try:
             owner = CauseOwner(c, temporary=True)
             m = owner.approve(manifest_for(edge(a)))
-            self.assertTrue(DependencyGate(c, owners={OWNER: owner}).capture_and_commit(OWNER, m.operation).allowed)
+            limits = GateLimits(nodes=128, edges=512, depth=32, work=8192)
+            gate = DependencyGate(c, owners={OWNER: owner}, limits=limits)
+            self.assertTrue(gate.capture_and_commit(OWNER, m.operation).allowed)
+            for _ in range(31):
+                m = owner.approve(manifest_for(edge(m.target)))
+                self.assertTrue(gate.capture_and_commit(OWNER, m.operation).allowed)
             request = CauseRequest(uuid.uuid4(), m.target, m.digest, EvidenceUsePurpose.DECISION_REASON,
                 uuid.uuid4(), "controlled-active")
             authority = ControlledCauseAuthority(request)
-            service = CauseAdmission(c, owners={OWNER: owner}, authority=authority)
+            service = CauseAdmission(c, owners={OWNER: owner}, authority=authority, limits=limits)
             result = service.admit(request.operation)
             self.assertTrue(result.admitted)
             receipt = result.receipt

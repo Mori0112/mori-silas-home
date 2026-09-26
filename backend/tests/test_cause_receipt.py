@@ -523,3 +523,16 @@ class CauseReceiptTests(unittest.TestCase):
             self.c.execute("UPDATE mind_cause_receipts SET request_json=?,payload_sha256=?", (raw, digest(raw + raw_roots)))
             with self.assertRaises(DependencyError): self.repo.get(receipt.id)
             self.assertFalse(self.use(m, receipt).allowed)
+
+    def test_supported_high_depth_admission_and_use_remain_recoverable(self):
+        limits = GateLimits(nodes=128, edges=512, depth=32, work=8192)
+        self.gate = DependencyGate(self.c, owners={OWNER: self.owner}, limits=limits, cause_gate=CauseReceiptGate())
+        self.service = CauseAdmission(self.c, owners={OWNER: self.owner}, authority=self.authority, limits=limits)
+        m = self.commit(manifest_for(edge(self.a)))
+        for depth in range(2, 33):
+            m = self.commit(manifest_for(edge(m.target)))
+            if depth in (17, 32):
+                receipt = self.issue(m)
+                self.assertTrue(self.use(m, receipt).allowed)
+                self.assertEqual(self.repo.get(receipt.id), receipt)
+        self.assertEqual(self.repo.audit_recovery_state(), (2, 0))
