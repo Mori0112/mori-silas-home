@@ -392,6 +392,7 @@ def _budget_dispatcher(request, connection):
     composition = request.app.state.whole_mind_budget
     decision = request.app.state.whole_mind_runtime_gate.decide(CHAT_TYPED_INGRESS_GATE)
     if (composition is None or decision.mode is not WholeMindMode.ACTIVE
+            or not request.app.state.whole_mind_budget_admitted
             or request.app.state.whole_mind_durable_activation.state is not DurableActivationState.READY):
         return None
     fence = request.app.state.whole_mind_epoch_fence

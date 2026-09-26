@@ -145,3 +145,12 @@ budget-entry-recovery-regression-01 116/116. All correspond to 53e3ec6, not the
 later remediation. Earlier budget-candidate-targeted-01 failed 20 provenance
 checks because Git index permissions prevented the preceding commit; it is
 retained, not counted as a successful implementation run.
+
+Same-agent difference review of fb2cd2c4fed1242af17235c9ab84db0a27ba8fdd closed the
+original four paths but found one additional P2: initially disabled injection was
+incorrectly treated like an admitted budget failure. Reproduced in
+budget-review-disabled-red (2 tests, 1 error). Startup now records whether budget
+admission actually happened; initial disabled uses the existing ordinary path,
+while post-admission loss still fails closed. budget-review-disabled-fix: 14/14.
+fb2cd2c clean targeted/recovery evidence is 75/75 (budget-final-targeted); it does
+not cover the final startup-admission correction.

@@ -43,6 +43,24 @@ class BudgetReviewDispatchTests(unittest.IsolatedAsyncioTestCase):
     send=dispatch_fixture.BudgetDispatchTests.send
     audit=dispatch_fixture.BudgetDispatchTests.audit
 
+    async def test_initial_disabled_budget_is_not_an_admitted_budget_path(self):
+        app=self.make_app()
+        self.composition.enabled=False
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body())
+        self.assertEqual(result["data"]["turn"]["status"],"completed",result)
+        self.assertEqual(self.provider.calls,1)
+        self.assertEqual(self.adapter.calls,0)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM mind_budget_events").fetchone()[0],0)
+
+    async def test_admitted_budget_later_disabled_cannot_fallback(self):
+        app=self.make_app()
+        async with app.router.lifespan_context(app):
+            self.composition.enabled=False
+            with self.assertRaises(BudgetError):
+                await self.send(app,self.body())
+        self.assertEqual((self.provider.calls,self.adapter.calls),(0,0))
+
     async def test_real_restart_retry_reclaims_only_durably_unsent_attempt(self):
         from app.db.message_authority import TurnRepository
         result=await asyncio.to_thread(subprocess.run,
