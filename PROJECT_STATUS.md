@@ -51,6 +51,7 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 
 ## 最近完成
 
+- 2026-09-26 CR-R1 补修：真实临时 Home 已复现根撤销接受（8192）与恢复审计（4096）的工作量限额不一致；仅统一 CauseReceipt 历史读回与根撤销审计的既有受支持上限，普通运行预算及权限不变。保留 `2bac3e7` 红测；实现 `c1a41aa5d6c9bcdb5c11bf42da821a531987f859` 新增定向 5/5（含真实加密恢复）、相关回归 158/158 通过；一次只读差异复核无新 finding。旧 693/693 仍只属于 `a2d2cc67`，本轮未重跑全量。第三小包仍待终审 / NOT APPROVED，F1-4 未完成，production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；未 push／PR／合并／启用生产，未开始 F1-5。详见 CauseReceipt 审查记录 CR-R1 补充节。
 - 2026-09-26：F1-4 第三小包 CauseReceipt 本地实现及预审修补完成，待终审 / NOT APPROVED。独立只读预审发现 1 项 P2（受支持高深度签发后的恢复读回限额不一致），已保留红测并最小修复；最终实现 `a2d2cc6717074eb54061dea39fb06a24d0506726` 定向 41/41、完整后端 693/693 通过。新增前向迁移 0011 与严格恢复清单 v4；无生产签发 adapter 或心理 owner，不代表 F1-4 整体完成。未 push／PR／合并／启用生产，未开始 F1-5；Stage 2D 仍 INCOMPLETE，D-1C 延后至 Move-in Gate。
 - 2026-09-26：F1-4 第一小包来源沿革通过最终独立终审并完成，PR #32 已合并。R1 REPLACE／隐式 rowid finding 已修复；修补后定向 153/153、迁移 49/49、恢复 19/19 与双配置 checksum 检出通过。旧 620/620 属于 R1 前版本，不作为修补后全量结果。Dependency Integrity、CauseReceipt 尚未开始；F1-4 未完成；production durable Active blocked。Stage 2D 仍 INCOMPLETE，D-1C 延后至 Move-in Gate。详见 `docs/whole-mind/F1_4_SOURCE_LINEAGE_REVIEW.md` 与 R1 补修记录。
 - 2026-09-26：F1-4 第一小包来源沿革在独立分支实现，定向 151 项、迁移 49 项、完整后端 620 项及最终恢复 19 项通过；独立只读代理发现的历史读快照 P2 已修复复核。新 0009 固定 LF 检出并验证 checksum；未改旧迁移。未 push／开 PR／合并，未启用生产，状态仍 NOT APPROVED；第一小包待独立代码审查，F1-4 未完成。

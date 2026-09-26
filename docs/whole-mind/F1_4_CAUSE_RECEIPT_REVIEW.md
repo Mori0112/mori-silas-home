@@ -175,3 +175,111 @@ Third package is **pending final review / NOT APPROVED**, not merged or producti
 accepted. First two packages remain complete and merged. F1-4 overall is not yet
 closed; production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No push, PR, merge, production activation or F1-5 work occurred.
+
+## CR-R1 final-review supplement — 2026-09-26
+
+This section supersedes only the earlier “no open verified finding” handoff
+assessment; it preserves the original P2 depth finding, fixes and test history.
+CR-R1 was independently reported as P2/MEDIUM with real Home reachability not
+yet established. It is now **confirmed on real temporary Home data** and locally
+remediated, pending final review / **NOT APPROVED**.
+
+### Reachability and retained failure evidence
+
+Incoming clean handoff: `00db045020cbcb5279e0db7e2fbf0af6d93df1b8`.
+Supported Python 3.12.14 / SQLite 3.53.1 and the existing pinned age 1.3.2
+environment were reused; no installation or private Home data was involved.
+
+- The supplied real-Home 30-second probe reached 224 legal lineage rows with no
+  failure; the 60-second withdrawal-only measurement reached 320 rows / 827
+  work. Both are **inconclusive time-limited probes**, not exclusion evidence.
+- A bounded 900-second / 1200-row probe used actual `/turns → A2 → A1`, two real
+  occurrences, exact controlled source-change approvals, future-scoped semantic
+  revisions, and existing Home recall/soft-delete APIs followed by A1 validity
+  synchronization. No fabricated SQL lineage, source mock, disabled trigger,
+  production adapter, or manually appended validity event.
+- At 576 lineage rows this shape measured 3876 work; at 640 it measured 4307.
+  With 640 legal revisions and three validity events on each source, an
+  8192-profile ROOT revocation was accepted and persisted, but the unchanged
+  default recovery audit failed with `sqlite3.OperationalError: interrupted`.
+  The same database audited successfully as `(0, 1)` under a read-only
+  maximum-profile control, with zero writes. Probe completed in 397.03 seconds.
+  640 is a verified reproducing sample, not a claim of the global minimum.
+- Test-only red commit `2bac3e719e5d23126ba6b70578b23ae1a60d603b` adds a real
+  canonical Home fixture with an earlier issued receipt/manifest (TEMP owner
+  only). Its measured root work was 4308. Five tests ran in 393.321 seconds:
+  two passed; ROOT audit, ROOT_SCOPE audit and real encrypted backup's
+  authoritative audit failed at the expected root-history traversal.
+  The encrypted path failed before restore; this is not presented as a
+  successful pre-fix restore.
+
+Original probe logs, original red traceback log, and the earlier review ZIP are
+retained unchanged. The new review ZIP includes this turn's probes and logs;
+the supplied synthetic 4100-row probe was not used as real-Home proof.
+
+### Minimal remediation and unchanged boundaries
+
+Runtime/test commit: `c1a41aa5d6c9bcdb5c11bf42da821a531987f859`.
+Only `cause_repository.py` changes runtime behavior: historical receipt readback
+and ROOT/ROOT_SCOPE recovery audit now share one immutable existing supported
+ceiling profile: nodes 128, edges 512, depth 32, work 8192. The receipt path
+already used those limits; the root-revocation audit no longer silently falls
+back to 4096. Work remains bounded, including SQLite progress-handler work.
+
+Normal live defaults remain 64/256/16/4096. No admission/use authority, source
+binding, root/scope revocation meaning, current-use eligibility, owner semantics
+or history is rewritten. No source-lineage/dependency infrastructure changes,
+SQL/migration changes, recovery-v4 format changes, F0 edits or production
+activation. Recovery validation does not issue a receipt or grant current use.
+
+### CR-R1 verification and delta review
+
+| Evidence | Exact code/test commit | Result |
+| --- | --- | --- |
+| cr-r1-red.log | 2bac3e719e5d23126ba6b70578b23ae1a60d603b | 5 run, 2 passed, 3 expected errors; 393.321 seconds |
+| cr-r1-green.log | c1a41aa5d6c9bcdb5c11bf42da821a531987f859 | 5/5 passed; 448.996 seconds; exit 0; measured work 4309 |
+| cr-r1-regression.log | c1a41aa5d6c9bcdb5c11bf42da821a531987f859 | 158/158 passed; 142.047 seconds; exit 0 |
+
+Both passing runs started on the same clean implementation commit. The work
+counter varies slightly with SQLite statement progress accounting (4307 probe,
+4308 red fixture, 4309 green fixture); all measurements are within the actual
+4096–8192 mismatch interval. Neither success was synthesized or skipped.
+
+The new tests cover both root kinds, read-only audit and close/reopen, retained
+receipt/revocation history, scope/global restrictions and denial of authorized
+use, insufficient/default work budgets without partial mutation or poisoned
+recovery, disabled/default authority without SQL, and actual pinned-age
+encrypted backup/restore containing both revocation kinds.
+
+The 158-test related run covers existing CauseReceipt (including 17/32-level
+receipt readback), dependency integrity/final-review regressions, source lineage,
+recovery service/audit/contracts, runtime gates and durable activation.
+Full backend 693/693 remains evidence for `a2d2cc67`, **not** CR-R1. No full
+backend or frontend rerun: this patch changes one historical budget selection,
+with no schema, format, contract or frontend change.
+
+One independent read-only delta reviewer (Heisenberg,
+`01a0dcce-1396-7ff3-95c4-2dd4944ff113`) reviewed incoming handoff through
+`c1a41aa`: **no concrete findings**. It confirmed supported historical ceilings,
+real Home reachability, restrictions/atomicity, unchanged live defaults and the
+158-test evidence. No edits or extra test execution by the reviewer.
+
+At its final read the costly five-test green run was still pending; that
+limitation is preserved verbatim in the review result, not rewritten as an
+independent witnessed pass. The main agent subsequently verified all five
+passed (including actual encrypted restore), exit 0, on unchanged `c1a41aa`.
+No second broad review or semantic changes followed. The reviewer notes that
+work measurements are SQLite-runtime-specific, recovery remains bounded by
+8192, and the encrypted fixture restores both root kinds together while
+scope-sensitive behavior is checked separately.
+
+Final HEAD may differ from the tested implementation only in PROJECT_STATUS and
+this review record. The new ZIP contains incoming-handoff-to-final incremental
+patch, original-main-to-final cumulative patch, exact git state, tests, failures,
+review result, hash inventory and isolated-index cumulative-patch verification.
+No database, key, dependency directory, private material or full workspace export.
+
+CauseReceipt remains **NOT APPROVED / pending final review**; first two packages
+remain complete; F1-4 overall incomplete; production durable Active blocked;
+Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No push, PR, merge,
+production activation or F1-5 work.
