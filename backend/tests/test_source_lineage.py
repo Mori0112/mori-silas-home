@@ -616,7 +616,7 @@ class SourceLineageTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate_datastore(old_path)
             self.assertEqual(old_connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 8)
-            self.assertEqual(upgrade_database(old_path).applied_versions, (9, 10))
+            self.assertEqual(upgrade_database(old_path).applied_versions, (9, 10, 11))
             validate_datastore(old_path)
             repo = RawEvidenceRepository(old_connection)
             self.assertEqual(repo.get_by_id(self.old.id), self.old)

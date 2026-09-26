@@ -37,6 +37,16 @@ class _Traversal:
         # revisited along a longer path still consumes the depth allowance.
         self.seen = {}
         self.stack = set()
+        self.roots = {}
+        self.synchronize = True
+        self.historical = False
+
+    def begin_phase(self, *, synchronize, historical=False):
+        """Share counters across cause preflight/current use; never refill budget."""
+        self.seen.clear()
+        self.stack.clear()
+        self.roots.clear()
+        self.synchronize, self.historical = synchronize, historical
 
     def spend(self, amount=1):
         self.work += amount
@@ -90,19 +100,28 @@ class _Traversal:
                 raise _Denied("evidence_pin_unknown")
             # A1 appends an event before updating its head. A failing head or
             # direct-obligation trigger must not commit the preceding event.
-            with self.gate._atomic("dependency_source_sync"):
-                decision = self.gate.evidence.check_current_use(pin.evidence_id, EvidenceUse(item.role, self.now))
-            if not decision.allowed or EvidenceVersionPin.of(decision.record) != pin:
-                raise _Denied("evidence_pin_restricted")
+            if self.synchronize:
+                with self.gate._atomic("dependency_source_sync"):
+                    decision = self.gate.evidence.check_current_use(pin.evidence_id, EvidenceUse(item.role, self.now))
+                if not decision.allowed or EvidenceVersionPin.of(decision.record) != pin:
+                    raise _Denied("evidence_pin_restricted")
+            elif self.historical:
+                event = self.gate.evidence.validity_events(pin.evidence_id)[pin.validity_version - 1]
+                if event.to_use_eligibility.value != "eligible":
+                    raise _Denied("historical_pin_was_not_eligible")
+            prior = self.roots.setdefault(pin.evidence_id, pin)
+            if prior != pin:
+                raise _Denied("conflicting_root_versions")
             height = 0
         else:
             if pin.subject != self.subject:
                 raise _Denied("subject_mismatch")
             self.stack.add(pin)
             m = self.gate.repository.get(pin)
-            self.gate.require_header(m, current=True)
-            if self.gate.repository.is_restricted(m):
-                raise _Denied("owner_version_requires_revalidation")
+            if not self.historical:
+                self.gate.require_header(m, current=True)
+                if self.gate.repository.is_restricted(m):
+                    raise _Denied("owner_version_requires_revalidation")
             height = 1 + max(self.walk(child, depth + 1) for child in m.inputs)
             self.stack.remove(pin)
         self.seen[key] = height
@@ -111,12 +130,16 @@ class _Traversal:
 
 class DependencyGate:
     def __init__(self, connection: sqlite3.Connection, *,
-                 owners: dict[str, DependencyOwner] | None = None, limits: GateLimits | None = None):
+                 owners: dict[str, DependencyOwner] | None = None, limits: GateLimits | None = None,
+                 cause_gate=None):
         self.connection = connection
         self.owners = MappingProxyType(dict(owners or {}))
         self.limits = limits or GateLimits()
         self.repository = DependencyRepository(connection)
         self.evidence = RawEvidenceRepository(connection)
+        # Trusted server composition only. A declaring owner fails closed if
+        # this port is absent; ordinary operations need no cause receipt.
+        self.cause_gate = cause_gate
 
     def owner(self, pin):
         owner = self.owners.get(pin.owner)
@@ -277,11 +300,22 @@ class DependencyGate:
                     return DependencyDecision(False, "owner_version_requires_revalidation",
                                               self.repository.restricted_impacts(m))
                 traversal = _Traversal(self, m.target.subject, int(time.time() * 1000))
+                resolve_cause = getattr(owner, "cause_requirement", None)
+                requirement = resolve_cause(operation, pin) if resolve_cause is not None else None
+                if requirement is not None:
+                    if self.cause_gate is None:
+                        raise _Denied("required_cause_gate_missing")
+                    with self._budget(traversal):
+                        self.cause_gate.prepare(self, m, traversal, requirement)
+                    traversal.begin_phase(synchronize=True)
                 decision, ordinal = self._inputs(m, traversal.now, traversal)
                 if not decision.allowed:
                     if ordinal is not None and self.connection.in_transaction:
                         self.repository.restrict(m, ordinal, "gate:" + decision.reason, int(time.time() * 1000))
                     return decision
+                if requirement is not None:
+                    with self._budget(traversal):
+                        self.cause_gate.finish(self, m, traversal, requirement)
                 if accept:
                     with self._budget(traversal), self._atomic("dependency_use"):
                         traversal.spend()

@@ -187,6 +187,68 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         finally:
             connection.close()
 
+    def test_cause_receipt_and_root_revocation_survive_real_encrypted_restore(self) -> None:
+        import uuid
+        from tests.source_lineage_test_support import create_pair
+        from tests.dependency_test_support import OWNER, edge, manifest_for
+        from tests.cause_test_support import CauseOwner, ControlledCauseAuthority
+        from app.whole_mind.cause_admission import CauseAdmission, CauseReceiptGate
+        from app.whole_mind.cause_receipt import CauseRequest, CauseRevocation, CauseUseRequirement, RevocationKind
+        from app.whole_mind.cause_repository import CauseRepository
+        from app.whole_mind.dependency import GateLimits
+        from app.whole_mind.dependency_gate import DependencyGate
+        from app.whole_mind.source_lineage import EvidenceUsePurpose
+
+        self.database = self.root / "causes.sqlite3"
+        a, _ = create_pair(self.database)
+        c = connect_database(self.database)
+        try:
+            owner = CauseOwner(c, temporary=True)
+            m = owner.approve(manifest_for(edge(a)))
+            limits = GateLimits(nodes=128, edges=512, depth=32, work=8192)
+            gate = DependencyGate(c, owners={OWNER: owner}, limits=limits)
+            self.assertTrue(gate.capture_and_commit(OWNER, m.operation).allowed)
+            for _ in range(31):
+                m = owner.approve(manifest_for(edge(m.target)))
+                self.assertTrue(gate.capture_and_commit(OWNER, m.operation).allowed)
+            request = CauseRequest(uuid.uuid4(), m.target, m.digest, EvidenceUsePurpose.DECISION_REASON,
+                uuid.uuid4(), "controlled-active")
+            authority = ControlledCauseAuthority(request)
+            service = CauseAdmission(c, owners={OWNER: owner}, authority=authority, limits=limits)
+            result = service.admit(request.operation)
+            self.assertTrue(result.admitted)
+            receipt = result.receipt
+            rev = CauseRevocation(uuid.uuid4(), m.target.subject, RevocationKind.ROOT,
+                uuid.uuid4(), "controlled-active", "explicit-review", 0, root=receipt.roots[0])
+            authority.requests[rev.operation] = rev
+            self.assertTrue(service.revoke(rev.operation).admitted)
+        finally:
+            c.close()
+        backup = self.backup()
+        target = self.root / "causes-restored.sqlite3"
+        restored = self.restore(target)
+        self.assertEqual(backup.audit, restored.audit)
+        self.assertEqual(restored.audit.counts["whole_mind_cause_receipts"], 1)
+        self.assertEqual(restored.audit.counts["whole_mind_cause_revocations"], 1)
+        c = connect_database(target)
+        try:
+            self.assertEqual(CauseRepository(c).get(receipt.id), receipt)
+            self.assertEqual(CauseRepository(c).audit_recovery_state(), (1, 1))
+            self.assertFalse(CauseAdmission(c).admit(request.operation).admitted)
+            self.assertFalse(DependencyGate(c).use(uuid.uuid4(), m.target).allowed)
+            self.assertIsNone(c.execute("SELECT 1 FROM sqlite_master WHERE name='fixture_owner'").fetchone())
+            # Recompose only a TEMP controlled owner to prove stored revocation
+            # remains decisive even with otherwise valid owner authorization.
+            owner = CauseOwner(c, temporary=True)
+            c.execute("INSERT INTO fixture_owner VALUES (?,?,?)", (str(m.target.identity), m.target.version, m.digest))
+            op = uuid.uuid4()
+            owner.uses.add((op, m.target))
+            owner.requirements[op, m.target] = CauseUseRequirement(receipt.id, 1, request.purpose)
+            self.assertFalse(DependencyGate(c, owners={OWNER: owner}, cause_gate=CauseReceiptGate()).use(op, m.target).allowed)
+            self.assertEqual(c.execute("SELECT count(*) FROM fixture_uses").fetchone()[0], 0)
+        finally:
+            c.close()
+
     async def test_restored_database_passes_real_application_lifespan_startup(self) -> None:
         self.backup()
         target = self.root / "startup.sqlite3"
