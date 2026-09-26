@@ -67,7 +67,11 @@ class CauseRepository:
     def get(self, identity):
         """Historical owner readback; no current-use permission is inferred."""
         from .dependency_gate import DependencyGate, _Traversal
-        gate = DependencyGate(self.connection)
+        # Historical recovery must cover every supported accepting shape,
+        # rather than accidentally impose the smaller live default profile.
+        # Still bounded by the existing hard ceilings; this grants no use.
+        gate = DependencyGate(self.connection,
+            limits=GateLimits(nodes=128, edges=512, depth=32, work=8192))
         traversal = _Traversal(gate, None, 0)
         with gate._budget(traversal):
             receipt = self.bound(identity)
