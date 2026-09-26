@@ -4,6 +4,18 @@ Status: 第二小包待终审 / NOT APPROVED. F1-4 overall incomplete.
 Production durable Active remains blocked. Dependency Integrity only;
 CauseReceipt not started. Stage 2D remains INCOMPLETE; D-1C deferred to Move-in Gate.
 
+## Final-review supplement follow-up (2026-09-26)
+
+DI-R1 / DI-R2 were reproduced in the supported real Home environment and locally
+repaired in `2872cd40e74b02c8279322909276d97aa7c3b7bd`. New selected verification:
+40 dependency/final-review + 153 related + 49 migration + 41 recovery tests pass;
+one read-only diff review found no actionable findings. Full backend was not
+rerun; 656/656 below remains evidence only for the earlier 26771ff6 implementation.
+Original failures, intermediate runs and scope limits are retained in
+[DI-R1 / DI-R2 remediation](F1_4_DEPENDENCY_INTEGRITY_DI_R1_R2_REVIEW.md).
+Status remains pending final review / NOT APPROVED, production Active blocked.
+The original implementation/review history below is preserved, not rewritten.
+
 ## Challenge survey (2026-09-26)
 
 Base: `59d4862c35c8080e37001a6e0220d54777394000` (remote main verified).

@@ -12,6 +12,8 @@
 
 ## 现在在哪
 
+2026-09-26 终审补修更新：仅 DI-R1／DI-R2 已在受支持真实 Home 环境复现并最小修补，本地代码／测试提交 `2872cd40e74b02c8279322909276d97aa7c3b7bd`。本轮定向 40/40、相关回归 153/153、迁移 49/49、恢复 41/41 通过；一次只读差异复核无新增可操作 finding。未重跑完整后端，下面旧 656/656 仅对应旧实现提交。原失败、修补过程与测试证据见 `docs/whole-mind/F1_4_DEPENDENCY_INTEGRITY_DI_R1_R2_REVIEW.md`。第二小包仍待终审 / NOT APPROVED，F1-4 整体未完成；production durable Active blocked，CauseReceipt 尚未开始，Stage 2D INCOMPLETE、D-1C 延后至 Move-in Gate。未 push／PR／merge。以下保留上一轮交付记录。
+
 F1-4 第二小包 Dependency Integrity｜依赖完整性已完成本地实现、定向测试和只读独立审查修补，状态仍为**待终审 / NOT APPROVED**。实现提交 `26771ff6f18f8fd23dbea2f297161a3a696b2b82` 的新增定向 33/33、完整后端 656/656 通过；独立审查原 1 项 P1、2 项 P2 已定向修补并由同一代理复核闭合，历史证据保留。未 push／PR／merge。第一小包来源沿革已终审通过并合入（PR #32），其语义不变。第二包只提供结构性依赖记录、直接限制／复核义务和最终事务递归 gate；不实现心理 owner。F1-4 整体未完成，CauseReceipt 尚未开始，production durable Active 继续 blocked。Stage 2D 仍 INCOMPLETE，D-1C 延后至 Move-in Gate。施工与测试记录见 `docs/whole-mind/F1_4_DEPENDENCY_INTEGRITY_REVIEW.md`；下文旧记录中的“Dependency Integrity 尚未开始”保留为第一包交付时的历史状态。
 
 项目是一个可在本地运行的移动端优先原型，已完成开屏、进入动画、主页和基础聊天界面。
