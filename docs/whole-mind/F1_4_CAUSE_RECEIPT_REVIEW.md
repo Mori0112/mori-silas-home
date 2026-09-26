@@ -1,8 +1,10 @@
 # F1-4 CauseReceipt — construction and review record
 
-Status: 第三小包本地实现及预审修补完成，待终审 / NOT APPROVED. Source Lineage and Dependency Integrity
-are complete and merged (PR #32 / #33). F1-4 remains incomplete. Production
-durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.
+Status: CauseReceipt and CR-R1 final review **APPROVED for merge closeout**;
+the third-package PR is pending merge. Source Lineage and Dependency Integrity
+are complete and merged (PR #32 / #33). This PR merge completes F1-4 as a whole.
+Production durable Active remains blocked; Stage 2D INCOMPLETE; D-1C deferred to
+Move-in Gate; F1-5 has not started.
 
 ## Baseline and short challenge survey
 
@@ -279,7 +281,9 @@ patch, original-main-to-final cumulative patch, exact git state, tests, failures
 review result, hash inventory and isolated-index cumulative-patch verification.
 No database, key, dependency directory, private material or full workspace export.
 
-CauseReceipt remains **NOT APPROVED / pending final review**; first two packages
-remain complete; F1-4 overall incomplete; production durable Active blocked;
-Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No push, PR, merge,
-production activation or F1-5 work.
+CauseReceipt and CR-R1 are **APPROVED for merge closeout**, with the third-package
+PR pending. First two packages are complete and merged; merging this PR will make
+F1-4 overall COMPLETE. Production durable Active remains blocked; Stage 2D
+INCOMPLETE; D-1C deferred to Move-in Gate; F1-5 has not started. At the time of
+this reviewed branch state there has been no push, PR, merge, production
+activation or F1-5 work.
