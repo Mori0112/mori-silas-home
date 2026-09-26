@@ -12,6 +12,10 @@
 
 ## 现在在哪
 
+2026-09-26 正式收尾：F1-4 第二小包 Dependency Integrity 已完成并通过最终终审（APPROVED for merge closeout）；第一小包 Source Lineage 已完成。F1-4 整体仍未完成，第三小包 CauseReceipt 尚未开始。production durable Active 继续 blocked；Stage 2D 仍 INCOMPLETE，D-1C deferred to Move-in Gate。DI-R1／DI-R2 修补后的验证为定向 40/40、相关回归 153/153、迁移 49/49、恢复 41/41；旧 656/656 属于实现提交 `26771ff6f18f8fd23dbea2f297161a3a696b2b82`，不是 DI-R1／DI-R2 修补后全量结果。原独立审查 1 项 P1、2 项 P2 及 DI-R1／DI-R2 finding、修补和测试历史均保留。详见 `docs/whole-mind/F1_4_DEPENDENCY_INTEGRITY_REVIEW.md`、`docs/whole-mind/F1_4_DEPENDENCY_INTEGRITY_INDEPENDENT_REVIEW.md` 和 `docs/whole-mind/F1_4_DEPENDENCY_INTEGRITY_DI_R1_R2_REVIEW.md`。
+
+上一轮施工与修补记录（按当时状态保存）：DI-R1／DI-R2 已在受支持真实 Home 环境复现并最小修补，本地代码／测试提交 `2872cd40e74b02c8279322909276d97aa7c3b7bd`；当时仅完成修补交回，状态尚待最终终审。下文原始实现记录保留当时的 NOT APPROVED 字样、历史 finding 和 26771ff6 测试证据，不将其改写为从未出现过问题。
+
 项目是一个可在本地运行的移动端优先原型，已完成开屏、进入动画、主页和基础聊天界面。
 
 阶段 0、阶段 1、阶段 2 开工前审查、阶段 2A SQLite 数据基础和阶段 2B-1 会话与消息 API 均已完成。阶段 2B-2 也已完成：实现了 `0002_session_settings.sql` 前向迁移、7 键集中式设置契约、Repository、GET/PATCH API、逐键版本与冲突语义，以及损坏数据失败关闭。跨阶段工程地基能力、产品决定边界和文档职责已经完成整理。
@@ -34,7 +38,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
-3. **F1-4｜Validity Lineage + Dependency + Cause Integrity** 第一小包“来源沿革”已完成并通过最终独立终审，PR #32 已合并；Dependency Integrity 和 CauseReceipt 均尚未开始，F1-4 整体仍未完成。production durable Active 继续 blocked。记录见 [F1-4 来源沿革审查材料](docs/whole-mind/F1_4_SOURCE_LINEAGE_REVIEW.md)。其后冻结顺序仍为 **F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
+3. **F1-4｜Validity Lineage + Dependency + Cause Integrity** 第一小包 Source Lineage 和第二小包 Dependency Integrity 均已完成并通过最终终审；第二小包 PR 收尾完成后进入 main。第三小包 CauseReceipt 尚未开始，F1-4 整体仍未完成。production durable Active 继续 blocked。记录见 [F1-4 来源沿革审查材料](docs/whole-mind/F1_4_SOURCE_LINEAGE_REVIEW.md) 与 Dependency Integrity 审查材料。其后冻结顺序仍为 **F1-5｜Canonical Budget Runtime**、**F1-6｜Scene / Attempt / Minimal Scene Recovery Runtime**、**F1-7｜Subjective Commit + Decision Freshness Foundation**、**F1-8｜Action / Outbox / Outcome / Unknown / Provisional Constraint Reality-Safety Substrate**、**F1-9｜F1 Composition + Acceptance Closure**。
 4. 旧 `localStorage` 记录导入与附件能力继续后移。旧记录保持独立只读，不上传、不删除、不改写、不混入 server canonical timeline；未来导入服从 Raw Evidence、provenance 与 canonical identity 边界。
 5. 在 F1 稳定推进后定义明确的 `Move-in Gate`：优先形成安全、可恢复、具备必要基础能力的可入住 Home/Mind，而不是等待 F1–F6 与全部产品愿望完成后再首次迁入日常使用。
 
