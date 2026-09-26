@@ -44,7 +44,7 @@ def change_for(original, replacement=None, *, operation_id=None,
                                scope or SourceChangeScope(None))
 
 
-def create_pair(path):
+def create_pair(path, *, same_content=False):
     """Actual /turns + A2 accepted binding + A1 settlement, disposable READY only."""
     initialize_database(path)
     runtime = build_runtime_gate_snapshot({CHAT_INGRESS_MODE_ENV: "active"})
@@ -59,7 +59,7 @@ def create_pair(path):
     body = dict(client_turn_id=str(uuid.uuid4()), kind="submit", mori_messages=[
         dict(client_id="lineage-old", type="text", content="controlled old statement",
              reply_to_id=None, group_id=None, metadata={}),
-        dict(client_id="lineage-new", type="text", content="controlled new statement",
+        dict(client_id="lineage-new", type="text", content="controlled old statement" if same_content else "controlled new statement",
              reply_to_id=None, group_id=None, metadata={}),
     ])
     status, response = asyncio.run(request(app, "POST", f"/api/sessions/{DEFAULT_SESSION_ID}/turns", body))
