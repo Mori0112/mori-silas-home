@@ -1,6 +1,6 @@
 # F1-4 Dependency Integrity — implementation and review record
 
-Status: 第二小包待终审 / NOT APPROVED. F1-4 overall incomplete.
+Status: 第二小包已完成并通过最终终审 / APPROVED for merge closeout (2026-09-26). F1-4 overall incomplete.
 Production durable Active remains blocked. Dependency Integrity only;
 CauseReceipt not started. Stage 2D remains INCOMPLETE; D-1C deferred to Move-in Gate.
 

@@ -1,6 +1,8 @@
 # F1-4 Dependency Integrity — DI-R1 / DI-R2 remediation
 
-2026-09-26. 第二小包待终审 / NOT APPROVED; F1-4 overall incomplete.
+2026-09-26 final closeout: 第二小包已完成并通过最终终审 / APPROVED for merge closeout.
+At the time this repair record was written, its review status was pending; this
+line records that earlier handoff state. F1-4 overall remains incomplete.
 Production durable Active remains blocked. CauseReceipt not started.
 Stage 2D remains INCOMPLETE; D-1C deferred to Move-in Gate.
 No push, PR, merge, production activation, or third-package work.
