@@ -11,6 +11,12 @@ from .source_lineage import EvidenceVersionPin, integer
 from .source_lineage_storage import evidence_read_snapshot
 
 
+# Historical reads cover every supported accepting profile, without granting
+# current use or changing live defaults. Receipts and root revocations must
+# share these existing hard ceilings (including SQL progress-handler work).
+_HISTORICAL_LIMITS = GateLimits(nodes=128, edges=512, depth=32, work=8192)
+
+
 def ordered_roots(roots):
     return tuple(sorted(roots, key=lambda p: p.evidence_id.to_database()))
 
@@ -67,11 +73,7 @@ class CauseRepository:
     def get(self, identity):
         """Historical owner readback; no current-use permission is inferred."""
         from .dependency_gate import DependencyGate, _Traversal
-        # Historical recovery must cover every supported accepting shape,
-        # rather than accidentally impose the smaller live default profile.
-        # Still bounded by the existing hard ceilings; this grants no use.
-        gate = DependencyGate(self.connection,
-            limits=GateLimits(nodes=128, edges=512, depth=32, work=8192))
+        gate = DependencyGate(self.connection, limits=_HISTORICAL_LIMITS)
         traversal = _Traversal(gate, None, 0)
         with gate._budget(traversal):
             receipt = self.bound(identity)
@@ -150,7 +152,7 @@ class CauseRepository:
         for row in self.connection.execute("SELECT id FROM mind_cause_receipts"):
             self.get(CauseReceiptId.parse(row[0]))
             receipts += 1
-        gate = DependencyGate(self.connection)
+        gate = DependencyGate(self.connection, limits=_HISTORICAL_LIMITS)
         for row in self.connection.execute("SELECT operation_id FROM mind_cause_revocations"):
             r = self.read_revocation(row[0])
             if r.kind is RevocationKind.RECEIPT:
