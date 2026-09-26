@@ -9,6 +9,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from dataclasses import replace
 from types import MappingProxyType
 
 from ..db.connection import immediate_transaction
@@ -24,6 +25,10 @@ class _Denied(DependencyError):
     pass
 
 
+class _OperationRefused(_Denied):
+    """This invocation ran out of resources; no dependency invalidity inferred."""
+
+
 class _Traversal:
     def __init__(self, gate, subject, now):
         self.gate, self.subject, self.now = gate, subject, now
@@ -36,7 +41,7 @@ class _Traversal:
     def spend(self, amount=1):
         self.work += amount
         if self.work > self.gate.limits.work:
-            raise _Denied("work_limit")
+            raise _OperationRefused("work_limit")
 
     def progress(self):
         # One work unit = at most 100 SQLite VM instructions, or a Python step.
@@ -46,10 +51,10 @@ class _Traversal:
     def walk(self, item, depth):
         self.spend()
         if depth > self.gate.limits.depth:
-            raise _Denied("depth_limit")
+            raise _OperationRefused("depth_limit")
         self.edges += 1
         if self.edges > self.gate.limits.edges:
-            raise _Denied("edge_limit")
+            raise _OperationRefused("edge_limit")
         pin = item.pin
         key = (pin, item.role)
         if pin in self.stack:
@@ -57,11 +62,11 @@ class _Traversal:
         if key in self.seen:
             height = self.seen[key]
             if depth + height > self.gate.limits.depth:
-                raise _Denied("depth_limit")
+                raise _OperationRefused("depth_limit")
             return height
         self.nodes += 1
         if self.nodes > self.gate.limits.nodes:
-            raise _Denied("node_limit")
+            raise _OperationRefused("node_limit")
         if type(pin) is EvidenceVersionPin:
             # Existing A1/source-lineage readers are history-aware. Bound their
             # histories before invoking them; the VM budget also bounds SQL work.
@@ -71,12 +76,22 @@ class _Traversal:
                     f"SELECT 1 FROM {table} WHERE {column}=? LIMIT ?",
                     (pin.evidence_id.to_database(), self.gate.limits.work + 1)).fetchall()
                 self.spend(len(rows))
+            # Read-only canonical binding BEFORE A1 synchronization can write.
+            # Old pins remain historical pins, never silently repointed; they
+            # still fail the exact current-version comparison after sync below.
+            record = self.gate.evidence.get_by_id(pin.evidence_id)
+            if record.subject_id != self.subject:
+                raise _Denied("subject_mismatch")
+            actual = EvidenceVersionPin.of(record)
+            if (pin.validity_version > actual.validity_version
+                    or pin.lineage_version > actual.lineage_version
+                    or replace(pin, validity_version=actual.validity_version,
+                               lineage_version=actual.lineage_version) != actual):
+                raise _Denied("evidence_pin_unknown")
             # A1 appends an event before updating its head. A failing head or
             # direct-obligation trigger must not commit the preceding event.
             with self.gate._atomic("dependency_source_sync"):
                 decision = self.gate.evidence.check_current_use(pin.evidence_id, EvidenceUse(item.role, self.now))
-            if decision.record.subject_id != self.subject:
-                raise _Denied("subject_mismatch")
             if not decision.allowed or EvidenceVersionPin.of(decision.record) != pin:
                 raise _Denied("evidence_pin_restricted")
             height = 0
@@ -145,6 +160,12 @@ class DependencyGate:
             raise
 
     def _inputs(self, m, now, traversal=None):
+        """Return a denial's edge ordinal only when it warrants restriction.
+
+        Resource exhaustion / SQL execution failure denies this operation, not
+        the premise's validity. Confirmed A1 changes still commit their own
+        complete restrictions, even if a later edge cannot be checked.
+        """
         traversal = traversal or _Traversal(self, m.target.subject, now)
         traversal.stack.add(m.target)
         for n, item in enumerate(m.inputs):
@@ -154,8 +175,10 @@ class DependencyGate:
             except (DependencyError, RawEvidenceError, sqlite3.DatabaseError) as error:
                 # Expected denials commit any A1 validity synchronization. SQL
                 # interruption may abort the transaction; never resume acceptance.
-                reason = str(error) if type(error) is _Denied else "corrupt_or_unverifiable_dependency"
-                return DependencyDecision(False, reason, (ROLE_IMPACT[item.role],)), n
+                reason = str(error) if isinstance(error, _Denied) else "corrupt_or_unverifiable_dependency"
+                ordinal = None if isinstance(error, (_OperationRefused, sqlite3.DatabaseError)) else n
+                return DependencyDecision(False, reason, (ROLE_IMPACT[item.role],),
+                                          revalidation="undetermined" if ordinal is None else "required"), ordinal
         return DependencyDecision(True, "checked", revalidation="not_required"), None
 
     def _require_standalone(self):
@@ -207,7 +230,6 @@ class DependencyGate:
                         else:
                             record = self.evidence.get_by_id(item.pin.evidence_id)
                             actual = EvidenceVersionPin.of(record)
-                            from dataclasses import replace
                             if (record.subject_id != m.target.subject or item.pin.validity_version > actual.validity_version
                                     or item.pin.lineage_version > actual.lineage_version
                                     or replace(item.pin, validity_version=actual.validity_version,
@@ -257,7 +279,7 @@ class DependencyGate:
                 traversal = _Traversal(self, m.target.subject, int(time.time() * 1000))
                 decision, ordinal = self._inputs(m, traversal.now, traversal)
                 if not decision.allowed:
-                    if self.connection.in_transaction:
+                    if ordinal is not None and self.connection.in_transaction:
                         self.repository.restrict(m, ordinal, "gate:" + decision.reason, int(time.time() * 1000))
                     return decision
                 if accept:
