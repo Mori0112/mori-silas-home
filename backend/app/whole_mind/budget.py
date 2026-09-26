@@ -280,6 +280,9 @@ def transition(command, read):
             c = live(a["epoch"])
             require(r["binding"]["epoch"] == c["epoch"] and r["binding"]["configuration"] == c["configuration"], "Stale permit")
             require(a["payload"] == r["binding"]["payload"] and r["state"] == "reserved", "Permit already consumed or changed")
+            for pid in r["pools"]:
+                p = get(pid, "pool")
+                require(fits(add(p["used"], p["held"]), p["cap"]), "Pool debt blocks unsent handoff")
             r["state"] = "handed_off"
         elif action == "cancel":
             text(a["reason"])

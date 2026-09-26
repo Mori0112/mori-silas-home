@@ -110,3 +110,38 @@ These development runs used a dirty worktree at the base and are NOT claimed as
 clean implementation-commit evidence. Final targeted, recovery, independent
 pre-review and frozen full-backend evidence will identify their actual commits.
 No frontend change or unrelated frontend/full recovery deployment drill planned.
+
+## Independent pre-review and local remediation
+
+Reviewer: one authorized read-only agent (Jason), candidate
+53e3ec6f48d338cce0731f972dc09ac582361baa; static code/fixture review, no full test rerun.
+Four substantive findings, all reproduced before remediation:
+
+1. P1: a prior Active instance could dispatch after another Off/Shadow/blocked
+   startup disabled its admission epoch. Reserve/handoff now use the existing
+   current admission fence/disablement owner readback inside their transaction
+   guard. No new Off writes or changes to F1-4 semantics.
+2. P2: a reservation could hand off after another settlement/unknown floor put an
+   applicable pool into debt. Handoff now checks all held+used projections against
+   caps again, in the same transaction.
+3. P2: final pre-send validation failure leaked known-unsent holds. The Active
+   dispatcher attempts version-checked cancellation; lost authority or competing
+   handoff retains the hold. A legitimate retry can reclaim its immediate prior
+   durably reserved/unsent attempt, including after a process exit. Handed-off and
+   unknown attempts are never refunded this way.
+4. P2: injected budget composition broke blocked-mode regenerate/retry, which was
+   intentionally outside admission. Binding now follows the same durable READY
+   condition as startup. An admitted Active budget failure still has no fallback.
+
+budget-review-red: 4 tests, 9 subtest/assertion failures and 1 error on the original
+candidate; all four reachable findings confirmed. Original log retained.
+budget-review-fix-01: 35 passed; budget-review-fix-02: 37 passed, adding actual
+process-exit/retry reclaim, unsupported-history-version rejection and expanded
+post-failure retry checks. These runs precede the remediation commit.
+
+Candidate clean-commit evidence: budget-candidate-targeted-02 69/69, including
+real encrypted restore; budget-existing-regression-01 137/137;
+budget-entry-recovery-regression-01 116/116. All correspond to 53e3ec6, not the
+later remediation. Earlier budget-candidate-targeted-01 failed 20 provenance
+checks because Git index permissions prevented the preceding commit; it is
+retained, not counted as a successful implementation run.

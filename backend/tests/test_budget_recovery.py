@@ -39,6 +39,11 @@ class BudgetRecoveryTests(unittest.TestCase):
         blob=subprocess.run(("git","-C",str(repo),"show","HEAD:backend/app/db/migrations/0012_budget_runtime.sql"),
                             check=True,capture_output=True).stdout
         self.assertEqual(blob,source.read_bytes())
+        checkout=self.root/"new-checkout"; checkout.mkdir()
+        subprocess.run(("git","-C",str(repo),"-c","core.autocrlf=true","checkout-index",
+                        "--prefix="+checkout.as_posix()+"/","--",
+                        "backend/app/db/migrations/0012_budget_runtime.sql"),check=True,capture_output=True)
+        self.assertEqual((checkout/"backend/app/db/migrations/0012_budget_runtime.sql").read_bytes(),blob)
         with closing(connect_existing_database(self.path)) as c:
             self.assertEqual(c.execute("SELECT checksum FROM schema_migrations WHERE version=12").fetchone()[0],
                              hashlib.sha256(blob).hexdigest())

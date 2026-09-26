@@ -11,8 +11,9 @@ import time
 import uuid
 
 from .budget import (BudgetCommand, BudgetError, BudgetOperationId, UNIT, canonical,
-                     decode, digest, integer, require, text, units)
+                     decode, digest, integer, issued, require, text, units)
 from .budget_runtime import BudgetRuntime
+from .budget_repository import BudgetRepository
 from .identity import SubjectIdentityRepository
 from .budget_restore import read_restore_boundary
 
@@ -140,16 +141,17 @@ class BudgetComposition:
         result = BudgetRuntime(connection, authority).execute(command.operation)
         self.epoch, self.path = result.value["epoch"], path
 
-    def bind(self, connection):
+    def bind(self, connection, *, execution_guard=lambda: False):
         require(self.enabled is True and self.epoch is not None, "Budget runtime not admitted at startup")
         path = Path(connection.execute("PRAGMA database_list").fetchone()[2]).resolve()
         require(path == self.path, "Foreign budget datastore")
-        return MeteredDispatcher(connection, self)
+        return MeteredDispatcher(connection, self, execution_guard)
 
 
 class MeteredDispatcher:
-    def __init__(self, connection, composition):
+    def __init__(self, connection, composition, execution_guard):
         self.connection, self.composition = connection, composition
+        self.execution_guard = execution_guard
 
     def generate(self, context, turn):
         c, p = self.composition, self.composition.policy
@@ -158,7 +160,8 @@ class MeteredDispatcher:
 
         def pending():
             row = self.connection.execute("SELECT status,attempt_no,session_id FROM turns WHERE id=?", (turn.id,)).fetchone()
-            return c.enabled is True and row is not None and tuple(row) == ("pending", turn.attempt_no, turn.session_id)
+            return (c.enabled is True and self.execution_guard() and row is not None
+                    and tuple(row) == ("pending", turn.attempt_no, turn.session_id))
 
         def execute(action, args, stage, guard=pending):
             # Stable operation identities make replay inspectable, but a replayed
@@ -167,6 +170,19 @@ class MeteredDispatcher:
             command = BudgetCommand(op, subject, action, canonical(args), "home-turn-controlled-budget-v1")
             authority = _ExactAuthority(command, guard)
             return BudgetRuntime(self.connection, authority).execute(op)
+
+        def accounting_guard():
+            return c.enabled is True and self.execution_guard()
+
+        # Retry after a process exit can reclaim only the immediately prior,
+        # durably proved-unsent attempt. Handed-off/unknown holds remain intact.
+        if turn.attempt_no > 1:
+            chain_id = issued("chain", [subject.to_database(), "home-turn-v1", "home-turn:" + turn.id])
+            prior_id = issued("reservation", [chain_id, str(turn.attempt_no - 1)])
+            prior = BudgetRepository(self.connection).read(prior_id)
+            if prior is not None and prior["state"] == "reserved":
+                execute("cancel", dict(reservation=prior["id"], expected_version=prior["version"],
+                    reason="retry-proved-unsent"), "cancel-prior", accounting_guard)
 
         # Named-work authority uses the actual canonical Home turn, with retry
         # attempt excluded from the work key. New turns still share Home quotas.
@@ -187,9 +203,19 @@ class MeteredDispatcher:
             # Re-read cancellation/attempt authority within the accepting DB tx.
             return pending()
 
-        handed = execute("handoff", dict(reservation=reservation["id"], expected_version=reservation["version"],
-            epoch=c.epoch, payload=request.fingerprint), "handoff", handoff_guard)
-        require(not handed.replayed, "Consumed dispatch permit cannot be replayed")
+        try:
+            handed = execute("handoff", dict(reservation=reservation["id"], expected_version=reservation["version"],
+                epoch=c.epoch, payload=request.fingerprint), "handoff", handoff_guard)
+            require(not handed.replayed, "Consumed dispatch permit cannot be replayed")
+        except Exception:
+            try:
+                execute("cancel", dict(reservation=reservation["id"], expected_version=reservation["version"],
+                    reason="failed-before-handoff"), "cancel-unsent", accounting_guard)
+            except Exception:
+                # Lost authority, competing handoff or unavailable DB is not
+                # proof of cancellation. Retain the hold for authorized recovery.
+                pass
+            raise
         r = handed.value
         require(not self.connection.in_transaction, "External dispatch cannot hold a DB transaction")
         try:

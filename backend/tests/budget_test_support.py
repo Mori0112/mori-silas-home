@@ -75,6 +75,13 @@ if __name__ == "__main__":
         from tests.asgi import request
 
         class CrashAdapter(ControlledFixedAdapter):
+            checks = 0
+            def validate(self, frozen, policy):
+                self.checks += 1
+                if sys.argv[3] == "before_handoff" and self.checks == 2:
+                    os._exit(23)
+                return super().validate(frozen, policy)
+
             def dispatch(self, frozen):
                 if sys.argv[3] == "before_external":
                     os._exit(23)

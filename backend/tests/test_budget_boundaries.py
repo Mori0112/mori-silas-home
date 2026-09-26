@@ -78,9 +78,19 @@ class BudgetBoundaryTests(unittest.TestCase):
         self.assertEqual(BudgetRepository(self.c).read("home:1")["used"][2],100000)
         self.audit()
 
-    def test_audit_detects_deleted_projection_and_unknown_version(self):
+    def test_audit_detects_deleted_projection(self):
         self.c.execute("DROP TRIGGER mind_budget_heads_no_delete")
         self.c.execute("DELETE FROM mind_budget_heads WHERE id='control'")
+        with self.assertRaises(BudgetError):
+            self.audit()
+
+    def test_audit_rejects_unknown_version_even_with_recomputed_digest(self):
+        from app.whole_mind.budget import digest
+        self.c.execute("DROP TRIGGER mind_budget_events_no_update")
+        row=self.c.execute("SELECT * FROM mind_budget_events WHERE seq=1").fetchone()
+        command=json.loads(row["command_json"]); command["contract"]="future-budget-v999"
+        self.c.execute("UPDATE mind_budget_events SET command_json=?,digest=? WHERE seq=1",
+            (canonical(command),digest([1,command,json.loads(row["changes_json"]),json.loads(row["result_json"])])))
         with self.assertRaises(BudgetError):
             self.audit()
 
