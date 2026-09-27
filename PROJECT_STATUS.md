@@ -13,6 +13,8 @@
 
 ## 现在在哪
 
+2026-09-27 F1-7：阶段 A 计划已核对并获阶段 B 施工授权。从 main `e45ecdf8fb9c7134f3673e4318a40c1b3ce1a3e7` 的独立工位实施一包 B1/B2：最小 Subjective Commit、真实 Decision owner、局部时效及受控 Home 回复消费/恢复。记录统一见 [F1_7_SUBJECTIVE_COMMIT_REVIEW.md](docs/whole-mind/F1_7_SUBJECTIVE_COMMIT_REVIEW.md)。当前为本地实现待外部终审 / NOT APPROVED；production durable Active blocked，Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-8 未开始。F1-6 已由 PR #36 合入；下文“待合并”等措辞保留为对应版本历史，不覆盖已合并事实。
+
 2026-09-27 F1-6：依据批准的一包、两步指令，从 `7e3fb938390e341cd52008198b61016487b33d71` 创建独立工位。仅实现受控 Scene owner、Home 委托、输入封存、预算/依赖最终接受及最小恢复。施工、S1/S2、信任前提与版本化证据统一保存在 [F1_6_SCENE_RUNTIME_REVIEW.md](docs/whole-mind/F1_6_SCENE_RUNTIME_REVIEW.md)。独立预审 3 P2 已修补并限定复核关闭；一次冻结全后端 `a5bbcd2` 为 783 run / 782 pass / 1 旧 v5 夹具断言失败，原始失败保留；仅修夹具后的 `7f4975d` 恢复补验 22/22（含真实加密恢复），没有改运行逻辑或重跑全量，不宣称最终版本 783/783。待外部终审；未推送、PR、合并或启用生产。以下 F1-5 “待合并”措辞是 PR #35 前的历史记录，不覆盖已合并事实。
 
 2026-09-27 SCN-R1：在原受支持环境、完整迁移临时 Home 中复现外层事件 OR REPLACE 移除其他未封存 Scene 投影。仅修未发布 0013 的插入前跨 Scene 关联冲突防护，未改全局连接策略、0001–0012 或已登记 checksum。已测 `7eedbafa0e700fa6ec0ac1aae8070233214d183f`：相关回归 88/88，无跳过，含两条缺陷路径的真实加密恢复后保护；一次只读差异复核无新实质 finding。旧红测及旧版本成绩保留，不冒称修后全量。F1-6 仍 NOT APPROVED，待 SCN-R1 外部复核关闭；production Active blocked；Stage 2D INCOMPLETE；F1-7 未开始。

@@ -16,6 +16,8 @@ from ..whole_mind.dependency_repository import DependencyRepository
 from ..whole_mind.cause_repository import CauseRepository
 from ..whole_mind.budget_repository import BudgetRepository
 from ..whole_mind.scene_repository import SceneRepository
+from ..whole_mind.subjective_commit import DecisionRepository
+from ..whole_mind.decision_scope import DecisionScopeRepository
 from .contracts import MigrationManifestEntry, RECOVERY_CLASS_NAMES
 from .revision import VerifiedRepositoryRevision, require_verified_revision
 from .schema import RecoverySchemaError, attest_canonical_schema
@@ -68,6 +70,8 @@ def audit_database(
             causes = CauseRepository(connection).audit_recovery_state()
             budgets = BudgetRepository(connection).audit_recovery_state()
             scenes = SceneRepository(connection).audit_recovery_state()
+            decisions = DecisionRepository(connection).audit_recovery_state()
+            scopes = DecisionScopeRepository(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -108,6 +112,10 @@ def audit_database(
         "whole_mind_scenes": scenes[1],
         "whole_mind_scene_attempts": scenes[2],
         "whole_mind_scene_inputs": scenes[3],
+        "whole_mind_subjective_commits": decisions[0],
+        "whole_mind_decisions": decisions[1],
+        "whole_mind_decision_uses": decisions[2],
+        "whole_mind_decision_scope_events": scopes,
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

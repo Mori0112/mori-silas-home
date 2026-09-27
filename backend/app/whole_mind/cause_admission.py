@@ -54,6 +54,14 @@ class CauseAdmission:
 
     def admit(self, operation):
         self.gate._require_standalone()
+        return self._admit(operation)
+
+    def _admit_in_transaction(self, operation):
+        if not self.connection.in_transaction:
+            raise CauseError("Accepting transaction required")
+        return self._admit(operation)
+
+    def _admit(self, operation):
         request = self.approved(operation, "admission")
         if request is None:
             return CauseResult(False, "request_not_authorized")

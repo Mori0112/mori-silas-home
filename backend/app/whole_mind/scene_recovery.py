@@ -89,10 +89,22 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"]=="controlled-provider-v1","Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1"),"Unknown recovery capability")
+    subjective = state["capability"] == "controlled-subjective-v1"
+    committed = None
+    if subjective:
+        from .subjective_commit import DecisionRepository
+        committed = DecisionRepository(connection).commit_for_scene(identity)
+        # Mandatory real readers come from this capability, never caller omission.
+        for name in ("subjective_commit", "decision"):
+            ref = (committed["id" if name=="subjective_commit" else "decision"],) if committed else ()
+            observations.append(EffectReadback(name,"subjective-readback-v1",state["id"],True,
+                "present" if committed else "verified_absent",ref))
     # This exact capability has no domain/effect writer, enforced at claim and
     # dispatcher composition. Not a claim about other capabilities or the DB.
     for name in ("subjective_commit","action_outbox"):
+        if subjective and name == "subjective_commit":
+            continue
         if name not in required_readers:
             observations.append(EffectReadback(name,"controlled-provider-v1",state["id"],True,"not_applicable",()))
     records_by_id={}
@@ -185,6 +197,8 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
                 blockers.append(name+":"+result.state)
     if home and home.silas_messages:
         stage = "completed"
+    elif committed is not None:
+        stage = "committed"
     elif any(r["state"] in ("handed_off","unknown") for r in reservations):
         stage = "unknown"
     elif any(r["state"]=="settled" for r in reservations):

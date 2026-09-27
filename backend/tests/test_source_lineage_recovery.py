@@ -50,8 +50,8 @@ class SourceLineageRecoveryTests(unittest.TestCase):
             migrations=summary.migrations, recovery_counts=summary.counts,
         )
         self.assertEqual(PrivateRecoveryManifest.parse(manifest.to_bytes()), manifest)
-        self.assertEqual(manifest.as_value()["contract_version"], "mori-silas-home-private-recovery-manifest-v6")
-        self.assertEqual(manifest.as_value()["recovery_set"]["contract_version"], "mori-silas-home-authoritative-recovery-set-v6")
+        self.assertEqual(manifest.as_value()["contract_version"], "mori-silas-home-private-recovery-manifest-v7")
+        self.assertEqual(manifest.as_value()["recovery_set"]["contract_version"], "mori-silas-home-authoritative-recovery-set-v7")
         for failure in ("v1", "v2", "v3", "v4", "v5", "future", "missing", "missing_dependency", "missing_cause", "missing_budget", "missing_scene", "unknown_class"):
             value = manifest.as_value()
             if failure == "v1":
