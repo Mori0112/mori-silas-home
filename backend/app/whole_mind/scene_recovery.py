@@ -1,5 +1,6 @@
 """Bounded named sink readback. Checkpoint is never evidence of absence."""
 from dataclasses import dataclass
+import sqlite3
 
 from ..db.message_authority import TurnRepository
 from .budget import issued
@@ -8,10 +9,40 @@ from .budget_repository import BudgetRepository
 from .dependency_repository import DependencyRepository
 from .dependency import InputManifest, decode_pin
 from .raw_evidence_repository import RawEvidenceRepository
-from .scene import SceneId, attempt_id, require
+from .scene import SceneError, SceneId, attempt_id, require
 from .scene_repository import SceneRepository
 from .evidence_admission import AdmissionObligationId
 from .evidence_admission_repository import EvidenceAdmissionRepository
+
+FOREGROUND_HISTORY_LIMIT = 512
+FOREGROUND_SQL_STEPS = 25000  # callbacks of 100 SQLite VM instructions
+
+
+class SceneReadbackLimitError(SceneError):
+    """An incomplete local check, not invalidity or proof of non-occurrence."""
+
+
+class _ReadBudget:
+    def __init__(self, connection, full_history):
+        self.connection, self.full_history = connection, full_history
+        self.rows = self.work = 0
+        self.seen = set()
+
+    def progress(self):
+        self.work += 1
+        return int(self.work > FOREGROUND_SQL_STEPS)
+
+    def evidence(self, identity):
+        if self.full_history or identity in self.seen:
+            return
+        for table,column in (("mind_raw_evidence_validity_events","evidence_id"),
+                             ("mind_evidence_source_lineage","original_evidence_id")):
+            rows=self.connection.execute(f"SELECT 1 FROM {table} WHERE {column}=? LIMIT ?",
+                (identity.to_database(),FOREGROUND_HISTORY_LIMIT-self.rows+1)).fetchall()
+            self.rows += len(rows)
+            if self.rows > FOREGROUND_HISTORY_LIMIT:
+                raise SceneReadbackLimitError("Scene history readback bound exceeded")
+        self.seen.add(identity)
 
 
 @dataclass(frozen=True)
@@ -31,18 +62,27 @@ class RecoveryAssessment:
     blockers: tuple[str, ...] = ()
 
 
-def inspect_effects(connection, identity, *, required_readers=(), readers=None):
+def inspect_effects(connection, identity, *, required_readers=(), readers=None, _full_history=False):
+    budget=_ReadBudget(connection,_full_history)
     owns = not connection.in_transaction
     if owns:
         connection.execute("BEGIN")
+    if not _full_history:
+        connection.set_progress_handler(budget.progress,100)
     try:
-        return _inspect_effects(connection,identity,required_readers=required_readers,readers=readers)
+        return _inspect_effects(connection,identity,required_readers=required_readers,readers=readers,budget=budget)
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT:
+            raise SceneReadbackLimitError("Scene history SQL work bound exceeded") from error
+        raise
     finally:
+        if not _full_history:
+            connection.set_progress_handler(None,0)
         if owns:
             connection.rollback()
 
 
-def _inspect_effects(connection, identity, *, required_readers, readers):
+def _inspect_effects(connection, identity, *, required_readers, readers, budget):
     require(type(identity) is SceneId, "Typed recovery Scene required")
     repo = SceneRepository(connection)
     state = repo.read(identity)
@@ -55,18 +95,24 @@ def _inspect_effects(connection, identity, *, required_readers, readers):
     for name in ("subjective_commit","action_outbox"):
         if name not in required_readers:
             observations.append(EffectReadback(name,"controlled-provider-v1",state["id"],True,"not_applicable",()))
+    records_by_id={}
     if snapshot:
         m = InputManifest.decode(snapshot["manifest"])
         require(DependencyRepository(connection).get(m.target) == m, "Missing/changed Scene dependency manifest")
         for message in snapshot["messages"]:
+            budget.evidence(decode_pin(message["evidence"]).evidence_id)
+        for message in snapshot["messages"]:
             pin = decode_pin(message["evidence"])
             record = RawEvidenceRepository(connection).get_by_id(pin.evidence_id)
+            records_by_id[pin.evidence_id]=record
             require(record.subject_id.to_database()==state["subject"] and record.source_ref.to_database()==message["id"],
                     "Unknown Scene evidence provenance")
         observations.append(EffectReadback("evidence","raw-evidence-v1",state["id"],True,"present",
             tuple(m["evidence"]["identity"] for m in snapshot["messages"])))
-        turns = {RawEvidenceRepository(connection).get_by_id(decode_pin(member["evidence"]).evidence_id).source_turn_id
-                 for member in snapshot["messages"]}
+    turns = {record.source_turn_id for record in records_by_id.values()}
+    if state["home_turn"]:
+        turns.add(state["home_turn"])
+    if turns:
         admissions = EvidenceAdmissionRepository(connection)
         refs = []
         for turn_id in turns:
@@ -80,8 +126,16 @@ def _inspect_effects(connection, identity, *, required_readers, readers):
             epoch=admissions.get_epoch(record.epoch_id)
             result=admissions._home_reader.resolve(record,epoch)
             require(result.batch is not None,"Missing A2 Home batch")
-            records=tuple(RawEvidenceRepository(connection).get_by_source(record.subject_id,s.reference)
-                          for s in result.batch.sources)
+            records=[]
+            from .raw_evidence import RawEvidenceId
+            for source in result.batch.sources:
+                row=connection.execute("SELECT id FROM mind_raw_evidence WHERE subject_id=? AND source_message_id=? "
+                    "AND source_owner='home_message_authority' AND source_kind='home_turn_submit_mori_text_link_v1'",
+                    (state["subject"],source.reference.to_database())).fetchone()
+                require(row is not None,"Missing admitted Evidence")
+                source_id=RawEvidenceId.from_database(row[0])
+                budget.evidence(source_id)
+                records.append(records_by_id.get(source_id) or RawEvidenceRepository(connection).get_by_id(source_id))
             admissions.replay_settlement(obligation,evidence_records=records)
             refs.append(rows[0][0])
         observations.append(EffectReadback("a2_admission","whole-mind-home-admission-acceptance-v1",
@@ -115,7 +169,8 @@ def _inspect_effects(connection, identity, *, required_readers, readers):
         require(r["state"] in ("reserved","handed_off","unknown","settled","cancelled_unsent"),"Unknown budget state")
         reservations.append(r)
     observations.append(EffectReadback("budget","home-budget-v1",chain_id,True,
-        "present" if reservations else "verified_absent",tuple(r["id"] for r in reservations)))
+        "present" if chain or reservations else "verified_absent",
+        ((chain_id,) if chain else ())+tuple(r["id"] for r in reservations)))
     blockers = []
     for name in required_readers:
         reader = (readers or {}).get(name)

@@ -61,8 +61,11 @@ class SceneComposition:
                 repo=SceneRepository(connection,clock=self.clock,lease_ms=self.lease_ms)
                 state=repo.read(identity)
                 if current["status"]=="completed" and state and state["status"]!="completed":
-                    from .scene_recovery import inspect_effects
-                    report=inspect_effects(connection,identity)
+                    from .scene_recovery import inspect_effects, SceneReadbackLimitError
+                    try:
+                        report=inspect_effects(connection,identity)
+                    except SceneReadbackLimitError:
+                        continue  # Incomplete check, not a permanent Scene failure.
                     require(report.stage=="completed" and not report.blockers,"Unverifiable Home completion")
                     refs=next(item.references for item in report.observations if item.owner=="home_reply")
                     repo._append(state,identity,subject,"reconcile_completed",dict(reply_refs=list(refs)))
@@ -70,8 +73,11 @@ class SceneComposition:
                 if current["status"]!="pending": continue
                 if state and state["status"] in ("preparing","running"):
                     if self.clock()<state["deadline"] and state["epoch"]>=self.budget.epoch: continue
-                    from .scene_recovery import inspect_effects
-                    assessment=inspect_effects(connection,identity)
+                    from .scene_recovery import inspect_effects, SceneReadbackLimitError
+                    try:
+                        assessment=inspect_effects(connection,identity)
+                    except SceneReadbackLimitError:
+                        continue
                     require(not assessment.blockers,"Unknown required effect reader")
                     repo._append(state,identity,subject,"expire",dict(epoch=self.budget.epoch))
                 elif not state and self.clock()<current["attempt_expires_at_ms"]:
@@ -397,6 +403,9 @@ class HomeSceneRuntime:
         home = TurnRepository(self.connection)
         with immediate_transaction(self.connection):
             turn = home.snapshot(session_id,client_turn_id).turn
+            if turn.attempt_no==expected+1:
+                # Home owns replay, including the maximum supported attempt.
+                return
             require(turn.attempt_no==expected, "Scene retry attempt mismatch")
             require(turn.attempt_no < MAX_ATTEMPTS,"Scene attempt lookup bound exceeded")
             access = self.access(turn)

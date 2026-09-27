@@ -424,8 +424,12 @@ def _scene_recovery_guard(request, connection):
         epoch = repository.get_epoch(fence.epoch_id)
         return (epoch.lifecycle is AdmissionEpochLifecycle.CURRENT and epoch.fence() == fence
                 and not repository.is_epoch_disabled(fence.epoch_id))
-    state.whole_mind_scene_recovery_cursor = composition.recover_page(
-        connection,ingress_guard,after=state.whole_mind_scene_recovery_cursor or "")
+    from ..whole_mind.scene import SceneError
+    try:
+        state.whole_mind_scene_recovery_cursor = composition.recover_page(
+            connection,ingress_guard,after=state.whole_mind_scene_recovery_cursor or "")
+    except SceneError as error:
+        _raise_turn_problem(error)
     return ingress_guard
 
 

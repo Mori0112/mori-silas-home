@@ -198,7 +198,11 @@ class MeteredDispatcher:
             op = BudgetOperationId(uuid.uuid5(binding.namespace, binding.attempt + ":budget:" + stage))
             command = BudgetCommand(op, subject, action, canonical(args), "home-turn-controlled-budget-v1")
             authority = _ExactAuthority(command, guard)
-            if binding.accepting_guard is not None and action in ("admit", "reserve", "handoff", "cancel"):
+            scene_effect = action in ("admit", "reserve", "handoff") or (
+                action == "cancel" and stage.startswith("cancel-prior:"))
+            # Proved-unsent cleanup uses the existing accounting authority and
+            # reservation CAS, not revoked authorship. Never cancels handed_off.
+            if binding.accepting_guard is not None and scene_effect:
                 result = BudgetRepository(self.connection)._execute_composed(op, authority,
                     lambda: binding.accepting_guard(action))
                 require(not result.value.get("gate_denied"), "Scene/dependency accepting gate denied")

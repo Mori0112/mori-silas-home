@@ -193,7 +193,7 @@ class SceneRepository:
                 require(expected is not None and tuple(expected) == (row["data_json"],row["event_seq"]), "Missing/changed Scene head")
                 state = decode(row["data_json"],65536)
                 from .scene_recovery import inspect_effects
-                inspect_effects(self.connection,SceneId(uuid.UUID(state["id"])))
+                inspect_effects(self.connection,SceneId(uuid.UUID(state["id"])),_full_history=True)
                 if state["home_turn"]:
                     home = self.connection.execute("SELECT execution_protocol FROM turns WHERE id=?", (state["home_turn"],)).fetchone()
                     require(home is not None and home[0] == "scene-v1", "Missing Home delegation")
