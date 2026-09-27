@@ -1,5 +1,6 @@
 from contextlib import closing
 import hashlib
+import asyncio
 import json
 from pathlib import Path
 import shutil
@@ -32,7 +33,8 @@ class SceneRecoveryTests(unittest.IsolatedAsyncioTestCase):
         tools=configured_age_tools()
         self.assertIsNotNone(tools,"Pinned age required for Scene acceptance")
         _,revision=create_clean_test_checkout(Path(self.tmp.name))
-        rules=policy(chain_cap=(4,4000000,10000),home_cap=(8,8000000,100000),request_limit=1048576)
+        rules=policy(chain_cap=(4,4000000,10000),home_cap=(8,8000000,100000),
+            background_cap=(4,4000000,10000),request_limit=1048576)
         app=self.app(rules=rules,scene=SceneComposition(enabled=True))
         def batch():
             body=self.body()
@@ -47,17 +49,41 @@ class SceneRecoveryTests(unittest.IsolatedAsyncioTestCase):
             for message in body["mori_messages"]:
                 size=min(65536,remaining);message["content"]="x"*size;remaining-=size
             self.assertEqual(remaining,0)
-            _,large=await self.send(app,body)
-            self.assertEqual(large["data"]["turn"]["status"],"completed",large)
+            status,large=await self.send(app,body)
+            self.assertEqual(status,413,large)  # Existing HTTP bound is unchanged.
+            from app.main import create_app
+            from app.db.repositories import MessageRepository
+            from app.whole_mind.raw_evidence import RawEvidenceId
+            from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+            from app.whole_mind.runtime_gate import build_runtime_gate_snapshot,CHAT_INGRESS_MODE_ENV
+            from tests.test_budget_dispatch import ready
+            sources=create_app(self.path,whole_mind_runtime_gate=build_runtime_gate_snapshot({CHAT_INGRESS_MODE_ENV:"active"}),
+                whole_mind_durable_activation=ready())
+            accepted=[]
+            async with sources.router.lifespan_context(sources):
+                for member in body["mori_messages"]:
+                    source=self.body(member["content"]);source["mori_messages"][0]["client_id"]=member["client_id"]
+                    status,response=await self.send(sources,source)
+                    self.assertEqual(status,201,response)
+                    row=self.c.execute("SELECT id FROM mind_raw_evidence WHERE source_client_id=?",(member["client_id"],)).fetchone()
+                    accepted.append(RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(row[0])))
+                extra=self.body(body["mori_messages"][-1]["content"]+"x")
+                status,response=await self.send(sources,extra);self.assertEqual(status,201,response)
+                row=self.c.execute("SELECT id FROM mind_raw_evidence WHERE source_client_id=?",(extra["mori_messages"][0]["client_id"],)).fetchone()
+                extra_record=RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(row[0]))
+            def nonchat(key,records):
+                with closing(connect_existing_database(self.path)) as c:
+                    messages=tuple(MessageRepository(c).get(r.source_ref.to_database()) for r in records)
+                    return self.scene.run_nonchat(c,self.budget.bind(c,execution_guard=lambda:True),key=key,
+                        messages=messages,evidence=records,authorization=lambda c:True)
+            self.assertTrue(await asyncio.to_thread(nonchat,"maximum-capture",tuple(accepted)))
             rows=[json.loads(r[0]) for r in self.c.execute("SELECT data_json FROM mind_scene_inputs")]
             self.assertEqual(max(len(canonical(r["messages"]).encode()) for r in rows),MAX_SNAPSHOT_BYTES)
             # One byte more must not partially seal; no output trimming or retry
             # can hide an unsupported required input.
-            too_big=batch()
-            for a,b in zip(too_big["mori_messages"],body["mori_messages"]):a["content"]=b["content"]
-            too_big["mori_messages"][-1]["content"]+="x"
-            _,denied=await self.send(app,too_big)
-            self.assertEqual(denied["data"]["turn"]["status"],"failed",denied)
+            from app.whole_mind.scene import SceneError
+            with self.assertRaises(SceneError):
+                await asyncio.to_thread(nonchat,"over-capture",tuple(accepted[:-1]+[extra_record]))
         counts=SceneRepository(self.c).audit_recovery_state()
         self.assertEqual(counts[3],2)
         root=Path(self.tmp.name);identity=root/"fixture-identity.txt"
