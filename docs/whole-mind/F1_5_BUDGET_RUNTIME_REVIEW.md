@@ -1,8 +1,10 @@
 # F1-5 Canonical Budget Runtime — implementation / review record
 
-Status: LOCAL IMPLEMENTATION / NOT APPROVED. Production durable Active blocked.
+Status at the original implementation handoff: LOCAL IMPLEMENTATION / NOT APPROVED.
+Current status: COMPLETE / APPROVED for merge closeout; this PR merge is pending.
+Production durable Active remains blocked.
 Implementation, directed validation and independent pre-review remediation are
-complete locally; final external review/approval is still pending.
+complete locally; the later BUD-R1 review and final approval are recorded below.
 Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F1-6 not started.
 Base: c0454294f60625e70fbeeaff4c0bfe0447e5b3bc.
 Branch: agent/whole-mind-f1-5-budget-runtime-20260927.
@@ -110,7 +112,7 @@ All test Home databases/keys are disposable fixtures and excluded from delivery.
 
 These development runs used a dirty worktree at the base and are NOT claimed as
 clean implementation-commit evidence. Final targeted, recovery, independent
-pre-review and frozen full-backend evidence will identify their actual commits.
+pre-review and frozen full-backend evidence identify their actual commits.
 No frontend change or unrelated frontend/full recovery deployment drill planned.
 
 ## Independent pre-review and local remediation
@@ -266,8 +268,9 @@ new retry-gap tests, migration/strict audit/real encrypted recovery, and affecte
 Home turn/accepted-occurrence/runtime gate/ingress/activation regressions. Do not
 rerun 739 or frontend: only retry-recovery dispatch lookup and its tests changed;
 SQL, reducer, transaction machinery and recovery format are unchanged. Clean
-commit results and the one read-only difference review are recorded below when
-complete. F1-5 remains pending final review / NOT APPROVED.
+commit results and the one read-only difference review are recorded below.
+The then-current status was pending final review / NOT APPROVED; the final
+approval and merge-closeout state are recorded at the end of this document.
 
 ### Clean repair-commit validation
 
@@ -307,6 +310,7 @@ original external review/probe evidence, all red/green raw logs and this one
 independent difference review. Each patch is applied to its exact base in an
 isolated Git index and its resulting tree compared with final HEAD; ZIP member
 hashes/CRC are also checked. Original logs and prior review ZIP are not replaced.
-Only local commits: no push, PR, merge, production activation or F1-6.
-F1-5 local repair pending final review / NOT APPROVED; production Active blocked;
-Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.
+F1-5 Canonical Budget Runtime and BUD-R1 are COMPLETE / APPROVED for merge
+closeout; this PR merge is pending. The preceding findings and their original
+red tests remain part of the evidence history. Production Active remains blocked;
+Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-6 NOT STARTED.
