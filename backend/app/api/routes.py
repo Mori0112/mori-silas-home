@@ -46,10 +46,12 @@ from ..whole_mind.accepted_occurrence_admission import (
 )
 from ..whole_mind.durable_activation import DurableActivationState
 from ..whole_mind.evidence_admission import (
+    AdmissionEpochLifecycle,
     EvidenceAdmissionError,
     EvidenceAdmissionOutOfScopeError,
     EvidenceAdmissionRequestConflictError,
 )
+from ..whole_mind.evidence_admission_repository import EvidenceAdmissionRepository
 from ..whole_mind.identity import SubjectIdentityRepository
 from ..whole_mind.ingress import (
     build_chat_shadow_observation,
@@ -386,6 +388,25 @@ def _build_pre_provider_admission_gate(
     return gate
 
 
+def _budget_dispatcher(request, connection):
+    composition = request.app.state.whole_mind_budget
+    decision = request.app.state.whole_mind_runtime_gate.decide(CHAT_TYPED_INGRESS_GATE)
+    if (composition is None or decision.mode is not WholeMindMode.ACTIVE
+            or not request.app.state.whole_mind_budget_admitted
+            or request.app.state.whole_mind_durable_activation.state is not DurableActivationState.READY):
+        return None
+    fence = request.app.state.whole_mind_epoch_fence
+    def execution_guard():
+        if fence is None:
+            return False
+        repository = EvidenceAdmissionRepository(connection)
+        epoch = repository.get_epoch(fence.epoch_id)
+        return (epoch.lifecycle is AdmissionEpochLifecycle.CURRENT and epoch.fence() == fence
+                and not repository.is_epoch_disabled(fence.epoch_id))
+    # A configured Active budget path has no fallback to unmetered generate.
+    return composition.bind(connection, execution_guard=execution_guard)
+
+
 def _build_pre_begin_admission_gate(admission):
     if admission is None:
         return None
@@ -680,6 +701,7 @@ def create_turn(
         result = TurnOrchestrator(
             connection,
             request.app.state.turn_provider,
+            budget_dispatcher=_budget_dispatcher(request, connection),
         ).create(
             session_id=resolved_session_id,
             client_turn_id=str(payload.client_turn_id),
@@ -797,6 +819,7 @@ def retry_turn(
         result = TurnOrchestrator(
             connection,
             request.app.state.turn_provider,
+            budget_dispatcher=_budget_dispatcher(request, connection),
         ).retry(
             session_id=resolved_session_id,
             client_turn_id=str(client_turn_id),

@@ -2,3 +2,4 @@ backend/recovery-tools.lock.json text eol=lf
 backend/app/db/migrations/0009_evidence_source_lineage.sql text eol=lf
 backend/app/db/migrations/0010_dependency_integrity.sql text eol=lf
 backend/app/db/migrations/0011_cause_receipt.sql text eol=lf
+backend/app/db/migrations/0012_budget_runtime.sql text eol=lf
