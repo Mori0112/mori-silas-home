@@ -76,7 +76,7 @@ Exactly one complete backend run, frozen clean `a5bbcd2643247bf9b3eaa24fc39ddd4f
 
 At the pre-SCN-R1 handoff `57f843a`, changes after `7f4975d9` were confined to `PROJECT_STATUS.md` and this record, for evidence/status only. That review ZIP includes both final-vs-targeted and final-vs-full-suite patches, clean branch/base/full HEAD/file list/stat, cumulative binary patch, raw successful/failed controlled logs with commands and tested revisions, single reviewer conclusions, hashes and exact-base patch application verification. No outputs, databases, keys, .env, dependency directories or temporary probes enter Git. Remote main re-read after those tests remained `7e3fb938390e341cd52008198b61016487b33d71`; no fetch/rebase/merge of other work.
 
-**Handoff: F1-6 local implementation pending final review / NOT APPROVED.** Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-7 NOT STARTED. No push, PR, merge or production activation. Pre-review and passing targeted tests are not external final approval.
+**Pre-SCN-R1 handoff status:** F1-6 local implementation pending final review / NOT APPROVED. Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-7 NOT STARTED. No push, PR, merge or production activation. This describes the earlier handoff, before SCN-R1 final review, and is retained as history.
 
 ## SCN-R1 final-review remediation (2026-09-27)
 
@@ -97,3 +97,9 @@ Validation scope is proportional to the local projection trigger change: all Sce
 **One read-only limited diff review:** Descartes (`01a0e1c9-eb46-73f0-b56f-2459dd69df24`) reviewed `57f843a..7eedbaf` and adjacent projection paths only. No new substantive finding; confirmed pre-conflict ABORT, same-id UPSERT compatibility, before-rollback assertions and original protections retained. Reviewer did not run tests, mutate files or inspect private databases; migration-environment prerequisite was assessed against the documented execution evidence, not a separate DB scan. Its static conclusion is combined here with the independently completed 88/88 run, not presented as reviewer-executed tests or final external approval.
 
 After `7eedbaf`, only `PROJECT_STATUS.md` and this record change for status/evidence. The SCN-R1 handoff includes exact incremental (`57f843a..HEAD`) and cumulative (`7e3fb938..HEAD`) patches, both verified against their exact base trees, raw red/green logs, original supplied evidence, reviewer record, manifest/hashes and final-vs-tested diff. **NOT APPROVED / awaiting external SCN-R1 closure; production Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-7 NOT STARTED.** Local commits only.
+
+## Final terminal review status and merge closeout
+
+Final independent terminal review for F1-6 Scene / Attempt / Minimal Scene Recovery Runtime and SCN-R1: **APPROVED for merge closeout**. Branch `agent/whole-mind-f1-6-scene-runtime-20260927`; approved canonical main `7e3fb938390e341cd52008198b61016487b33d71`; final reviewed handoff HEAD `412891fbb7050582eef6c623daffbe99f0865a43`; SCN-R1 tested SQL/runtime/tests commit `7eedbafa0e700fa6ec0ac1aae8070233214d183f`. Only `PROJECT_STATUS.md` and this record differ after the tested commit at that handoff. All historical review findings and the 783/782+1, 22/22 and SCN-R1 88/88 evidence above remain version-specific and unchanged.
+
+F1-6 = COMPLETE / APPROVED, awaiting this PR merge. SCN-R1 fixed and final-reviewed. F1-5 COMPLETE. Production durable Active remains blocked; Stage 2D remains INCOMPLETE; D-1C deferred to Move-in Gate; F1-7 NOT STARTED. This closeout authorizes only the F1-6 merge workflow and does not enable production or start the next package.
