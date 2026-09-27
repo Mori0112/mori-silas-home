@@ -6,10 +6,11 @@ recovery returns its accepted envelope, never reruns that subjective event.
 from __future__ import annotations
 
 import uuid
+import json
 from dataclasses import dataclass
 
 from ..db.connection import immediate_transaction
-from .scene import canonical, decode, digest, require, SceneId, SceneError
+from .scene import canonical, decode, digest, require, SceneId, SceneError, attempt_id, MAX_ATTEMPTS
 from .scene_repository import SceneRepository
 from .identity import SubjectId, SubjectIdentityRepository
 from .dependency import InputManifest, DependencyInput, OwnerPin, OwnerHeader, DependencyError
@@ -86,6 +87,46 @@ class DecisionRepository:
         require(digest(value) == row["digest"], "Corrupt subjective record")
         return row, value
 
+    def _attempt_history(self, commit, attempt, fence, *, completed=False):
+        require(type(fence) is int and 1 <= fence <= MAX_ATTEMPTS
+                and attempt == attempt_id(commit["scene"], fence).encode(), "Invalid recorded Attempt/fence")
+        row = self.connection.execute("SELECT * FROM mind_scene_events WHERE scene_id=? "
+            "AND json_extract(state_json,'$.attempt')=? AND json_extract(state_json,'$.fence')=? "
+            "AND json_extract(state_json,'$.sealed')=? AND json_extract(state_json,'$.status')=? LIMIT 1",
+            (commit["scene"], attempt, fence, commit["snapshot"], "completed" if completed else "running")).fetchone()
+        require(row is not None, "Missing accepting Scene history")
+        _, state = SceneRepository.event(row)
+        require(state["subject"] == commit["subject"] and state["capability"] == CAPABILITY
+                and type(state["home_attempt"]) is int and 1 <= state["home_attempt"] <= MAX_ATTEMPTS,
+                "Foreign accepting Scene history")
+        return state
+
+    def _use_record(self, row, commit):
+        from ..turn_service import _normalize_provider_output
+        require(row is not None, "Missing final Decision use evidence")
+        value = decode(row["data_json"], 16384)
+        require(set(value) == {"contract", "turn", "decision", "commit", "attempt", "fence", "reply_digest", "messages"}
+                and digest(value) == row["digest"] and value["contract"] == "decision-reply-use-v1"
+                and value["turn"] == row["turn_id"] and value["decision"] == row["decision_id"] == commit["decision"]
+                and value["commit"] == commit["id"] and value["reply_digest"] == digest(commit["output"]["reply"])
+                and commit["output"]["reply_basis"] == "decision", "Corrupt Decision use binding")
+        state = self._attempt_history(commit, value["attempt"], value["fence"], completed=True)
+        home = self.connection.execute("SELECT status,attempt_no FROM turns WHERE id=?", (value["turn"],)).fetchone()
+        require(state["home_turn"] == value["turn"] and home is not None
+                and tuple(home) == ("completed", state["home_attempt"]), "Decision use/finishing Home mismatch")
+        rows = self.connection.execute("SELECT * FROM messages WHERE turn_id=? AND role='silas' ORDER BY created_at_ms,id",
+            (value["turn"],)).fetchall()
+        expected = _normalize_provider_output(commit["output"]["reply"])
+        require(type(value["messages"]) is list and [r["id"] for r in rows] == value["messages"]
+                and len(rows) == len(expected), "Missing Home use sink")
+        for actual, accepted in zip(rows, expected):
+            recalled = actual["recalled_at_ms"] is not None
+            require((actual["status"] == "recalled") == recalled, "Malformed recalled Home history")
+            content = actual["original_content"] if recalled else actual["content"]
+            require(content == accepted.content and actual["type"] == accepted.type
+                    and json.loads(actual["metadata_json"]) == accepted.metadata, "Changed used reply history")
+        return value
+
     def commit_for_scene(self, scene):
         require(type(scene) is SceneId, "Typed Scene required")
         result = self._row("mind_subjective_commits", "scene_id", scene.encode(), MAX_COMMIT_BYTES)
@@ -115,21 +156,26 @@ class DecisionRepository:
             scope_row = self.connection.execute("SELECT * FROM mind_decision_scope_events WHERE subject_id=? AND scope=? AND generation=?",
                 (v["subject"], scope, generation)).fetchone()
             require(scope_row is not None and not DecisionScopeRepository.read_row(scope_row)["blocked"], "Unverifiable accepted scope")
-        accepted = self.connection.execute("SELECT state_json FROM mind_scene_events WHERE scene_id=? "
-            "AND json_extract(state_json,'$.attempt')=? AND json_extract(state_json,'$.fence')=? LIMIT 1",
-            (v["scene"], v["attempt"], v["fence"])).fetchone()
-        require(accepted is not None, "Unknown accepting Attempt")
+        accepted = self._attempt_history(v, v["attempt"], v["fence"])
         budget = BudgetRepository(self.connection).read(v["reservation"])
         require(budget is not None and budget["state"] == "settled" and budget["subject"] == v["subject"]
-                and budget["binding"]["chain"] == v["chain"], "Missing accepted consumption evidence")
+                and budget["binding"]["chain"] == v["chain"]
+                and v["reservation"] == issued("reservation", [v["chain"], str(accepted["home_attempt"])])
+                and budget["binding"]["attempt"] == str(accepted["home_attempt"])
+                and budget["binding"]["epoch"] == accepted["epoch"]
+                and budget["binding"]["configuration"] == accepted["configuration"], "Missing accepted consumption evidence")
         receipt = CauseRepository(self.connection).bound(CauseReceiptId.parse(v["cause"]))
         require(receipt.request.target == self.pin(decision) and receipt.request.manifest_digest == v["manifest"],
                 "Missing accepted cause binding")
+        # This capability issues its first receipt inside the atomic Commit.
+        # Later revocation changes current use, never its initial history.
+        require(type(v["cause_version"]) is int and v["cause_version"] == 1 and receipt.sequence == 1,
+                "Unsupported accepted cause version")
         home = self.connection.execute("SELECT status FROM turns WHERE id=?", (state["home_turn"],)).fetchone()
         require(home is not None, "Missing committed Home association")
         if home[0] == "completed" and v["output"]["reply_basis"] == "decision":
-            used = self.connection.execute("SELECT decision_id FROM mind_decision_uses WHERE turn_id=?", (state["home_turn"],)).fetchone()
-            require(used is not None and used[0] == v["decision"], "Missing final Decision use evidence")
+            used = self.connection.execute("SELECT * FROM mind_decision_uses WHERE turn_id=?", (state["home_turn"],)).fetchone()
+            self._use_record(used, v)
         return v
 
     def read(self, identity):
@@ -172,15 +218,8 @@ class DecisionRepository:
             self.read(DecisionId(uuid.UUID(row[0]))); decisions += 1
         require(commits == decisions, "Orphan subjective owner effect")
         for row in self.connection.execute("SELECT * FROM mind_decision_uses ORDER BY turn_id"):
-            v = decode(row["data_json"], 16384)
-            require(digest(v) == row["digest"] and v["contract"] == "decision-reply-use-v1"
-                    and v["turn"] == row["turn_id"] and v["decision"] == row["decision_id"], "Corrupt Decision use")
-            d = self.read(DecisionId(uuid.UUID(v["decision"]))); c = self.commit_for_scene(SceneId(uuid.UUID(d["scene"])))
-            require(v["commit"] == c["id"] and v["reply_digest"] == digest(c["output"]["reply"]), "Reply use rebound")
-            rows = self.connection.execute("SELECT * FROM messages WHERE turn_id=? AND role='silas' ORDER BY created_at_ms,id", (v["turn"],)).fetchall()
-            require([r["id"] for r in rows] == v["messages"] and len(rows) == len(c["output"]["reply"]), "Missing Home use sink")
-            for r, expected in zip(rows, c["output"]["reply"]):
-                require(r["content"] == expected["content"] and r["type"] == expected["type"], "Changed used reply")
+            d = self.read(DecisionId(uuid.UUID(row["decision_id"]))); c = self.commit_for_scene(SceneId(uuid.UUID(d["scene"])))
+            self._use_record(row, c)
             uses += 1
         return commits, decisions, uses
 

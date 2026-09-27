@@ -11,16 +11,18 @@ from unittest.mock import patch
 
 from app.db.connection import connect_existing_database
 from app.db.migrator import MIGRATIONS_DIR, initialize_database, upgrade_database, MigrationError
-from app.recovery.audit import audit_database
+from app.recovery.audit import audit_database, RecoveryAuditError
 from app.recovery.contracts import PrivateRecoveryManifest, RecoveryContractError, canonical_json_bytes
 from app.recovery.service import create_encrypted_backup, restore_encrypted_backup
 from app.whole_mind.subjective_commit import DecisionRepository, validate_output
-from app.whole_mind.scene import canonical
+from app.whole_mind.scene import canonical, digest
 from app.whole_mind.budget_repository import BudgetRepository
 from app.whole_mind.scene_runtime import SceneExecution
 from tests import test_subjective_commit as f
 from tests.test_budget_dispatch import policy
 from tests.recovery_test_support import configured_age_tools, create_clean_test_checkout, generate_pq_identity
+from tests.asgi import request
+from app.db.repositories import DEFAULT_SESSION_ID
 
 
 class SubjectiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -50,6 +52,11 @@ class SubjectiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
             async with app.router.lifespan_context(app):
                 _,result=await self.send(app,self.body())
                 self.assertEqual(result["data"]["turn"]["status"],"completed",failures)
+                message=result["data"]["silas_messages"][0]
+                status,recalled=await request(app,"POST",f"/api/sessions/{DEFAULT_SESSION_ID}/messages/{message['id']}/recall",
+                    {"expected_version":message["version"]})
+                self.assertEqual(status,200,recalled)
+                self.assertTrue(recalled["data"]["changed"])
         self.assertEqual(DecisionRepository(self.c).audit_recovery_state(),(1,1,1))
         tools=configured_age_tools();self.assertIsNotNone(tools,"Existing pinned age is required")
         root=Path(self.tmp.name);_,revision=create_clean_test_checkout(root)
@@ -73,6 +80,33 @@ class SubjectiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(BudgetRepository(c).read("control")["quarantined"])
             self.assertEqual(DecisionRepository(c).audit_recovery_state(),(1,1,1))
         audit_database(target,repository_revision=revision)
+
+    async def test_semantic_corruption_with_valid_schema_and_digest_fails_full_v7_audit(self):
+        app=self.app()
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body())
+            self.assertEqual(result["data"]["turn"]["status"],"completed",result)
+        _,revision=create_clean_test_checkout(Path(self.tmp.name))
+        audit_database(self.path,repository_revision=revision)
+        for table,mutate in (("mind_decision_uses",lambda v:v.pop("attempt")),
+                             ("mind_decision_uses",lambda v:v.update(fence=999)),
+                             ("mind_subjective_commits",lambda v:v.update(cause_version=True))):
+            with self.subTest(table=table):
+                old=self.c.execute(f"SELECT data_json,digest FROM {table}").fetchone()
+                guard=self.c.execute("SELECT sql FROM sqlite_master WHERE name=?",(table+"_no_update",)).fetchone()[0]
+                value=json.loads(old[0]);mutate(value)
+                self.c.execute(f"DROP TRIGGER {table}_no_update")
+                self.c.execute(f"UPDATE {table} SET data_json=?,digest=?",(canonical(value),digest(value)))
+                self.c.execute(guard)
+                try:
+                    with self.assertRaises(RecoveryAuditError) as caught:audit_database(self.path,repository_revision=revision)
+                    self.assertIn(str(caught.exception.__cause__),
+                        ("Corrupt Decision use binding","Invalid recorded Attempt/fence","Unsupported accepted cause version"))
+                finally:
+                    self.c.execute(f"DROP TRIGGER {table}_no_update")
+                    self.c.execute(f"UPDATE {table} SET data_json=?,digest=?",tuple(old))
+                    self.c.execute(guard)
+        audit_database(self.path,repository_revision=revision)
 
     async def test_forward_0014_lf_checksum_and_strict_v7_inventory(self):
         root=Path(self.tmp.name);old=root/"old";old.mkdir()
