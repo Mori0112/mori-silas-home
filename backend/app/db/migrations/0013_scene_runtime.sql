@@ -54,12 +54,20 @@ CREATE TRIGGER mind_scene_events_no_update BEFORE UPDATE ON mind_scene_events
 BEGIN SELECT RAISE(ABORT, 'Scene history is immutable'); END;
 CREATE TRIGGER mind_scene_events_no_delete BEFORE DELETE ON mind_scene_events
 BEGIN SELECT RAISE(ABORT, 'Scene history is immutable'); END;
+-- An outer event OR REPLACE can override the projection insert conflict policy.
+-- Abort before SQLite can implicitly delete another Scene's unique-key owner.
 CREATE TRIGGER mind_scenes_insert BEFORE INSERT ON mind_scenes
 WHEN NEW.event_seq!=(SELECT MAX(seq) FROM mind_scene_events)
  OR NOT EXISTS(SELECT 1 FROM mind_scene_events WHERE seq=NEW.event_seq
     AND scene_id=NEW.id AND subject_id=NEW.subject_id AND state_json=NEW.data_json)
  OR json_extract(NEW.data_json,'$.version')!=COALESCE(
     (SELECT json_extract(data_json,'$.version') FROM mind_scenes WHERE id=NEW.id),0)+1
+ OR (json_extract(NEW.data_json,'$.status') IN ('preparing','running')
+    AND EXISTS(SELECT 1 FROM mind_scenes WHERE subject_id=NEW.subject_id AND id!=NEW.id
+        AND json_extract(data_json,'$.status') IN ('preparing','running')))
+ OR EXISTS(SELECT 1 FROM mind_scenes WHERE id!=NEW.id
+    AND json_extract(data_json,'$.home_turn') IS NOT NULL
+    AND json_extract(data_json,'$.home_turn')=json_extract(NEW.data_json,'$.home_turn'))
 BEGIN SELECT RAISE(ABORT, 'Scene projection requires next event'); END;
 CREATE TRIGGER mind_scenes_update BEFORE UPDATE ON mind_scenes
 WHEN NEW.id!=OLD.id OR NEW.subject_id!=OLD.subject_id OR NEW.event_seq<=OLD.event_seq
