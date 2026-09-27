@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import unittest
 import uuid
+import traceback
+from unittest.mock import patch
 
 from app.db.connection import connect_existing_database
 from app.db.migrator import MIGRATIONS_DIR, initialize_database, upgrade_database, MigrationError
@@ -15,6 +17,7 @@ from app.recovery.service import create_encrypted_backup, restore_encrypted_back
 from app.whole_mind.subjective_commit import DecisionRepository, validate_output
 from app.whole_mind.scene import canonical
 from app.whole_mind.budget_repository import BudgetRepository
+from app.whole_mind.scene_runtime import SceneExecution
 from tests import test_subjective_commit as f
 from tests.test_budget_dispatch import policy
 from tests.recovery_test_support import configured_age_tools, create_clean_test_checkout, generate_pq_identity
@@ -37,11 +40,16 @@ class SubjectiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
         validate_output(value)
         too_large=json.loads(json.dumps(value));too_large["reply"][0]["content"]+="x"
         with self.assertRaises(ValueError):validate_output(too_large)
-        rules=policy(output_limit=65536,chain_cap=(4,100000,300000),home_cap=(8,1000000,1000000))
+        rules=policy(output_limit=65536,request_limit=100000,chain_cap=(4,100000,300000),home_cap=(8,1000000,1000000))
         app=self.app(data=value,rules=rules)
-        async with app.router.lifespan_context(app):
-            _,result=await self.send(app,self.body())
-            self.assertEqual(result["data"]["turn"]["status"],"completed",result)
+        failures=[]; original_suspend=SceneExecution.suspend
+        def capture_failure(execution, reason):
+            failures.append(traceback.format_exc())
+            return original_suspend(execution, reason)
+        with patch.object(SceneExecution,"suspend",capture_failure):
+            async with app.router.lifespan_context(app):
+                _,result=await self.send(app,self.body())
+                self.assertEqual(result["data"]["turn"]["status"],"completed",failures)
         self.assertEqual(DecisionRepository(self.c).audit_recovery_state(),(1,1,1))
         tools=configured_age_tools();self.assertIsNotNone(tools,"Existing pinned age is required")
         root=Path(self.tmp.name);_,revision=create_clean_test_checkout(root)
