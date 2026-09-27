@@ -290,37 +290,60 @@ class DependencyGate:
         except DependencyError as error:
             return DependencyDecision(False, str(error))
         with immediate_transaction(self.connection):
-            try:
-                self.owner(pin)
-                if owner.permits_use(operation, pin) is not True:
-                    raise _Denied("use_not_authorized")
-                m = self.repository.get(pin)
-                self.require_header(m, current=True)
-                if self.repository.is_restricted(m):
-                    return DependencyDecision(False, "owner_version_requires_revalidation",
-                                              self.repository.restricted_impacts(m))
-                traversal = _Traversal(self, m.target.subject, int(time.time() * 1000))
-                resolve_cause = getattr(owner, "cause_requirement", None)
-                requirement = resolve_cause(operation, pin) if resolve_cause is not None else None
-                if requirement is not None:
-                    if self.cause_gate is None:
-                        raise _Denied("required_cause_gate_missing")
-                    with self._budget(traversal):
-                        self.cause_gate.prepare(self, m, traversal, requirement)
-                    traversal.begin_phase(synchronize=True)
-                decision, ordinal = self._inputs(m, traversal.now, traversal)
+            return self._use_in_transaction(operation, pin, accept=accept)
+
+    def _use_in_transaction(self, operation, pin, *, accept=False, preflight=False):
+        """Internal owner composition on the final accepting connection.
+
+        No transaction is opened, no prior allowed result is consumed. The
+        accepting owner must commit normal denials to retain source restrictions.
+        """
+        if not self.connection.in_transaction:
+            raise DependencyError("Accepting write transaction required")
+        if type(operation) is not uuid.UUID or type(pin) is not OwnerPin:
+            raise TypeError("Typed operation and pin required")
+        try:
+            owner = self.owner(pin)
+            if owner.permits_use(operation, pin) is not True:
+                raise _Denied("use_not_authorized")
+        except DependencyError as error:
+            return DependencyDecision(False, str(error))
+        try:
+            m = self.repository.get(pin)
+            self.require_header(m, current=True)
+            if self.repository.is_restricted(m):
+                return DependencyDecision(False, "owner_version_requires_revalidation",
+                                          self.repository.restricted_impacts(m))
+            traversal = _Traversal(self, m.target.subject, int(time.time() * 1000))
+            if preflight:
+                # A composed Scene validates the entire input scope before any
+                # source synchronization. Both phases share engineering limits.
+                traversal.begin_phase(synchronize=False)
+                decision, _ = self._inputs(m, traversal.now, traversal)
                 if not decision.allowed:
-                    if ordinal is not None and self.connection.in_transaction:
-                        self.repository.restrict(m, ordinal, "gate:" + decision.reason, int(time.time() * 1000))
                     return decision
-                if requirement is not None:
-                    with self._budget(traversal):
-                        self.cause_gate.finish(self, m, traversal, requirement)
-                if accept:
-                    with self._budget(traversal), self._atomic("dependency_use"):
-                        traversal.spend()
-                        owner.use(self.connection, operation, pin)
-                        self.require_header(m, current=True)
+                traversal.begin_phase(synchronize=True)
+            resolve_cause = getattr(owner, "cause_requirement", None)
+            requirement = resolve_cause(operation, pin) if resolve_cause is not None else None
+            if requirement is not None:
+                if self.cause_gate is None:
+                    raise _Denied("required_cause_gate_missing")
+                with self._budget(traversal):
+                    self.cause_gate.prepare(self, m, traversal, requirement)
+                traversal.begin_phase(synchronize=True)
+            decision, ordinal = self._inputs(m, traversal.now, traversal)
+            if not decision.allowed:
+                if ordinal is not None and self.connection.in_transaction:
+                    self.repository.restrict(m, ordinal, "gate:" + decision.reason, int(time.time() * 1000))
                 return decision
-            except (DependencyError, RawEvidenceError, sqlite3.DatabaseError) as error:
-                return DependencyDecision(False, str(error) if type(error) is _Denied else "corrupt_or_unverifiable_target")
+            if requirement is not None:
+                with self._budget(traversal):
+                    self.cause_gate.finish(self, m, traversal, requirement)
+            if accept:
+                with self._budget(traversal), self._atomic("dependency_use"):
+                    traversal.spend()
+                    owner.use(self.connection, operation, pin)
+                    self.require_header(m, current=True)
+            return decision
+        except (DependencyError, RawEvidenceError, sqlite3.DatabaseError) as error:
+            return DependencyDecision(False, str(error) if type(error) is _Denied else "corrupt_or_unverifiable_target")

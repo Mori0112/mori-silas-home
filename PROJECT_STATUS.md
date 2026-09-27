@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-27
-> 当前施工：F1-4 已经 PR #32/#33/#34 合入，整体 COMPLETE。F1-5 Canonical Budget Runtime 已完成并通过最终终审（APPROVED for merge closeout），待本轮 PR 合并；BUD-R1 已修复并终审。production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-6 未开始。
+> 当前施工：F1-4 已经 PR #32/#33/#34 合入；F1-5 已经 PR #35 合入，COMPLETE。F1-6 Scene / Attempt / Minimal Scene Recovery 已完成最终终审并获 APPROVED for merge closeout，待本轮 PR 合并；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-7 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,12 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
+
+2026-09-27 F1-6：依据批准的一包、两步指令，从 `7e3fb938390e341cd52008198b61016487b33d71` 创建独立工位。仅实现受控 Scene owner、Home 委托、输入封存、预算/依赖最终接受及最小恢复。施工、S1/S2、信任前提与版本化证据统一保存在 [F1_6_SCENE_RUNTIME_REVIEW.md](docs/whole-mind/F1_6_SCENE_RUNTIME_REVIEW.md)。独立预审 3 P2 已修补并限定复核关闭；一次冻结全后端 `a5bbcd2` 为 783 run / 782 pass / 1 旧 v5 夹具断言失败，原始失败保留；仅修夹具后的 `7f4975d` 恢复补验 22/22（含真实加密恢复），没有改运行逻辑或重跑全量，不宣称最终版本 783/783。待外部终审；未推送、PR、合并或启用生产。以下 F1-5 “待合并”措辞是 PR #35 前的历史记录，不覆盖已合并事实。
+
+2026-09-27 SCN-R1：在原受支持环境、完整迁移临时 Home 中复现外层事件 OR REPLACE 移除其他未封存 Scene 投影。仅修未发布 0013 的插入前跨 Scene 关联冲突防护，未改全局连接策略、0001–0012 或已登记 checksum。已测 `7eedbafa0e700fa6ec0ac1aae8070233214d183f`：相关回归 88/88，无跳过，含两条缺陷路径的真实加密恢复后保护；一次只读差异复核无新实质 finding。旧红测及旧版本成绩保留，不冒称修后全量。F1-6 仍 NOT APPROVED，待 SCN-R1 外部复核关闭；production Active blocked；Stage 2D INCOMPLETE；F1-7 未开始。
+
+2026-09-27 F1-6 最终终审：Scene / Attempt / Minimal Scene Recovery Runtime 与 SCN-R1 获 APPROVED for merge closeout。交回 HEAD `412891fbb7050582eef6c623daffbe99f0865a43`，相对最终已测提交 `7eedbafa0e700fa6ec0ac1aae8070233214d183f` 只有本文件及 Scene 审查记录两份 docs-only 变化。F1-6 COMPLETE / APPROVED，待本轮 PR 合并；SCN-R1 fixed and final-reviewed；F1-5 COMPLETE；production durable Active blocked；Stage 2D INCOMPLETE，D-1C deferred to Move-in Gate；F1-7 NOT STARTED。完整测试历史与版本边界见下方记录及 [F1_6_SCENE_RUNTIME_REVIEW.md](docs/whole-mind/F1_6_SCENE_RUNTIME_REVIEW.md)。
 
 2026-09-27：F1-5 采用一个施工包、账本/派发两个内部步骤。实现、边界、恢复信任前提及测试历史统一记录于 [F1_5_BUDGET_RUNTIME_REVIEW.md](docs/whole-mind/F1_5_BUDGET_RUNTIME_REVIEW.md)。F1-5 与 BUD-R1 已通过最终终审，当前完成正式提交、PR 与合并收尾；这不启用生产。下文 2026-09-26 记录是对应提交时的历史状态，不覆盖 F1-4 已合并完成的当前事实。
 

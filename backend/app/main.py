@@ -71,6 +71,7 @@ def create_app(
     whole_mind_shadow_observer: ShadowIngressObserver | None = None,
     whole_mind_durable_activation: DurableActivationSnapshot | None = None,
     whole_mind_budget=None,
+    whole_mind_scene=None,
 ) -> FastAPI:
     resolved_database_path = (
         database_path_from_env()
@@ -127,6 +128,16 @@ def create_app(
                 if whole_mind_budget is not None and whole_mind_budget.enabled is True:
                     whole_mind_budget.startup(connection)
                     application.state.whole_mind_budget_admitted = True
+                    if whole_mind_scene is not None and whole_mind_scene.enabled is True:
+                        whole_mind_scene.startup(connection, whole_mind_budget)
+                        application.state.whole_mind_scene_admitted = True
+                        fence=application.state.whole_mind_epoch_fence
+                        def scene_ingress(c):
+                            if fence is None:
+                                return False
+                            repository=EvidenceAdmissionRepository(c)
+                            return not repository.is_epoch_disabled(fence.epoch_id) and repository.get_epoch(fence.epoch_id).fence()==fence
+                        application.state.whole_mind_scene_recovery_cursor=whole_mind_scene.recover_page(connection,scene_ingress)
             else:
                 # Only the authorized startup revocation carve-out runs here.
                 # Failure must stop this startup before any Off/Shadow acceptance.
@@ -142,6 +153,9 @@ def create_app(
     application.state.whole_mind_runtime_gate = runtime_gate
     application.state.whole_mind_budget = whole_mind_budget
     application.state.whole_mind_budget_admitted = False
+    application.state.whole_mind_scene = whole_mind_scene
+    application.state.whole_mind_scene_admitted = False
+    application.state.whole_mind_scene_recovery_cursor = None
     application.state.whole_mind_durable_activation = durable_activation
     application.state.whole_mind_recovery_cursor = None
     application.state.whole_mind_epoch_fence = None
