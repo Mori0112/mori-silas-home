@@ -138,10 +138,12 @@ class TurnOrchestrator:
         connection: sqlite3.Connection,
         provider: TurnProvider,
         budget_dispatcher=None,
+        scene_runtime=None,
     ) -> None:
         self.repository = TurnRepository(connection)
         self.provider = provider
         self.budget_dispatcher = budget_dispatcher
+        self.scene_runtime = scene_runtime
 
     def create(
         self,
@@ -168,9 +170,12 @@ class TurnOrchestrator:
                 mori_messages=mori_messages,
                 regenerate_from_message_id=regenerate_from_message_id,
                 expected_message_version=expected_message_version,
+                execution_protocol="scene-v1" if self.scene_runtime is not None else "home-v1",
             )
             if post_begin_gate is not None:
                 post_begin_gate(begin)
+        if self.scene_runtime is not None:
+            self.scene_runtime.composition.phase_hook("home_accepted")
         if not begin.started:
             if pre_provider_gate is not None and not pre_provider_gate(begin):
                 raise TurnAdmissionUnavailableError("Admission replay remains unresolved.")
@@ -195,14 +200,21 @@ class TurnOrchestrator:
         pre_begin_gate: Callable[[], None] | None = None,
         pre_provider_gate: Callable[[BeginTurnResult], bool] | None = None,
     ) -> TurnOperationResult:
-        with immediate_transaction(self.repository.connection) if pre_begin_gate else nullcontext():
+        with immediate_transaction(self.repository.connection) if pre_begin_gate or self.scene_runtime else nullcontext():
             if pre_begin_gate is not None:
                 pre_begin_gate()
+            existing = self.repository.snapshot(session_id,client_turn_id)
+            managed = self.repository.is_scene_managed(existing.turn.id)
+            if managed and self.scene_runtime is not None:
+                self.scene_runtime.prepare_retry(session_id,client_turn_id,expected_attempt_no)
             begin = self.repository.retry(
                 session_id,
                 client_turn_id,
                 expected_attempt_no,
+                _scene_guard=self.scene_runtime.retry_guard if managed and self.scene_runtime is not None else None,
             )
+            if managed and self.scene_runtime is not None and begin.started:
+                self.scene_runtime.claim_retry(begin)
         if not begin.started:
             if pre_provider_gate is not None and not pre_provider_gate(begin):
                 raise TurnAdmissionUnavailableError("Admission replay remains unresolved.")
@@ -227,6 +239,10 @@ class TurnOrchestrator:
     ) -> TurnOperationResult:
         turn = begin.snapshot.turn
         attempt_no = turn.attempt_no
+        if self.repository.is_scene_managed(turn.id):
+            if self.scene_runtime is None:
+                return TurnOperationResult(begin.snapshot,False,True,created)
+            return self.scene_runtime.run(begin,created=created,pre_provider_gate=pre_provider_gate)
         if pre_provider_gate is not None and not pre_provider_gate(begin):
             try:
                 failed = self.repository.fail(

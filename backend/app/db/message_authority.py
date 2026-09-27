@@ -129,6 +129,25 @@ class TurnRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
+    def is_scene_managed(self, turn_id: str) -> bool:
+        row = self.connection.execute("SELECT execution_protocol FROM turns WHERE id=?", (turn_id,)).fetchone()
+        return row is not None and row[0] == "scene-v1"
+
+    def _scene_allowed(self, row, guard, operation):
+        if row["execution_protocol"] == "home-v1":
+            return True
+        return (self.connection.in_transaction and guard is not None
+                and guard(self.connection, row, operation) is True)
+
+    def extend_scene_attempt(self, turn_id, attempt_no, deadline, *, _scene_guard):
+        if not self.connection.in_transaction:
+            raise TurnStateNotActionableError("Scene/Home renewal requires one transaction.")
+        row = self._row_by_id(turn_id)
+        if (row is None or row["execution_protocol"] != "scene-v1" or row["status"] != "pending"
+                or row["attempt_no"] != attempt_no or not self._scene_allowed(row,_scene_guard,"renew")):
+            raise TurnStateNotActionableError("Scene/Home attempt no longer current.")
+        self.connection.execute("UPDATE turns SET attempt_expires_at_ms=? WHERE id=?",(deadline,turn_id))
+
     def audit_recovery_state(self) -> tuple[TurnSnapshot, ...]:
         """Read and validate every canonical Turn and its owned batches."""
         rows = self.connection.execute(
@@ -186,6 +205,8 @@ class TurnRepository:
             or not turn.client_turn_id
             or any(value is not None and type(value) is not str for value in optional_text)
             or turn.kind not in ("submit", "regenerate")
+            or row["execution_protocol"] not in ("home-v1", "scene-v1")
+            or (row["execution_protocol"] == "scene-v1" and turn.kind != "submit")
             or turn.status not in ("pending", "completed", "failed", "canceled")
             or type(row["request_hash"]) is not str
             or len(row["request_hash"]) != 64
@@ -300,6 +321,8 @@ class TurnRepository:
         now_ms: int,
     ) -> sqlite3.Row:
         if (
+            row["execution_protocol"] == "home-v1"
+            and
             row["status"] == "pending"
             and row["attempt_expires_at_ms"] is not None
             and row["attempt_expires_at_ms"] <= now_ms
@@ -335,7 +358,7 @@ class TurnRepository:
                 UPDATE turns
                 SET status = 'failed', error_code = ?, failed_at_ms = ?,
                     updated_at_ms = ?
-                WHERE status = 'pending' AND attempt_expires_at_ms <= ?
+                WHERE status = 'pending' AND attempt_expires_at_ms <= ? AND execution_protocol='home-v1'
                 """,
                 (TURN_ATTEMPT_INTERRUPTED, timestamp, timestamp, timestamp),
             )
@@ -440,6 +463,7 @@ class TurnRepository:
         expected_message_version: int | None,
         now_ms: int | None = None,
         attempt_ttl_ms: int = TURN_ATTEMPT_TTL_MS,
+        execution_protocol: str = "home-v1",
     ) -> BeginTurnResult:
         timestamp = _now_ms() if now_ms is None else now_ms
         with immediate_transaction(self.connection):
@@ -471,8 +495,8 @@ class TurnRepository:
                     id, session_id, client_turn_id, kind, request_hash, status,
                     regenerate_from_message_id, expected_message_version,
                     replaces_turn_id, attempt_no, attempt_started_at_ms,
-                    attempt_expires_at_ms, created_at_ms, updated_at_ms
-                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 1, ?, ?, ?, ?)
+                    attempt_expires_at_ms, created_at_ms, updated_at_ms, execution_protocol
+                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 1, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn_id,
@@ -487,6 +511,7 @@ class TurnRepository:
                     timestamp + attempt_ttl_ms,
                     timestamp,
                     timestamp,
+                    execution_protocol,
                 ),
             )
             if kind == "submit":
@@ -535,6 +560,7 @@ class TurnRepository:
         provider_messages: Sequence[ProviderMessage],
         *,
         now_ms: int | None = None,
+        _scene_guard=None,
     ) -> TurnTransitionResult:
         timestamp = _now_ms() if now_ms is None else now_ms
         regeneration_conflict = False
@@ -542,6 +568,8 @@ class TurnRepository:
             row = self._row_by_id(turn_id)
             if row is None:
                 raise TurnNotFoundError("Turn does not exist.")
+            if not self._scene_allowed(row, _scene_guard, "complete"):
+                return TurnTransitionResult(self._snapshot_from_row(row), applied=False)
             if row["status"] != "pending" or row["attempt_no"] != expected_attempt_no:
                 return TurnTransitionResult(self._snapshot_from_row(row), applied=False)
 
@@ -635,12 +663,15 @@ class TurnRepository:
         error_code: str,
         *,
         now_ms: int | None = None,
+        _scene_guard=None,
     ) -> TurnTransitionResult:
         timestamp = _now_ms() if now_ms is None else now_ms
         with immediate_transaction(self.connection):
             row = self._row_by_id(turn_id)
             if row is None:
                 raise TurnNotFoundError("Turn does not exist.")
+            if not self._scene_allowed(row, _scene_guard, "fail"):
+                return TurnTransitionResult(self._snapshot_from_row(row), applied=False)
             cursor = self.connection.execute(
                 """
                 UPDATE turns
@@ -666,12 +697,15 @@ class TurnRepository:
         *,
         now_ms: int | None = None,
         attempt_ttl_ms: int = TURN_ATTEMPT_TTL_MS,
+        _scene_guard=None,
     ) -> BeginTurnResult:
         timestamp = _now_ms() if now_ms is None else now_ms
         with immediate_transaction(self.connection):
             row = self._row(session_id, client_turn_id)
             if row is None:
                 raise TurnNotFoundError("Turn does not exist.")
+            if not self._scene_allowed(row, _scene_guard, "retry"):
+                raise TurnStateNotActionableError("Scene continuation authority required.")
             row = self._recover_row_if_expired(row, timestamp)
             if row["attempt_no"] == expected_attempt_no + 1:
                 return BeginTurnResult(
@@ -727,12 +761,15 @@ class TurnRepository:
         expected_attempt_no: int,
         *,
         now_ms: int | None = None,
+        _scene_guard=None,
     ) -> tuple[TurnSnapshot, bool]:
         timestamp = _now_ms() if now_ms is None else now_ms
         with immediate_transaction(self.connection):
             row = self._row(session_id, client_turn_id)
             if row is None:
                 raise TurnNotFoundError("Turn does not exist.")
+            if not self._scene_allowed(row, _scene_guard, "cancel"):
+                raise TurnStateNotActionableError("Scene cancellation authority required.")
             row = self._recover_row_if_expired(row, timestamp)
             if row["status"] == "canceled" and row["attempt_no"] == expected_attempt_no:
                 return self._snapshot_from_row(row), True

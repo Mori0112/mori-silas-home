@@ -407,6 +407,38 @@ def _budget_dispatcher(request, connection):
     return composition.bind(connection, execution_guard=execution_guard)
 
 
+def _scene_recovery_guard(request, connection):
+    state = request.app.state
+    composition = state.whole_mind_scene
+    decision = state.whole_mind_runtime_gate.decide(CHAT_TYPED_INGRESS_GATE)
+    if (composition is None or composition.enabled is not True or decision.mode is not WholeMindMode.ACTIVE
+            or state.whole_mind_durable_activation.state is not DurableActivationState.READY):
+        return None
+    if not state.whole_mind_scene_admitted:
+        raise ApiProblem(status_code=503,code="WHOLE_MIND_SCENE_UNAVAILABLE",message="此入口尚未具备 Scene 执行条件。")
+    fence = state.whole_mind_epoch_fence
+    def ingress_guard(c):
+        if fence is None or composition.enabled is not True:
+            return False
+        repository = EvidenceAdmissionRepository(c)
+        epoch = repository.get_epoch(fence.epoch_id)
+        return (epoch.lifecycle is AdmissionEpochLifecycle.CURRENT and epoch.fence() == fence
+                and not repository.is_epoch_disabled(fence.epoch_id))
+    state.whole_mind_scene_recovery_cursor = composition.recover_page(
+        connection,ingress_guard,after=state.whole_mind_scene_recovery_cursor or "")
+    return ingress_guard
+
+
+def _scene_runtime(request, connection, admission, session_id, kind="submit"):
+    ingress_guard=_scene_recovery_guard(request,connection)
+    if ingress_guard is None:
+        return None
+    if str(session_id) != DEFAULT_SESSION_ID or kind != "submit" or admission is None:
+        raise ApiProblem(status_code=503,code="WHOLE_MIND_SCENE_UNAVAILABLE",message="此入口尚未具备 Scene 执行条件。")
+    composition=request.app.state.whole_mind_scene
+    return composition.bind(connection,_budget_dispatcher(request,connection),admission,ingress_guard)
+
+
 def _build_pre_begin_admission_gate(admission):
     if admission is None:
         return None
@@ -442,6 +474,9 @@ def _build_post_begin_admission_gate(admission):
     return gate
 
 def _raise_turn_problem(error: Exception) -> None:
+    from ..whole_mind.scene import SceneError
+    if isinstance(error, SceneError):
+        raise ApiProblem(status_code=409,code="WHOLE_MIND_SCENE_RECOVERY_REQUIRED",message="Scene 需要继续恢复或等待当前执行结束。") from error
     if isinstance(error, TurnAdmissionUnavailableError):
         raise ApiProblem(
             status_code=503, code="WHOLE_MIND_ADMISSION_UNAVAILABLE",
@@ -702,6 +737,7 @@ def create_turn(
             connection,
             request.app.state.turn_provider,
             budget_dispatcher=_budget_dispatcher(request, connection),
+            scene_runtime=_scene_runtime(request,connection,admission,session_id,payload.kind),
         ).create(
             session_id=resolved_session_id,
             client_turn_id=str(payload.client_turn_id),
@@ -773,10 +809,12 @@ def get_turn(
     session_id: UUID,
     client_turn_id: UUID,
     connection: Database,
+    request: Request,
 ) -> ApiResponse[TurnResourceData]:
     resolved_session_id = str(session_id)
     _require_session(connection, resolved_session_id)
     try:
+        _scene_recovery_guard(request,connection)
         snapshot = TurnRepository(connection).get_and_recover(
             resolved_session_id,
             str(client_turn_id),
@@ -815,11 +853,13 @@ def retry_turn(
         session_id=session_id,
         client_turn_id=client_turn_id,
     )
+    from ..whole_mind.scene import SceneError
     try:
         result = TurnOrchestrator(
             connection,
             request.app.state.turn_provider,
             budget_dispatcher=_budget_dispatcher(request, connection),
+            scene_runtime=_scene_runtime(request,connection,admission,session_id),
         ).retry(
             session_id=resolved_session_id,
             client_turn_id=str(client_turn_id),
@@ -832,6 +872,7 @@ def retry_turn(
         TurnNotFoundError,
         TurnAttemptMismatchError,
         TurnStateNotActionableError,
+        SceneError,
     ) as error:
         _raise_turn_problem(error)
         raise AssertionError("unreachable")
@@ -855,20 +896,29 @@ def cancel_turn(
     session_id: UUID,
     client_turn_id: UUID,
     payload: TurnAttemptRequest,
+    request: Request,
     connection: Database,
 ) -> ApiResponse[TurnResourceData]:
     resolved_session_id = str(session_id)
     _require_session(connection, resolved_session_id)
+    from ..whole_mind.scene import SceneError
     try:
-        snapshot, replayed = TurnRepository(connection).cancel(
-            resolved_session_id,
-            str(client_turn_id),
-            payload.expected_attempt_no,
-        )
+        repository=TurnRepository(connection)
+        current=repository.snapshot(resolved_session_id,str(client_turn_id))
+        if repository.is_scene_managed(current.turn.id):
+            admission=_prepare_whole_mind_retry_admission(request=request,connection=connection,
+                session_id=session_id,client_turn_id=client_turn_id)
+            runtime=_scene_runtime(request,connection,admission,session_id)
+            if runtime is None:
+                raise TurnStateNotActionableError("Scene cancellation unavailable under current mode.")
+            snapshot,replayed=runtime.cancel(resolved_session_id,str(client_turn_id),payload.expected_attempt_no)
+        else:
+            snapshot, replayed = repository.cancel(resolved_session_id,str(client_turn_id),payload.expected_attempt_no)
     except (
         TurnNotFoundError,
         TurnAttemptMismatchError,
         TurnStateNotActionableError,
+        SceneError,
     ) as error:
         _raise_turn_problem(error)
         raise AssertionError("unreachable")

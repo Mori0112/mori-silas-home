@@ -15,6 +15,7 @@ from ..whole_mind.raw_evidence_repository import RawEvidenceRepository
 from ..whole_mind.dependency_repository import DependencyRepository
 from ..whole_mind.cause_repository import CauseRepository
 from ..whole_mind.budget_repository import BudgetRepository
+from ..whole_mind.scene_repository import SceneRepository
 from .contracts import MigrationManifestEntry, RECOVERY_CLASS_NAMES
 from .revision import VerifiedRepositoryRevision, require_verified_revision
 from .schema import RecoverySchemaError, attest_canonical_schema
@@ -66,6 +67,7 @@ def audit_database(
             dependencies = DependencyRepository(connection).audit_recovery_state()
             causes = CauseRepository(connection).audit_recovery_state()
             budgets = BudgetRepository(connection).audit_recovery_state()
+            scenes = SceneRepository(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -102,6 +104,10 @@ def audit_database(
         "whole_mind_cause_revocations": causes[1],
         "whole_mind_budget_events": budgets[0],
         "whole_mind_budget_projections": budgets[1],
+        "whole_mind_scene_events": scenes[0],
+        "whole_mind_scenes": scenes[1],
+        "whole_mind_scene_attempts": scenes[2],
+        "whole_mind_scene_inputs": scenes[3],
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

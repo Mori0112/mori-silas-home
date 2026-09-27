@@ -114,6 +114,23 @@ class _ExactAuthority:
         return self.command if operation == self.command.operation and self.guard() else None
 
 
+@dataclass(frozen=True)
+class BudgetExecution:
+    """Trusted adapter binding, not an HTTP work/role authorization envelope."""
+    namespace: uuid.UUID
+    subject: object
+    work: str
+    issuer: str
+    attempt: str
+    kind: str
+    guard: object
+    background: bool = False
+    prior_home_attempts: int = 0
+    accepting_guard: object = None
+    request_scope: object = None
+    prior_scene_attempts: tuple[str, ...] = ()
+
+
 class BudgetComposition:
     """An injected, per-capability startup composition for controlled acceptance.
 
@@ -158,21 +175,34 @@ class MeteredDispatcher:
         self.execution_guard = execution_guard
 
     def generate(self, context, turn):
-        c, p = self.composition, self.composition.policy
-        require(c.enabled is True, "Budget dispatch disabled")
         subject = SubjectIdentityRepository(self.connection).resolve_silas().id
-
         def pending():
             row = self.connection.execute("SELECT status,attempt_no,session_id FROM turns WHERE id=?", (turn.id,)).fetchone()
-            return (c.enabled is True and self.execution_guard() and row is not None
+            return (self.composition.enabled is True and self.execution_guard() and row is not None
                     and tuple(row) == ("pending", turn.attempt_no, turn.session_id))
+
+        binding = BudgetExecution(uuid.UUID(turn.id), subject, "home-turn:" + turn.id, "home-turn-v1",
+            str(turn.attempt_no), turn.kind, pending, prior_home_attempts=turn.attempt_no - 1)
+        return self.dispatch(context, binding)
+
+    def dispatch(self, context, binding, *, on_admitted=None):
+        c, p = self.composition, self.composition.policy
+        require(c.enabled is True and type(binding) is BudgetExecution, "Budget dispatch disabled/unbound")
+        subject = SubjectIdentityRepository(self.connection).resolve_silas().id
+        require(binding.subject == subject and type(binding.namespace) is uuid.UUID, "Foreign dispatch binding")
+        pending = binding.guard
 
         def execute(action, args, stage, guard=pending):
             # Stable operation identities make replay inspectable, but a replayed
             # handoff is never permission to dispatch again.
-            op = BudgetOperationId(uuid.uuid5(uuid.UUID(turn.id), str(turn.attempt_no) + ":budget:" + stage))
+            op = BudgetOperationId(uuid.uuid5(binding.namespace, binding.attempt + ":budget:" + stage))
             command = BudgetCommand(op, subject, action, canonical(args), "home-turn-controlled-budget-v1")
             authority = _ExactAuthority(command, guard)
+            if binding.accepting_guard is not None and action in ("admit", "reserve", "handoff", "cancel"):
+                result = BudgetRepository(self.connection)._execute_composed(op, authority,
+                    lambda: binding.accepting_guard(action))
+                require(not result.value.get("gate_denied"), "Scene/dependency accepting gate denied")
+                return result
             return BudgetRuntime(self.connection, authority).execute(op)
 
         def accounting_guard():
@@ -182,12 +212,24 @@ class MeteredDispatcher:
         # Probe the bounded canonical history by exact IDs, never a global scan.
         # Every cancellation still rechecks current Home authority and the old
         # reservation's version/state inside the existing owner transaction.
-        if turn.attempt_no > 1:
-            require(integer(turn.attempt_no) - 1 <= MAX_RETRY_HISTORY, "Retry history work bound exceeded")
+        prior_attempts = binding.prior_scene_attempts
+        require(type(prior_attempts) is tuple and len(prior_attempts) <= MAX_RETRY_HISTORY,
+                "Scene retry history work bound exceeded")
+        if prior_attempts:
+            require(binding.issuer == "controlled-scene-v1" and not binding.prior_home_attempts,
+                    "Mixed retry authority")
+            require(len(set(prior_attempts)) == len(prior_attempts) and binding.attempt not in prior_attempts,
+                    "Duplicate/current prior attempt")
+            for attempt in prior_attempts:
+                text(attempt)
+        if binding.prior_home_attempts:
+            require(binding.issuer == "home-turn-v1" and integer(binding.prior_home_attempts) <= MAX_RETRY_HISTORY, "Retry history work bound exceeded")
+            prior_attempts = tuple(str(n) for n in range(1,binding.prior_home_attempts + 1))
+        if prior_attempts:
             require(pending(), "Retry recovery authority lost")
-            chain_id = issued("chain", [subject.to_database(), "home-turn-v1", "home-turn:" + turn.id])
+            chain_id = issued("chain", [subject.to_database(), binding.issuer, binding.work])
             repository = BudgetRepository(self.connection)
-            for attempt in range(1, turn.attempt_no):
+            for attempt in prior_attempts:
                 prior_id = issued("reservation", [chain_id, str(attempt)])
                 prior = repository.read(prior_id)
                 if prior is None:
@@ -203,13 +245,19 @@ class MeteredDispatcher:
 
         # Named-work authority uses the actual canonical Home turn, with retry
         # attempt excluded from the work key. New turns still share Home quotas.
-        chain = execute("admit", dict(epoch=c.epoch, work="home-turn:" + turn.id, issuer="home-turn-v1",
-            parent=None, background=False, capability=c.adapter.capability, cap=list(p.chain_cap)), "admit").value
-        request = c.adapter.prepare(context, turn.kind, p)
+        chain = execute("admit", dict(epoch=c.epoch, work=binding.work, issuer=binding.issuer,
+            parent=None, background=binding.background, capability=c.adapter.capability, cap=list(p.chain_cap)), "admit").value
+        if on_admitted is not None:
+            context = on_admitted(chain)
+        request = c.adapter.prepare(context, binding.kind, p)
         require(type(request) is FrozenRequest, "Unknown prepared request type")
+        if binding.request_scope is not None:
+            body = decode(request.wire.decode("utf-8"),1048576)
+            body["scene"] = binding.request_scope()
+            request = FrozenRequest(canonical(body).encode("utf-8"))
         measured_wire = request.wire
         c.adapter.validate(request, p)
-        reservation = execute("reserve", dict(epoch=c.epoch, chain=chain["id"], attempt=str(turn.attempt_no),
+        reservation = execute("reserve", dict(epoch=c.epoch, chain=chain["id"], attempt=binding.attempt,
             payload=request.fingerprint, input=len(request.wire), output=p.output_limit, unit=UNIT,
             configuration=p.configuration, now_ms=integer(c.clock()), home_cap=list(p.home_cap),
             background_cap=list(p.background_cap), request_limit=p.request_limit), "reserve").value

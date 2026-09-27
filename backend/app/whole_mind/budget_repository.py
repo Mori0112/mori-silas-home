@@ -43,6 +43,17 @@ class BudgetRepository:
         return value
 
     def execute(self, operation, authority):
+        return self._execute(operation, authority)
+
+    def _execute_composed(self, operation, authority, accepting_guard):
+        """Trusted Scene composition only. Rejection commits owner restrictions.
+
+        The caller must interpret gate_denied AFTER this transaction closes.
+        Public execute remains standalone, without a nested-transaction option.
+        """
+        return self._execute(operation, authority, accepting_guard)
+
+    def _execute(self, operation, authority, accepting_guard=None):
         # Disabled ports must perform zero SQL, including reads of other Subjects.
         require(authority is not None and authority.enabled is True, "Budget capability disabled")
         require(type(operation) is BudgetOperationId, "Typed operation required")
@@ -56,6 +67,8 @@ class BudgetRepository:
             require(current == proposal and authority.enabled is True, "Stale operation approval")
             subject = SubjectIdentityRepository(self.connection).resolve_silas().id
             require(subject == proposal.subject, "Unknown/cross-subject budget authority")
+            if accepting_guard is not None and accepting_guard() is not True:
+                return BudgetResult({"gate_denied": True}, False)
             row = self.connection.execute("SELECT * FROM mind_budget_events WHERE operation_id=?",
                                           (command["operation"],)).fetchone()
             if row:
