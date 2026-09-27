@@ -208,3 +208,63 @@ This is not a production allowance or proof of real token/money hard caps.
 Final status: F1-5 local implementation pending final review / NOT APPROVED;
 production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in
 Gate. No push, PR, merge, F1-6 work or additional governance package.
+
+## BUD-R1 — non-adjacent proved-unsent retry recovery (2026-09-27)
+
+External final review: NOT APPROVED, one medium finding BUD-R1. This section
+supersedes the earlier final-delivery description only for this narrow repair;
+the original 1 P1 / 4 P2 findings and all earlier results above remain history.
+Input delivery: b9d0052878502c42dae7d2a9fbe982d74e34dfa8; original implementation
+83a36de901c81af0641761093d504c0a00663f58. The 77/77 and 739/739 results above are
+PRE-BUD-R1, not results for this repair. Remote main was read-only rechecked at
+c0454294f60625e70fbeeaff4c0bfe0447e5b3bc; the existing isolated branch is retained.
+
+Confirmed in the existing Python 3.12.14 / SQLite 3.53.1 / FastAPI 0.139.2
+environment, full migrations, temporary file Home, actual ASGI create/retry and
+actual child process exit before handoff. Attempt 2 failed in provider_context,
+before budget dispatch; attempt 3 completed but left attempt 1 reserved, Home
+held [1,343,1000], used [1,343,68]. The replay audit passed despite the stranded
+hold. The attachment's proposed HTTP 200 assertion was corrected to Home's actual
+202 pending/recovery response BEFORE this runtime failure was confirmed.
+budget-bud-r1-red.log preserves that fixture mismatch; budget-bud-r1-red-confirmed.log
+preserves the actual failure on the unchanged delivered runtime.
+
+Minimal runtime change: MeteredDispatcher probes exact canonical reservation IDs
+for ALL supported earlier attempts in this Subject/Home-turn chain, not just the
+adjacent attempt. Each record must match Subject, chain, attempt and known state.
+Only reserved records pass to the existing Budget owner cancel transaction, with
+current pending Home attempt/admission authority plus reservation version/state
+CAS. Each cancellation has its own operation identity; all applicable pool
+projections change atomically through the unchanged reducer/event trigger.
+Already cancelled records are skipped. Handed-off/unknown/settled records retain
+their facts/debits; a losing CAS refuses that dispatch, never forces a refund.
+Completed cancellations survive later failure and are not repeated on retry.
+
+Engineering bound: at most 128 prior attempts per foreground recovery invocation.
+Attempt 129 is supported; attempt 130 refuses BEFORE budget mutation or provider
+dispatch. This is an explicit local work bound, not a new invalidity state or
+spend cap; retries beyond it require a future separately authorized recovery
+path and do not automatically reclaim older holds. No global scan, daemon,
+cursor/migration or unrestricted cleanup service is added. No budget increase,
+unit/configuration change, weaker unknown rule, Off carve-out, F0 change or
+Source/Dependency/Cause semantic change. Production activation remains absent.
+
+New regression file: test_budget_retry_gap_review.py. Eight cases cover the real
+gap/crash, several blank attempts at a one-call chain cap, handed-off and unknown
+protection, multiple same-work reservations versus an unrelated chain, idempotent
+replay/reopen, inclusive/exceeded lookup bounds, and a second-connection handoff
+winning between scan and cancellation CAS with subsequent partial-cleanup resume.
+The last case deterministically interleaves real owner transactions; the existing
+budget_boundaries suite separately races two concurrent connections. Its first
+new fixture incorrectly opened SQLite on the ASGI caller thread; the connection
+is now created on the dispatch worker. budget-bud-r1-boundary-race.log preserves
+that fixture-only failure; corrected run: 8/8, 8.547s. Development green logs are
+dirty-worktree evidence at b9d0052, not clean-commit evidence.
+
+Verification scope: rerun budget runtime/dispatch/process/boundaries/prior findings,
+new retry-gap tests, migration/strict audit/real encrypted recovery, and affected
+Home turn/accepted-occurrence/runtime gate/ingress/activation regressions. Do not
+rerun 739 or frontend: only retry-recovery dispatch lookup and its tests changed;
+SQL, reducer, transaction machinery and recovery format are unchanged. Clean
+commit results and the one read-only difference review are recorded below when
+complete. F1-5 remains pending final review / NOT APPROVED.

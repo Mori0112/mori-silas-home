@@ -15,7 +15,9 @@
 
 2026-09-27：F1-5 采用一个施工包、账本/派发两个内部步骤。实现、边界、恢复信任前提及测试历史统一记录于 [F1_5_BUDGET_RUNTIME_REVIEW.md](docs/whole-mind/F1_5_BUDGET_RUNTIME_REVIEW.md)。仅本地施工与提交，不推送、不开 PR、不合并、不启用生产。下文 2026-09-26 记录是对应提交时的历史收尾状态，不覆盖 F1-4 已合并完成的当前事实。
 
-F1-5 最终已测实现为 `83a36de901c81af0641761093d504c0a00663f58`：定向 77/77、完整后端 739/739（1857.936 秒，含真实加密恢复，无跳过）。只读预审共发现 1 项 P1、4 项 P2，均保留红测并完成局部修补与同一代理的限定差异确认。本次不是最终代码验收或生产启用；最后收尾仅更新这份状态文档与 F1-5 审查记录。
+F1-5 原交付已测实现为 `83a36de901c81af0641761093d504c0a00663f58`：定向 77/77、完整后端 739/739（1857.936 秒，含真实加密恢复，无跳过）；这是 BUD-R1 修补前的证据。只读预审共发现 1 项 P1、4 项 P2，均保留红测并完成局部修补与同一代理的限定差异确认。本次不是最终代码验收或生产启用。
+
+2026-09-27 BUD-R1：完整迁移的临时 Home 与真实进程退出已确认间断重试会遗漏更早的确定未发送预留。仅修同一工作链的有界历史预留回收；逐笔仍经现有授权、版本/状态与原子取消，handed_off/unknown 不退款，不提高额度。新增回归与一次只读差异复核的版本化证据见同一 F1-5 审查记录。旧红测与 739/739 原样保留，不冒充修补后全量。状态仍 NOT APPROVED / 待终审；production durable Active blocked，Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate，F1-6 未开始。
 
 2026-09-26 正式收尾：F1-4 第一小包 Source Lineage（PR #32）与第二小包 Dependency Integrity（PR #33）均已完成、通过终审并合入 main。第三小包 CauseReceipt 与 CR-R1 已通过最终终审（APPROVED for merge closeout），待本轮 PR 合并；该 PR 合并后 F1-4 Validity Lineage + Dependency + Cause Integrity 整体 COMPLETE。production durable Active 继续 blocked；Stage 2D 仍 INCOMPLETE，D-1C deferred to Move-in Gate；F1-5 尚未开始。CR-R1 后验证为定向 5/5、相关回归 158/158（含真实加密恢复）；旧 693/693 属于 `a2d2cc67`，不冒充 CR-R1 后全量。Source Lineage R1 与 Dependency Integrity 的既有修补证据亦保持各自原记录。CauseReceipt 的预审 P2、CR-R1 finding、原红测、修补与测试历史均保留。详见 `docs/whole-mind/F1_4_CAUSE_RECEIPT_REVIEW.md` 及第一、第二小包审查记录。
 

@@ -17,6 +17,10 @@ from .budget_repository import BudgetRepository
 from .identity import SubjectIdentityRepository
 from .budget_restore import read_restore_boundary
 
+# Maximum prior Home attempts examined by one foreground recovery operation.
+# This is a lookup/work bound, not a spending allowance or a lifecycle state.
+MAX_RETRY_HISTORY = 128
+
 
 @dataclass(frozen=True)
 class BudgetPolicy:
@@ -174,15 +178,28 @@ class MeteredDispatcher:
         def accounting_guard():
             return c.enabled is True and self.execution_guard()
 
-        # Retry after a process exit can reclaim only the immediately prior,
-        # durably proved-unsent attempt. Handed-off/unknown holds remain intact.
+        # An intervening Home attempt may fail before entering this dispatcher.
+        # Probe the bounded canonical history by exact IDs, never a global scan.
+        # Every cancellation still rechecks current Home authority and the old
+        # reservation's version/state inside the existing owner transaction.
         if turn.attempt_no > 1:
+            require(integer(turn.attempt_no) - 1 <= MAX_RETRY_HISTORY, "Retry history work bound exceeded")
+            require(pending(), "Retry recovery authority lost")
             chain_id = issued("chain", [subject.to_database(), "home-turn-v1", "home-turn:" + turn.id])
-            prior_id = issued("reservation", [chain_id, str(turn.attempt_no - 1)])
-            prior = BudgetRepository(self.connection).read(prior_id)
-            if prior is not None and prior["state"] == "reserved":
-                execute("cancel", dict(reservation=prior["id"], expected_version=prior["version"],
-                    reason="retry-proved-unsent"), "cancel-prior", accounting_guard)
+            repository = BudgetRepository(self.connection)
+            for attempt in range(1, turn.attempt_no):
+                prior_id = issued("reservation", [chain_id, str(attempt)])
+                prior = repository.read(prior_id)
+                if prior is None:
+                    continue
+                require(prior["kind"] == "reservation" and prior["subject"] == subject.to_database()
+                        and prior["binding"]["chain"] == chain_id
+                        and prior["binding"]["attempt"] == str(attempt), "Foreign retry reservation")
+                require(prior["state"] in ("reserved", "handed_off", "unknown", "settled", "cancelled_unsent"),
+                        "Unknown retry reservation state")
+                if prior["state"] == "reserved":
+                    execute("cancel", dict(reservation=prior["id"], expected_version=prior["version"],
+                        reason="retry-proved-unsent"), "cancel-prior:" + str(attempt), pending)
 
         # Named-work authority uses the actual canonical Home turn, with retry
         # attempt excluded from the work key. New turns still share Home quotas.
