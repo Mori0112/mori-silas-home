@@ -81,3 +81,23 @@ One read-only reviewer, Hume (`01a0e379-8a4c-7822-a022-80a546599d77`), reviewed 
 Detailed independent findings, reproduction and limited follow-up are preserved in the review ZIP's `evidence/independent-pre-review.md`; no external approval is implied.
 
 `70e2a786de04c7a509c4c37ef6f86835ac98075e`, `subjective-prereview-clean-13.log`: **32/32** new tests, including actual recall followed by maximum-output encrypted restore and complete strict-v7 audit. Same-agent limited review closed all three runtime findings. It retained a **P2 fixture issue**: withdrawal assertions inside a hook could be swallowed by the Scene failure path. Corrected only the test: the hook records completion after successful return; the test body then independently asserts that marker and reads durable lineage generation/restriction. `subjective-review-fixture-followup-14.log`: **4/4**. The earlier 32/32 result is retained but is not used to dismiss the subsequently identified fixture gap.
+
+## Final frozen verification and handoff — 2026-09-28
+
+The same reviewer subsequently closed the remaining fixture P2 after inspecting only that correction. No unresolved local pre-review findings remain; this is **not external final approval**. Runtime repairs are at `70e2a786de04c7a509c4c37ef6f86835ac98075e`; final fixture correction and review record are at **`e444d8046dd988bbbc60f0084f90448e54b15250`**.
+
+Exactly one complete backend run was executed after convergence, with tracked files clean and frozen throughout:
+
+| Evidence | Revision | Actual result |
+|---|---|---|
+| `subjective-prereview-clean-13.log` | `70e2a786de04c7a509c4c37ef6f86835ac98075e` | 32/32 targeted, including real encrypted restore; fixture caveat above retained |
+| `subjective-review-fixture-followup-14.log` | dirty fixture-only delta from `70e2a786` subsequently committed as `e444d804` | 4/4; same-agent limited verification closed fixture finding |
+| `subjective-full-backend-15.log` | `e444d8046dd988bbbc60f0084f90448e54b15250` | **821 run / 821 pass / 0 failures / 0 errors / 0 skipped; 2344.354 seconds; exit 0** |
+
+Full command: `python -B -m unittest discover -s tests -v`, using the supported environment recorded at the top of each log and in `run-subjective-tests.ps1`. UTC interval: 2026-09-27 15:42:36–16:21:44 (local completion 2026-09-28). Includes all new tests, actual encrypted restore/strict owner readback, and existing BUD-R1, SCN-R1 and CR-R1 regressions. Existing offsite fault-injection tests use controlled local transports; no actual B2 account, private database, real provider, D-1C device drill or production activation was used.
+
+No frontend files or public Home response schemas changed. The new output envelope is internal to the explicitly installed controlled capability; real create/retry and legacy Off/API compatibility are covered in backend tests. No unrelated frontend build/test was run.
+
+After the frozen run, **only `PROJECT_STATUS.md` and this review document changed** to record outcomes. No runtime/SQL/test change follows the tested revision. The final review ZIP records exact branch/base/final HEAD/clean status, cumulative binary patch and 35-file list/stat, each recorded revision's delta to final, raw command/test logs including failures, reviewer findings/remediation and SHA-256 manifest. Export verifies the cumulative patch against the exact base index and verifies every ZIP member's hash. Files are explicitly selected; no database, credentials, `.env`, dependency directory or probe is included. Controlled logs passed the secret-marker screen; originals were not overwritten.
+
+Stop state: **F1-7 local implementation awaiting external final review / NOT APPROVED**; production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-8 NOT STARTED. No push, PR or merge. Existing workstations remain untouched.
