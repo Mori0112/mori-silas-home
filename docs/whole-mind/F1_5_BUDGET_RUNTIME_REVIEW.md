@@ -268,3 +268,45 @@ rerun 739 or frontend: only retry-recovery dispatch lookup and its tests changed
 SQL, reducer, transaction machinery and recovery format are unchanged. Clean
 commit results and the one read-only difference review are recorded below when
 complete. F1-5 remains pending final review / NOT APPROVED.
+
+### Clean repair-commit validation
+
+Runtime/code/tests commit: dc2b3b3188b6e69886ebb39ad9fb80fa7331080f.
+Both runs began clean and the implementation stayed frozen throughout:
+
+| Raw log | Result | Scope |
+| --- | --- | --- |
+| budget-bud-r1-final-targeted.log | 85/85, 41.867s, exit 0, no skips | Existing budget runtime/dispatch/process/boundaries/findings + 8 BUD-R1 cases; migration, strict recovery audit/contracts, Source Lineage recovery and real encrypted budget restore |
+| budget-bud-r1-entry-regression.log | 107/107, 12.337s, exit 0, no skips | Real Home turn API, accepted occurrence, runtime gate, ingress, durable activation, admission disablement and epochs |
+
+These are directed repair/regression results, not a new full-backend result.
+Commands, exact commit headers and original stdout/stderr are in the logs.
+No backend dependency, real model, private database or production gate changed.
+
+### One read-only difference review and final repair delivery
+
+Reviewer Maxwell (01a0e117-3542-7f53-bcba-1322afaf85e1) reviewed
+b9d0052878502c42dae7d2a9fbe982d74e34dfa8 ->
+dc2b3b3188b6e69886ebb39ad9fb80fa7331080f, including fixtures and relevant unchanged
+authority/owner paths. No substantive findings; bounded recovery/refusal, scoped
+CAS cancellation and unknown protection judged consistent with this repair's
+authorization. Static review and inspection of actual logs only; the reviewer
+did not execute tests or change files. Original conclusion is included in the
+ZIP. No additional remediation was needed after this review.
+
+Limits explicitly noted: rejection beyond the lookup bound occurs before BUDGET
+mutation/dispatch; Home retry and Evidence admission may already have occurred.
+No new dedicated gap test injects a foreign Subject or mid-cleanup Home authority
+revocation; existing owner tests and inspected current-attempt guards support
+those boundaries. There is no automatic beyond-bound recovery path in this fix.
+
+Final commit after dc2b3b3 changes only this record and PROJECT_STATUS.md. The
+ZIP supplies exact final HEAD/clean status, incremental patch from b9d0052,
+cumulative patch from c0454294, accurate path lists/stats, final-vs-tested patch,
+original external review/probe evidence, all red/green raw logs and this one
+independent difference review. Each patch is applied to its exact base in an
+isolated Git index and its resulting tree compared with final HEAD; ZIP member
+hashes/CRC are also checked. Original logs and prior review ZIP are not replaced.
+Only local commits: no push, PR, merge, production activation or F1-6.
+F1-5 local repair pending final review / NOT APPROVED; production Active blocked;
+Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.

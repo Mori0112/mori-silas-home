@@ -19,6 +19,8 @@ F1-5 原交付已测实现为 `83a36de901c81af0641761093d504c0a00663f58`：定�
 
 2026-09-27 BUD-R1：完整迁移的临时 Home 与真实进程退出已确认间断重试会遗漏更早的确定未发送预留。仅修同一工作链的有界历史预留回收；逐笔仍经现有授权、版本/状态与原子取消，handed_off/unknown 不退款，不提高额度。新增回归与一次只读差异复核的版本化证据见同一 F1-5 审查记录。旧红测与 739/739 原样保留，不冒充修补后全量。状态仍 NOT APPROVED / 待终审；production durable Active blocked，Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate，F1-6 未开始。
 
+BUD-R1 修补已测提交 `dc2b3b3188b6e69886ebb39ad9fb80fa7331080f`：预算/恢复定向 85/85（含真实加密恢复），入口/门禁回归 107/107，均无跳过；一次只读独立差异复核无实质新 finding。未重跑 739 全量或前端。历史查找上限为 128 个先前尝试，越界拒绝本次预算派发并保留占用，未实现自动越界回收；这不扩大额度或 unknown 退款权限。最终收尾相对该被测实现仅为现有状态/审查文档更新。
+
 2026-09-26 正式收尾：F1-4 第一小包 Source Lineage（PR #32）与第二小包 Dependency Integrity（PR #33）均已完成、通过终审并合入 main。第三小包 CauseReceipt 与 CR-R1 已通过最终终审（APPROVED for merge closeout），待本轮 PR 合并；该 PR 合并后 F1-4 Validity Lineage + Dependency + Cause Integrity 整体 COMPLETE。production durable Active 继续 blocked；Stage 2D 仍 INCOMPLETE，D-1C deferred to Move-in Gate；F1-5 尚未开始。CR-R1 后验证为定向 5/5、相关回归 158/158（含真实加密恢复）；旧 693/693 属于 `a2d2cc67`，不冒充 CR-R1 后全量。Source Lineage R1 与 Dependency Integrity 的既有修补证据亦保持各自原记录。CauseReceipt 的预审 P2、CR-R1 finding、原红测、修补与测试历史均保留。详见 `docs/whole-mind/F1_4_CAUSE_RECEIPT_REVIEW.md` 及第一、第二小包审查记录。
 
 上一轮施工与修补记录（按当时状态保存）：DI-R1／DI-R2 已在受支持真实 Home 环境复现并最小修补，本地代码／测试提交 `2872cd40e74b02c8279322909276d97aa7c3b7bd`；当时仅完成修补交回，状态尚待最终终审。下文原始实现记录保留当时的 NOT APPROVED 字样、历史 finding 和 26771ff6 测试证据，不将其改写为从未出现过问题。
