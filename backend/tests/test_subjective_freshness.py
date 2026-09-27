@@ -33,9 +33,16 @@ class SubjectiveFreshnessTests(unittest.IsolatedAsyncioTestCase):
             record=RawEvidenceRepository(c).get_by_id(identity)
             change=change_for(record,kind=SourceChangeKind.WITHDRAWAL)
             RawEvidenceRepository(c,source_change_authority=ControlledSourceChangeAuthority(approval(change))).record_source_change(change)
-            history=RawEvidenceRepository(c).get_by_id(identity)
-            self.assertEqual(history.source_lineage_version,record.source_lineage_version+1)
-            self.assertEqual(len(history.lineage_restrictions),1)
+        self.withdrawn=(identity,record.source_lineage_version+1)
+
+    def assert_withdrawn(self):
+        # Outside the worker hook: Scene's exception handler must not turn an
+        # injection failure into an apparently successful refusal witness.
+        self.assertIsNotNone(getattr(self,"withdrawn",None),"Withdrawal hook did not return normally")
+        identity,version=self.withdrawn
+        history=RawEvidenceRepository(self.c).get_by_id(identity)
+        self.assertEqual(history.source_lineage_version,version)
+        self.assertEqual(len(history.lineage_restrictions),1)
 
     async def test_source_change_between_generation_and_acceptance_refuses_entire_group(self):
         original=SubjectiveCoordinator.accept
@@ -45,6 +52,7 @@ class SubjectiveFreshnessTests(unittest.IsolatedAsyncioTestCase):
         app=self.app()
         with patch.object(SubjectiveCoordinator,"accept",invalidate):
             async with app.router.lifespan_context(app): _,result=await self.send(app,self.body())
+        self.assert_withdrawn()
         self.assertEqual(result["data"]["turn"]["status"],"failed",result)
         self.assertEqual(self.counts(),(0,0,0))
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM mind_cause_receipts").fetchone()[0],0)
@@ -55,6 +63,7 @@ class SubjectiveFreshnessTests(unittest.IsolatedAsyncioTestCase):
             if phase=="subjective_committed":self.withdraw()
         app=self.app(scene=SceneComposition(enabled=True,phase_hook=hook))
         async with app.router.lifespan_context(app): _,result=await self.send(app,self.body())
+        self.assert_withdrawn()
         self.assertEqual(result["data"]["turn"]["status"],"failed",result)
         self.assertEqual(self.counts(),(1,1,0))
         self.assertEqual(DecisionRepository(self.c).audit_recovery_state(),(1,1,0))
