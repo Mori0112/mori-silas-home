@@ -1,6 +1,8 @@
 # F1-7 Subjective Commit / Decision Freshness — implementation and review
 
-2026-09-27. **NOT APPROVED / local implementation awaiting external review.** Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No F1-8, push, PR or merge.
+Current status — 2026-09-28: **Implementation and external final review passed / APPROVED FOR MERGE CLOSEOUT; pending PR closeout and merge, not yet in main.** Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-8 NOT STARTED. This closeout authorizes branch push and PR creation only, not merge or production activation. Earlier stop states below describe their historical revisions.
+
+Original implementation status — 2026-09-27: **NOT APPROVED / local implementation awaiting external review.** Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No F1-8, push, PR or merge.
 
 ## Approved plan, authority and baseline
 
@@ -101,3 +103,20 @@ No frontend files or public Home response schemas changed. The new output envelo
 After the frozen run, **only `PROJECT_STATUS.md` and this review document changed** to record outcomes. No runtime/SQL/test change follows the tested revision. The final review ZIP records exact branch/base/final HEAD/clean status, cumulative binary patch and 35-file list/stat, each recorded revision's delta to final, raw command/test logs including failures, reviewer findings/remediation and SHA-256 manifest. Export verifies the cumulative patch against the exact base index and verifies every ZIP member's hash. Files are explicitly selected; no database, credentials, `.env`, dependency directory or probe is included. Controlled logs passed the secret-marker screen; originals were not overwritten.
 
 Stop state: **F1-7 local implementation awaiting external final review / NOT APPROVED**; production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-8 NOT STARTED. No push, PR or merge. Existing workstations remain untouched.
+
+## External final approval and docs-only closeout — 2026-09-28
+
+The subsequent supplied final-review package concludes **APPROVED FOR MERGE CLOSEOUT**, with no new substantive blocker. It supersedes the historical awaiting-review stop state above, not the recorded findings or failures. Implementation and external review are complete; merge is still pending and is not authorized in this turn.
+
+- Base and remote main rechecked at closeout: `e45ecdf8fb9c7134f3673e4318a40c1b3ce1a3e7`.
+- Frozen tested commit: `e444d8046dd988bbbc60f0084f90448e54b15250`; externally reviewed handoff HEAD: `e59e4a041b93c772f8ef7a5d6e2fd64b58dfb214`.
+- Original `F1-7-review-2026-09-28.zip` SHA-256: `f97ef6cca558e5e740f925d796dc812fb2302cdfe737dddca60488896f37b1f9`; reviewed cumulative change: 35 files, +1583/-54. Only this document and `PROJECT_STATUS.md` differ from the tested commit.
+- Supplied `F1-7_终审通过与收尾包_2026-09-28.zip` SHA-256: `b869d0def23b926f6888b9a2a1436285c14af58469bbc76715f4f5ef75fa8b4a`. Its conclusion and evidence are the external approval source; its probes are not installed or executed as part of this documentation closeout.
+
+The external reviewer verified all 32 material members of the original 33-member ZIP, the 35-path patch/list/metadata agreement, unchanged F0 and migrations 0001–0013, exact reconstructed blobs for 12 new files (10 new Python files parsed), document postimages and reverse docs-only delta to the tested revision. It inspected the exporter's exact-base patch-application evidence; it did **not** independently apply the entire 35-file patch in a full base checkout. It verified the original **821/821 at e444d804** raw log without rerunning that suite, age/encrypted restore, real models or B2.
+
+The external supplementary **15/15** checks used exact `decision_scope.py` and 0014 SQL with minimal parent tables and a Subject-registry double, Python 3.13.5 / SQLite 3.46.1. They are bounded supplemental scope/DDL evidence, **not** supported Windows/Home/ASGI/full-recovery acceptance or a new 821-test run. The original supported-environment tests and actual encrypted-restore evidence retain their recorded commits and limits.
+
+Closeout rechecked the clean reviewed branch, unchanged remote main, original ZIP SHA-256, both packages' complete manifest hashes/lengths, cumulative path list and original full-log revision/result. Only these two status documents are updated; no runtime, SQL, migration, test, F0 or production gate changes. Validation is repository hygiene, exact docs-only comparison and `git diff --check`, with no backend/frontend rerun. The original review ZIP and failed logs remain unchanged; its historical NOT APPROVED metadata is not rewritten.
+
+Approved limitations remain: one Decision v1 per Scene/step, no general Decision editing or semantic revalidation; ordinary Home consumer only, no F1-8 Action/delivery/high-authority speech or natural-language classifier; whole sealed-batch dependency pinning is conservative structural completeness, not semantic causation; accepted recovery material is not an archive of all uncommitted thought; the capability remains controlled-only. F1-8 requires a later focused product/authority-boundary review and is **NOT STARTED**. Production durable Active remains **blocked**, Stage 2D **INCOMPLETE**, D-1C **deferred to Move-in Gate**. Stop after branch push and PR creation; do not auto-merge.
