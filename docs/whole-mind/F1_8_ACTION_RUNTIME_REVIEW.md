@@ -1,7 +1,7 @@
 # F1-8 Action / Outbox / Outcome — implementation and review record
 
-Status: **APPROVED FOR MERGE CLOSEOUT / 外部终审通过，待 PR 合并**. This is one B1/B2 package, not production activation. Historical NOT APPROVED / local-only stop points below retain their original version context; the final closeout section is the current status.
-Production durable Active remains blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F1-9 NOT STARTED.
+Status: **COMPLETE / APPROVED / merged via PR #38** at `e6aaa199272526d10276c3163455985b5a29201d`. This is one B1/B2 package, not production activation. Historical NOT APPROVED, local-only and pending-merge stop points below retain their original version context and test evidence.
+Production durable Active remains blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F1-9 is now separately authorized for local B1/B2 implementation, NOT APPROVED / awaiting external review; this does not reopen F1-8 acceptance.
 
 ## Authority, baseline and preserved work
 

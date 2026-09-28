@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-28
-> 当前施工：F1-4、F1-5、F1-6、F1-7 已经 PR #32–#37 合入。F1-8 Action / Outbox / Outcome 已通过外部终审 / APPROVED FOR MERGE CLOSEOUT，待 PR 合并；尚未 production Active，production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-9 未开始。
+> 当前施工：F1-4–F1-8 已经 PR #32–#38 合入。F1-9 Composition Acceptance 一包 B1/B2 本地施工与核验，NOT APPROVED / 待外部终审；不宣称 F1 COMPLETE。production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；未开始 F2。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
+
+2026-09-28 F1-9：从 PR #38 合并基线 `e6aaa199272526d10276c3163455985b5a29201d` 的独立工位按已核对计划施工。W4 迟到预算记账跨停用边界问题已真实红测确认并最小修补；W1 只补瞬时受控来源读取/最终材料绑定，不实现 Memory Recall 或 F2。W2–W5 的组合与恢复见证、各次失败/修补和被测版本统一保存在 [F1_9_COMPOSITION_ACCEPTANCE_REVIEW.md](docs/whole-mind/F1_9_COMPOSITION_ACCEPTANCE_REVIEW.md)。现处预审/冻结验证收敛阶段，NOT APPROVED；未改 F0、0001–0015 迁移或生产门禁。下方 F1-8 “待 PR 合并”是历史交回状态，PR #38 已合并，不重写原证据。
 
 2026-09-28 F1-8 外部终审通过：已审交回 HEAD `4da0501f65821831a710335eb2c326c944e9c686`，最终运行代码/测试提交 `7f7e16b4612faf116f306405c59672063c5c2949`。R1/R2 已关闭；原预审、红测及修补过程完整保留。旧 **851/851 @ f46923ee** 只属修补前完整后端；修补后 **41/41 + 59/59 @ 7f7e16b** 包含真实加密恢复相关路径，不冒称修后全量。本轮只更新本文件与 F1-8 审查记录，相对 `7f7e16b` 无 runtime/SQL/test 新变化；不重跑全量或前端。核对远端 main 仍为 `2e96e4242a8bb31e6ae823b728e46c5226dc425d` 后，授权推送原施工分支并创建 PR，**不自动合并**。当前为 APPROVED FOR MERGE CLOSEOUT / 待 PR 合并；production durable Active blocked；Stage 2D INCOMPLETE，D-1C deferred to Move-in Gate；F1-9 NOT STARTED。下方 NOT APPROVED、未推送等内容是当时的历史记录，不覆盖本次终审结论。
 
