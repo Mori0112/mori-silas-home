@@ -44,7 +44,7 @@ class CompositionModeTests(unittest.IsolatedAsyncioTestCase):
                 newer = self.app(mode=mode, accepted=accepted)
                 async with newer.router.lifespan_context(newer):
                     before = self.c.execute("SELECT COUNT(*) FROM mind_budget_events").fetchone()[0]
-                    held = self.c.execute("SELECT data_json FROM mind_budget_heads WHERE id='home:1'").fetchone()[0]
+                    held = self.pools(pending)
                     release.set()
                     _, reply = await asyncio.wait_for(task, 15)
                     after = self.c.execute("SELECT COUNT(*) FROM mind_budget_events").fetchone()[0]
@@ -53,7 +53,7 @@ class CompositionModeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotEqual(reply["data"]["turn"]["status"], "completed")
                     self.assertEqual(after, before, "Disabled old worker acquired budget write authority")
                     self.assertEqual(self.reservation(), pending, "Unaccepted usage must preserve durable hold")
-                    self.assertEqual(self.c.execute("SELECT data_json FROM mind_budget_heads WHERE id='home:1'").fetchone()[0], held)
+                    self.assertEqual(self.pools(pending), held)
             finally:
                 release.set()
                 await asyncio.wait_for(task, 15)
@@ -63,6 +63,9 @@ class CompositionModeTests(unittest.IsolatedAsyncioTestCase):
         rows = self.c.execute("SELECT data_json FROM mind_budget_heads WHERE json_extract(data_json,'$.kind')='reservation'").fetchall()
         self.assertEqual(len(rows), 1)
         return json.loads(rows[0][0])
+
+    def pools(self, reservation):
+        return {pid: BudgetRepository(self.c).read(pid) for pid in reservation["pools"]}
 
     async def test_off_after_handoff_cannot_accept_late_usage(self):
         await self.stopped_return("off", True, verified=True)
