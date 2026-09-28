@@ -87,13 +87,15 @@ class AcceptedSourceReader:
         # fence check. A short heartbeat interval must not expire live input.
         now = execution.composition.clock()
         expiry = now + MAX_READ_LIFETIME_MS
-        policy = execution.dispatcher.composition.policy
+        # Internal provenance-bearing material uses the existing Scene body
+        # engineering bound, not the provider's spending/request allowance.
+        # Budget still measures the final immutable wire plus output reserve.
         self.permission = RecallPermission(
             execution.access.subject.to_database(), execution.permit.scene.encode(), execution.permit.attempt.encode(),
             execution.permit.fence, execution.permit.epoch, digest(snapshot), execution.access.configuration,
             execution.access.capability, snapshot["chain"],
             tuple(canonical(m["evidence"]) for m in snapshot["messages"]), ("text", "link"),
-            "accepted-scene-batch-only", "controlled-source-read", policy.request_limit, expiry, now)
+            "accepted-scene-batch-only", "controlled-source-read", MAX_SNAPSHOT_BYTES, expiry, now)
         self.slots = tuple(ContextSlot("accepted_batch", SlotRoles(required=True), "raw_evidence",
             canonical(m["evidence"]), m["evidence"]["version"], snapshot["manifest"], canonical(m), None, expiry)
             for m in snapshot["messages"]) + (
