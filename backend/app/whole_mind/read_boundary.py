@@ -134,9 +134,18 @@ class AcceptedSourceReader:
         expected = [{key: getattr(m, key) for key in ("id", "version", "role", "type", "content", "metadata")}
                     for m in messages]
         body = decode(request.wire.decode("utf-8"), 1048576)
+        require(set(body) == {"messages", "kind", "tools", "output_limit", "configuration", "capability", "unit", "scene"},
+                "Unscoped adapter material")
+        require(body["kind"] == ("submit" if e.home is not None else "controlled_nonchat"), "Changed read operation")
         require(body.get("messages") == expected and body.get("configuration") == self.permission.configuration
                 and body.get("capability") == self.permission.capability, "Adapter changed accepted material")
         scope = body.get("scene", {})
+        expected_keys = {"scene", "attempt", "fence", "snapshot", "configuration"}
+        if e.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
+            expected_keys.add("scope_pins")
+            require(scope.get("scope_pins") == e.subjective_pins, "Changed current scope binding")
+        require(set(scope) == expected_keys and scope.get("configuration") == self.permission.configuration,
+                "Unscoped Scene material")
         require(scope.get("scene") == self.permission.scene and scope.get("attempt") == self.permission.request
                 and scope.get("fence") == self.permission.fence and scope.get("snapshot") == self.permission.snapshot,
                 "Adapter changed read/Scene binding")
