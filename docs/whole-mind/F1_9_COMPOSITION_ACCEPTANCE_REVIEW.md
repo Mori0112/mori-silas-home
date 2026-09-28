@@ -56,6 +56,9 @@ All listed logs are preserved unmodified in ignored `outputs/` and included by e
 |composition-targeted.log|`33a02a23fda4d702c3c512526523164a01d09b9b`|38/38; W1–W5 and Scene/Subjective freshness/F1-8 final-review regressions.|
 |w1-extra-material-red.log|`309f95fd7d1c7d3137560da49eeb4db085536874`|1 failure: comparing accepted messages alone failed to reject a new unscoped top-level payload field.|
 |composition-pre-review.log|`82fdd9d58e5cc324ae897b36f3f6fdc08606d057`|39/39 after closing request/Scene field shape; no runtime test claim beyond these modules.|
+|composition-related.log|`b1d03a214ed8011f8c33fe1e2dda173f362647dc`|118 run / 117 pass / 1 error (915.509 s): existing maximum Scene input encrypted-restore case hit the new 64 KiB decoding error. Remaining Budget/Scene/Subjective/Action/CR-R1/DI final-review regressions passed. Not reported as all green.|
+|pre-review-red.log|`a4ee0fc59248e8bef67bf4cca7d72333ca520b74`|6 run / 5 failures / 1 pass: both independent P2 reproduced, including numeric/boolean aliases in payload and issuer-held permission/slot. Byte-scope refusal control passes.|
+|pre-review-green.log|`a5cd8db366ad8310b2733154c355ca51b27f961a`|47/47 (43.582 s): six direct reproductions, W1–W5, Scene dispatch/maximum input encrypted restore, Subjective freshness and F1-8 R1/R2. Clean identical start/end HEAD.|
 
 ## Seven-layer evidence mapping and exclusions
 
@@ -75,6 +78,11 @@ F0 verdict vocabulary stays NOT RUN / FAIL / SHADOW ONLY / ACTIVE ELIGIBLE. Curr
 
 ## Independent pre-review and final freeze
 
-One read-only independent agent (Kepler) reviews cumulative base→`82fdd9d58e5cc324ae897b36f3f6fdc08606d057`, affected contracts and test fixtures. It cannot edit/run tests/access private data. Findings and bounded follow-up will be recorded here before the final freeze; no approval is asserted in advance.
+One read-only independent agent (Kepler) reviewed cumulative base→`82fdd9d58e5cc324ae897b36f3f6fdc08606d057`, affected contracts and test fixtures; no edits/tests/private-data access. Two P2 findings were returned and preserved verbatim in `independent-pre-review.md`:
+
+1. New read slices incorrectly used Budget command's default 64 KiB decoder rather than the existing finite Scene Snapshot limit. Real Home multibyte input and the pre-existing maximum Scene encrypted-restore fixture confirmed it. Both decoding sites now explicitly use `MAX_SNAPSHOT_BYTES`. Existing byte-scope/final request limits still apply; no policy or budget increase. The 100000/60000 limits in the paired tests are explicitly controlled configurations, not production allocations.
+2. Python container equality accepted JSON number→boolean changes (`1 == True`) in final messages. Canonical type-sensitive comparison now binds messages, scope pins, issuer-held permission and slots; Scene fence requires an actual integer. Real adapter mutation tests assert refusal with zero reservations and zero dispatch; permission/slot type aliases reject before owner access.
+
+The same reviewer completed bounded follow-up of these changes at `a5cd8db366ad8310b2733154c355ca51b27f961a`, not a second broad review. Both P2 closed; no remaining blocker/high/medium found in this limited scope. Reviewer also read the actual 47/47 log and its clean identical start/end SHA; result preserved verbatim in `independent-limited-review.md`. All red logs remain, including fixture errors and the 118-test partial failure. Runtime/code/tests are frozen after this minimal repair; full-backend validation is still pending at this checkpoint.
 
 Full-backend result and final per-file differences: pending at this evidence checkpoint. Historical tests above remain tied to their own commits. No push, PR, merge or production activation is authorized.
