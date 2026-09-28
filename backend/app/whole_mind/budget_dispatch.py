@@ -141,7 +141,7 @@ class BudgetComposition:
     production composition/environment switch installs this authority.
     """
     def __init__(self, policy, adapter, deployment_check, *, enabled=False, clock=None):
-        require(adapter.capability == "controlled-provider-v1", "Unsupported dispatch/retry contract")
+        require(adapter.capability in ("controlled-provider-v1", "controlled-subjective-v1"), "Unsupported dispatch/retry contract")
         self.policy, self.adapter = policy, adapter
         self.deployment_check, self.enabled = deployment_check, enabled
         self.clock = clock or (lambda: time.time_ns() // 1000000)
@@ -188,6 +188,9 @@ class MeteredDispatcher:
     def dispatch(self, context, binding, *, on_admitted=None):
         c, p = self.composition, self.composition.policy
         require(c.enabled is True and type(binding) is BudgetExecution, "Budget dispatch disabled/unbound")
+        if c.adapter.capability == "controlled-subjective-v1":
+            require(binding.accepting_guard is not None and binding.request_scope is not None
+                    and binding.issuer == "home-turn-v1", "Subjective output requires Scene composition")
         subject = SubjectIdentityRepository(self.connection).resolve_silas().id
         require(binding.subject == subject and type(binding.namespace) is uuid.UUID, "Foreign dispatch binding")
         pending = binding.guard

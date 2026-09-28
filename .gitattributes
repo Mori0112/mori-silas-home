@@ -4,3 +4,4 @@ backend/app/db/migrations/0010_dependency_integrity.sql text eol=lf
 backend/app/db/migrations/0011_cause_receipt.sql text eol=lf
 backend/app/db/migrations/0012_budget_runtime.sql text eol=lf
 backend/app/db/migrations/0013_scene_runtime.sql text eol=lf
+backend/app/db/migrations/0014_subjective_commit.sql text eol=lf

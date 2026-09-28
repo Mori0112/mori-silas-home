@@ -209,12 +209,21 @@ class DependencyGate:
             raise DependencyError("Final gate owns BEGIN IMMEDIATE; cached/outer transaction forbidden.")
 
     def capture_and_commit(self, owner_name: str, operation: uuid.UUID) -> DependencyDecision:
+        self._require_standalone()
+        return self._capture(owner_name, operation)
+
+    def _capture_in_transaction(self, owner_name, operation):
+        """Trusted coordinator only; caller owns normal-denial commit/rollback."""
+        if not self.connection.in_transaction:
+            raise DependencyError("Accepting transaction required")
+        return self._capture(owner_name, operation, preflight=True)
+
+    def _capture(self, owner_name: str, operation: uuid.UUID, *, preflight=False) -> DependencyDecision:
         """Resolve the owner's exact approved capture, compare head, gate, commit.
 
         Caller cannot supply or edit a manifest, authorize itself, or choose a
         replacement. Domain decision/new content stays within owner.commit.
         """
-        self._require_standalone()
         if type(operation) is not uuid.UUID:
             raise TypeError("Typed operation id required.")
         owner = self.owners.get(owner_name)
@@ -258,6 +267,12 @@ class DependencyGate:
                                     or replace(item.pin, validity_version=actual.validity_version,
                                                lineage_version=actual.lineage_version) != actual):
                                 raise _Denied("excluded_pin_unknown")
+                if preflight:
+                    traversal.begin_phase(synchronize=False)
+                    decision, _ = self._inputs(m, now, traversal)
+                    if not decision.allowed:
+                        return decision
+                    traversal.begin_phase(synchronize=True)
                 decision, _ = self._inputs(m, now, traversal)
                 if not decision.allowed:
                     return decision

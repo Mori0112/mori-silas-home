@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-27
-> 当前施工：F1-4 已经 PR #32/#33/#34 合入；F1-5 已经 PR #35 合入，COMPLETE。F1-6 Scene / Attempt / Minimal Scene Recovery 已完成最终终审并获 APPROVED for merge closeout，待本轮 PR 合并；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-7 未开始。
+> 最后更新：2026-09-28
+> 当前施工：F1-4、F1-5、F1-6 已经 PR #32–#36 合入。F1-7 Subjective Commit / Decision Freshness 实现及外部终审已通过，APPROVED FOR MERGE CLOSEOUT，待 PR 收尾与合并，尚未进入 main；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-8 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,12 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
+
+2026-09-28 F1-7 外部终审通过：已审 HEAD `e59e4a041b93c772f8ef7a5d6e2fd64b58dfb214`，已测提交 `e444d8046dd988bbbc60f0084f90448e54b15250`，基线及本轮核对的远端 main 均为 `e45ecdf8fb9c7134f3673e4318a40c1b3ce1a3e7`。终审核对原审查包及 821/821 原始日志，并在独立精简环境补充验证 15/15；后者不代替受支持 Home 全量或加密恢复。未发现新增实质 blocker，原 1 P1、2 P2、后续夹具 P2 及红测/修补历史全部保留。本轮仅本文件与 F1-7 审查记录做 docs-only 收尾，不重跑 821 项；授权推送施工分支并创建 PR，不授权自动合并或生产启用。完整证据边界见 [F1_7_SUBJECTIVE_COMMIT_REVIEW.md](docs/whole-mind/F1_7_SUBJECTIVE_COMMIT_REVIEW.md)。下方交回时的 NOT APPROVED、未 push/PR 等表述保留为对应版本历史，不覆盖本次终审结论。
+
+2026-09-28 F1-7 交回：冻结提交 `e444d8046dd988bbbc60f0084f90448e54b15250` 完整后端 **821/821** 通过，无跳过（2344.354 秒）。独立只读预审的 1 P1、2 P2 及限定复核中保留的 1 项夹具 P2 均已修补并由同一代理限定复核关闭；原红测与各版本定向成绩保留。包含真实临时 Home、进程退出、合法撤回后真实加密恢复、严格 v7 owner 审计，以及 BUD-R1 / SCN-R1 / CR-R1 回归。测试期间代码冻结；其后仅本文件及 F1-7 审查记录补齐状态。仅本地提交，未 push / PR / merge，仍 NOT APPROVED，等待外部终审，不开始 F1-8。
+
+2026-09-27 F1-7：阶段 A 计划已核对并获阶段 B 施工授权。从 main `e45ecdf8fb9c7134f3673e4318a40c1b3ce1a3e7` 的独立工位实施一包 B1/B2：最小 Subjective Commit、真实 Decision owner、局部时效及受控 Home 回复消费/恢复。记录统一见 [F1_7_SUBJECTIVE_COMMIT_REVIEW.md](docs/whole-mind/F1_7_SUBJECTIVE_COMMIT_REVIEW.md)。当前为本地实现待外部终审 / NOT APPROVED；production durable Active blocked，Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-8 未开始。F1-6 已由 PR #36 合入；下文“待合并”等措辞保留为对应版本历史，不覆盖已合并事实。
 
 2026-09-27 F1-6：依据批准的一包、两步指令，从 `7e3fb938390e341cd52008198b61016487b33d71` 创建独立工位。仅实现受控 Scene owner、Home 委托、输入封存、预算/依赖最终接受及最小恢复。施工、S1/S2、信任前提与版本化证据统一保存在 [F1_6_SCENE_RUNTIME_REVIEW.md](docs/whole-mind/F1_6_SCENE_RUNTIME_REVIEW.md)。独立预审 3 P2 已修补并限定复核关闭；一次冻结全后端 `a5bbcd2` 为 783 run / 782 pass / 1 旧 v5 夹具断言失败，原始失败保留；仅修夹具后的 `7f4975d` 恢复补验 22/22（含真实加密恢复），没有改运行逻辑或重跑全量，不宣称最终版本 783/783。待外部终审；未推送、PR、合并或启用生产。以下 F1-5 “待合并”措辞是 PR #35 前的历史记录，不覆盖已合并事实。
 
@@ -50,6 +56,8 @@ F1-3A1 Raw Evidence + Validity Canonical Substrate 已通过 PR #21 进入 `main
 F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 个 HIGH 和 1 个 MEDIUM finding，全部在 PR #22 合并前完成修正与重新验证。F1-3B Scoped Accepted-Occurrence Admission 已完成并通过 final merge review：canonical default Home Session 的 `/turns` submit Mori `text/link` accepted occurrence 已接入 A2 obligation、Home acceptance binding 与 A1/A2 atomic settlement；不做历史扫描、backfill 或其他 ingress 扩张。Production durable Active 仍受 Stage 2D／Move-in Gate 阻断。
 
 ## 下一步施工
+
+当前停止点：F1-7 已通过外部终审，仅推送施工分支并创建 PR，等待合并授权，不自动合并。F1-8 尚未开始，后续须先做聚焦产品/权威边界的开工前复核。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态，不构成本轮 F1-8 施工授权。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。

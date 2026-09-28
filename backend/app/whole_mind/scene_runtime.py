@@ -39,6 +39,7 @@ class SceneComposition:
         self.path = Path(connection.execute("PRAGMA database_list").fetchone()[2]).resolve()
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
+        self.capability = budget.adapter.capability
 
     def recover_page(self, connection, ingress_guard, *, after="", limit=64):
         """Startup/request-bounded lifecycle recovery; never generates a reply."""
@@ -234,6 +235,7 @@ class SceneExecution:
         self.owner = _SceneDependencyOwner(self)
         self.gate = DependencyGate(connection,owners={"scene":self.owner})
         self.pulse = None
+        self.subjective_pins = None
 
     @property
     def pin(self):
@@ -278,6 +280,9 @@ class SceneExecution:
         old = self.repo.snapshot(self.permit.scene)
         if old is not None:
             require(old["chain"] == chain["id"], "Scene budget chain changed")
+            if self.access.capability == "controlled-subjective-v1":
+                from .subjective_runtime import prepare
+                prepare(self)
             return tuple(SimpleNamespace(**m) for m in old["messages"])
         require(len(messages) == len(evidence) and 1 <= len(messages) <= 16, "Incomplete admitted batch")
         by_message = {r.source_ref.to_database(): r for r in evidence}
@@ -302,6 +307,9 @@ class SceneExecution:
         decision = self.gate.capture_and_commit("scene",self.owner.operation)
         require(decision.allowed, "Scene input not accepted: " + decision.reason)
         self.composition.phase_hook("sealed")
+        if self.access.capability == "controlled-subjective-v1":
+            from .subjective_runtime import prepare
+            prepare(self)
         return tuple(SimpleNamespace(**m) for m in frozen)
 
     def generate(self, messages, evidence):
@@ -314,7 +322,8 @@ class SceneExecution:
                 for n in range(1,self.permit.fence)),
             accepting_guard=self.accepting,request_scope=lambda: dict(scene=self.permit.scene.encode(),
                 attempt=self.permit.attempt.encode(),fence=self.permit.fence,
-                snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration))
+                snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration,
+                **({"scope_pins":self.subjective_pins} if self.access.capability=="controlled-subjective-v1" else {})))
         return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
 
     def suspend(self, reason):
@@ -335,7 +344,7 @@ class HomeSceneRuntime:
 
     def access(self, turn):
         return SceneAccess(SubjectIdentityRepository(self.connection).resolve_silas().id,"chat",turn.id,
-            "home-turn:"+turn.id,self.composition.budget.policy.configuration,"controlled-provider-v1",
+            "home-turn:"+turn.id,self.composition.budget.policy.configuration,self.composition.capability,
             self.composition.budget.epoch,str(uuid.uuid4()),
             lambda c:self.composition.enabled is True and self.ingress_guard(c),turn.id,turn.attempt_no,True,turn.attempt_no>1)
 
@@ -358,14 +367,32 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
-                raw = execution.generate(begin.snapshot.mori_messages,evidence)
-                messages = _normalize_provider_output(raw)
+                subjective = execution.access.capability == "controlled-subjective-v1"
+                output = commit = None
+                if subjective:
+                    from . import subjective_runtime
+                    commit = subjective_runtime.accepted(execution)
+                if commit is not None:
+                    output = commit["output"]
+                    messages = _normalize_provider_output(output["reply"])
+                else:
+                    raw = execution.generate(begin.snapshot.mori_messages,evidence)
+                    if subjective:
+                        output, commit = subjective_runtime.accept_output(execution, raw)
+                        messages = _normalize_provider_output(output["reply"])
+                        if commit is not None:
+                            self.composition.phase_hook("subjective_committed")
+                    else:
+                        messages = _normalize_provider_output(raw)
                 self.composition.phase_hook("before_reply")
-                with immediate_transaction(self.connection):
-                    completed = home.complete(turn.id,turn.attempt_no,messages,
-                        _scene_guard=lambda c,r,op:execution.accepting("reply"))
-                    if completed.applied:
-                        execution.repo.advance(execution.access,execution.permit,"finish",dict(reason="home_reply_accepted"))
+                if subjective:
+                    completed = subjective_runtime.complete(execution,home,output,commit,messages)
+                else:
+                    with immediate_transaction(self.connection):
+                        completed = home.complete(turn.id,turn.attempt_no,messages,
+                            _scene_guard=lambda c,r,op:execution.accepting("reply"))
+                        if completed.applied:
+                            execution.repo.advance(execution.access,execution.permit,"finish",dict(reason="home_reply_accepted"))
                 require(completed.applied,"SCENE_REPLY_REJECTED")
                 self.composition.phase_hook("completed")
         except Exception as error:
