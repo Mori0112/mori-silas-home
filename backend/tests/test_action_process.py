@@ -3,6 +3,8 @@ import json
 import subprocess
 import sys
 import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 import uuid
 from app.db.connection import connect_existing_database
@@ -21,6 +23,27 @@ from tests.asgi import request
 class ActionProcessTests(unittest.IsolatedAsyncioTestCase):
     setUp=fixture.ActionRuntimeTests.setUp;app=fixture.ActionRuntimeTests.app
     body=fixture.ActionRuntimeTests.body;send=fixture.ActionRuntimeTests.send
+
+    async def test_two_process_delivery_claim_same_epoch_has_one_holder(self):
+        app=self.app();self.action.authorize=lambda s,a,op:op!="dispatch"
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body())
+            self.assertEqual(result["data"]["turn"]["status"],"completed",result)
+            aid=fixture.ActionRuntimeTests.action_id(self)
+            data=dict(operation="claim",database=str(self.path),provider=str(self.external.path),provider_id=self.external.identity,
+                key=self.external.key.hex(),epoch=self.budget.epoch,action=aid.encode(),start=time.time()+1)
+            def compete(_):
+                p=subprocess.run([sys.executable,"-B","-m","tests.action_process_support"],input=json.dumps(data).encode(),capture_output=True,timeout=15)
+                self.assertEqual(p.returncode,0,p.stderr.decode(errors="replace"))
+                return json.loads(p.stdout)
+            with ThreadPoolExecutor(2) as pool:results=list(pool.map(compete,range(2)))
+            self.assertEqual(sum(r["claimed"] for r in results),1,results)
+            loser=next(r for r in results if not r["claimed"])
+            self.assertEqual(loser["reason"],"Delivery already held")
+            winner=next(r for r in results if r["claimed"])
+            self.assertEqual(ActionRepository(self.c).state(aid)["worker"],winner["worker"])
+            self.assertEqual(self.external.calls,0)
+        audit(self.c)
 
     async def test_real_home_exit_boundaries_same_action_chain_and_no_automatic_resend(self):
         root=self.path.parent

@@ -4,8 +4,13 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
+import uuid
+from contextlib import closing
+from types import SimpleNamespace
+from app.db.connection import connect_existing_database
 from app.main import create_app
-from app.whole_mind.action import ActionGateSnapshot, PERMISSIONS
+from app.whole_mind.action import ActionId, ActionGateSnapshot, PERMISSIONS
 from app.whole_mind.action_runtime import ActionComposition, ControlledActionAdapter
 from app.whole_mind.budget_dispatch import BudgetComposition
 from app.whole_mind.scene_runtime import SceneComposition
@@ -32,4 +37,23 @@ async def run(v):
     raise AssertionError("Exit point not reached: "+v["phase"]+" "+str(result))
 
 
-if __name__=="__main__":asyncio.run(run(json.loads(sys.stdin.buffer.read())))
+def claim_worker(v):
+    """Already admitted deployment epoch shared by two real worker processes."""
+    provider=LocalInboxProvider(Path(v["provider"]),identity=v["provider_id"],key=bytes.fromhex(v["key"]))
+    action=ActionComposition(provider,lambda s,a,op:True,enabled=True,
+        gate=ActionGateSnapshot(PERMISSIONS,frozenset(("test-inbox","other-inbox")),"controlled-action-test-v1"))
+    budget=SimpleNamespace(enabled=True,epoch=v["epoch"],policy=policy(),adapter=ControlledActionAdapter(output()))
+    while time.time()<v["start"]:time.sleep(0.005)
+    with closing(connect_existing_database(v["database"])) as connection:
+        try:
+            p=action.bind(connection,budget,lambda c:True).claim(ActionId(uuid.UUID(v["action"])),"dispatch")
+            result=dict(claimed=True,fence=p.fence,worker=p.worker)
+        except ValueError as error:
+            result=dict(claimed=False,reason=str(error))
+    sys.stdout.write(json.dumps(result))
+
+
+if __name__=="__main__":
+    value=json.loads(sys.stdin.buffer.read())
+    if value.get("operation")=="claim":claim_worker(value)
+    else:asyncio.run(run(value))
