@@ -2,6 +2,8 @@
 
 Status: **NOT APPROVED / 待外部终审**. One B1/B2 package; not F1 COMPLETE, production activation or F2 implementation. Production durable Active remains blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.
 
+Current supplement: **F1-9-R1 locally repaired / pending external limited final review**, runtime/test `76c95bab771b529cee7086de2a560cd25a92bbdc`. See the appended R1 section. All earlier freeze/closeout statements below describe the original `938f6894` delivery, not the later R1 code change. In particular, **889/889 is pre-R1 evidence only**.
+
 ## Authority and baseline
 
 - Base: `e6aaa199272526d10276c3163455985b5a29201d`, PR #38 merged F1-8. Remote main rechecked unchanged before work. Non-forced fetch obtained this exact merge object; tree `6f1cbde76889f25556e467911126f8ca217e25a3`.
@@ -106,3 +108,56 @@ The full-test commit differs from the final runtime/test commit only in this evi
 The final packet is an explicit file allowlist: cumulative base→HEAD patch, changed files/stat/history, exact Git state, approved plan copy, this record/current status, controlled raw logs and the one pre-review/limited follow-up. Its manifest records byte lengths/SHA-256; ZIP members are checked against it. Patch application is checked against an isolated index loaded from the exact base, without modifying any checkout. No database, provider store, key, .env, dependency tree or hidden reasoning is packaged.
 
 Local implementation/validation is handed back **NOT APPROVED / pending external final review**. It is not F1 COMPLETE or ACTIVE ELIGIBLE. No push, PR, merge, production activation, F2 work or D-1C equipment exercise was performed.
+
+## 2026-09-28 external F1-9-R1: read engineering bound vs final wire budget
+
+### Scope, baseline and original evidence
+
+Mori authorized only this finding and a minimal repair, targeted regressions and one bounded read-only difference review. Input ZIP SHA-256: `7b585caa13d2a14d3e483ce6ec9c6cd9fc1169bcc466da0d5a9e34118451e14f`; all seven members in its manifest passed length/hash verification. Both instruction Markdown documents were read. The supplied witness is 5294 bytes, SHA-256 `b4e37c600ef6d3989230d4d41b4d8402752f68d44edeb47cda3edb93e0f2faa3`.
+
+The original worktree/branch was retained, initially clean at reviewed HEAD `938f68949cffed0f07c7b7084b6aa9181e64fa5e`. Remote main read back unchanged at `e6aaa199272526d10276c3163455985b5a29201d`. No new worktree, rebase/reset/clean/stash, credential/remote change or wider implementation was performed. Original packet `F1-9-review-20260928-938f6894.zip` (379550 bytes, SHA-256 `0571fc114fe7612e28de8be8cf18a5f505d3cbae19ce8e3e9cc831ee5eaea817`) and all earlier red/green logs remain intact.
+
+Original **889/889** remains bound only to `8c8ada990bbcdf984dcb30e6e8d5397ac52b6ec0`, whose code/test content matched prior runtime `a5cd8db366ad8310b2733154c355ca51b27f961a`. This R1 runtime change has new targeted evidence, not a new full-backend verdict.
+
+### Real reproduction before modification
+
+The package's unmodified test ran from ignored outputs at the exact clean reviewed HEAD using the existing supported Python 3.12.14 / SQLite 3.53.1 and the existing fully migrated Home ASGI fixture, actual Scene/Raw Evidence/Budget owners and controlled adapter. No SQL-forged source, fake authority, modified trigger or policy increase was used. The external reviewer's isolated measurements are not substituted for these real Home measurements.
+
+|Actual `/turns` batch|Full internal snapshot messages|Final adapter wire|Output reserve|Actual aggregate / unchanged limit|At reviewed HEAD|
+|---|---:|---:|---:|---:|---|
+|16 × 100 ASCII|10721 bytes|3854 bytes|1000 bytes|4854 / 10000|Incorrectly failed before dispatch|
+|16 × 700 ASCII|20321 bytes|13454 bytes|1000 bytes|14454 / 10000|Refused, as required|
+
+`r1-reviewed-head-red.log` preserves the original 1 fail / 1 pass. A separate read-only observing wrapper rethrew every original exception, then asserted outside the application's exception handling that the actual cause was `SceneError: Read scope byte bound exceeded`; `r1-reviewed-head-cause.log` again records 1 fail / 1 pass at the same clean reviewed HEAD. The diagnosis is not inferred only from the generic `SCENE_RECOVERY_REQUIRED` HTTP result. The wrapper source is included as controlled evidence, not installed runtime code.
+
+### Minimal repair and unchanged safety boundaries
+
+Only `backend/app/whole_mind/read_boundary.py` runtime changes: the issuer's ephemeral `RecallPermission.max_bytes` now uses existing `scene.MAX_SNAPSHOT_BYTES` (1048576), the same finite canonical-message-body engineering bound already enforced by `scene.validate_snapshot`. It no longer mistakes full provenance serialization for provider spending. No Scene supported shape, decoder, source pin, slot content, identity/version binding, grant lifetime or owner authorization check is removed or increased.
+
+Final provider spending is still measured after actual adapter assembly and Scene scope insertion in `budget_dispatch.py`. The unchanged Budget reducer checks `input + output <= request_limit`, plus the original chain/shared-pool limits, before reservation. Final wire, output bound, tools, canonical type-sensitive material and Scene scope validation remain at the existing accepting transactions. No Budget policy/reducer, SQL, migration 0001–0015, recovery inventory/version, F0, connection strategy, provider protocol, public API or production gate changes. Existing unknown/late-accounting protection is untouched.
+
+`backend/tests/test_f1_9_read_byte_boundary.py` carries the two supplied scenarios with passive observations added: successful reads retain every canonical snapshot field, slots retain the same source material, the bound is exactly the existing Scene bound, actual dispatched bytes match the original adapter's wire, and the settled reservation binds those exact input bytes/output reserve/digest. Assertions run outside swallowed application hooks. The overbudget case reaches the authorized read/final reserve path but retains zero dispatch and zero reservation. The supplied unmodified test is separately rerun, avoiding reliance solely on the adapted fixture.
+
+### New version-bound evidence and verification scope
+
+All new execution headers record full clean starting/ending SHA, command and UTC times. The runner and environment readback are included; no dependency installation or real private data/provider was used.
+
+|Log|Tested SHA|Actual result|
+|---|---|---|
+|r1-reviewed-head-red.log|`938f68949cffed0f07c7b7084b6aa9181e64fa5e`|2 run / 1 pass / 1 failure; original supplied real Home reproduction.|
+|r1-reviewed-head-cause.log|same reviewed HEAD|2 run / 1 pass / 1 failure; exact read-bound exception independently observed outside app handler.|
+|r1-targeted-green.log|`76c95bab771b529cee7086de2a560cd25a92bbdc`|66 run / 65 pass / 1 import error, 31.266 s. Despite its premature filename, **not green**: command misspelled `test_budget_retry_gap_review` as `test_budget_retry_gap`. Original log unchanged; no runtime/fixture repair for this invocation error.|
+|r1-targeted-confirmed.log|same repaired runtime/test SHA|**73/73**, no skips, 42.493 s, exit 0; corrected finite module list, clean identical start/end SHA.|
+|r1-supplied-witness-green.log|same repaired runtime/test SHA|**2/2**, 0.781 s, exit 0; unchanged supplied witness. These overlap the two integrated cases, not 75 distinct tests.|
+
+The 73-case scope is exact: `test_f1_9_read_byte_boundary`, five `test_composition_{reads,review,entries,modes,delivery}` modules, `test_scene_dispatch`, `test_scene_recovery`, `test_scene_boundaries`, `test_budget_dispatch`, `test_budget_retry_gap_review`, `test_subjective_freshness`, `test_action_final_review`.
+
+This covers the positive and true-overbudget batches; numeric/boolean aliases and payload tampering; chat/nonchat/Subjective/Action shared reads; current source/Scene checks; W4 disabled-mode late accounting; normal Active restart and lawful late settlement; BUD-R1 retry gap; F1-8 R1/R2; maximum supported Scene input plus real encrypted backup/restore, strict owner readback and old-backup quarantine. The existing maximum-shape fixture's separate policy is unchanged; it is not used to make the new 10000/1000 R1 witness pass. That fixture also rejects one-byte-oversized Snapshot input. There is no full-backend or frontend rerun: the repair is one ephemeral read-bound assignment, not a changed durable contract or public protocol. No claim of new full 889/889 is made.
+
+### Bounded review and handoff
+
+One read-only independent reviewer (Kepler) reviewed `938f6894` → `76c95bab`, the directly affected source/Budget/Scene boundary and fixture observations, then read the new raw logs. No remaining blocker/high/medium was found in this R1-limited scope. The review is preserved in `r1-independent-limited-review.md`; it is not external final approval or a broad fresh audit. The reviewer did not edit files, run tests or access private data.
+
+After the tested runtime/test commit only `PROJECT_STATUS.md` and this record are updated. Supplemental delivery contains the reviewed-HEAD repair patch and complete merged-base cumulative patch, changed files/stat, exact Git state/history, old/full/new tested-version differences, all R1 failure/error/success logs, the supplied witness and observing wrapper, bounded review, manifest and hashes. Both patch bases are checked using an isolated index; no checkout is reset or altered. Existing earlier evidence is retained and identified rather than relabeled. Outputs, probes, database/provider stores, credentials, .env and dependency directories are not tracked or packaged as runtime data.
+
+**NOT APPROVED / 待外部限定终审**. Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F2 not started. No push, PR, merge, production activation or F1 COMPLETE declaration.
