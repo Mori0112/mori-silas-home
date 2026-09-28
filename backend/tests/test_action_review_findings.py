@@ -12,6 +12,8 @@ from app.whole_mind.budget_repository import BudgetRepository
 from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
 from app.whole_mind.scene import canonical
 from tests import test_action_boundaries as fixture
+from tests.action_test_support import LocalInboxProvider
+from tests.test_budget_dispatch import policy
 
 
 class ActionReviewFindingTests(unittest.IsolatedAsyncioTestCase):
@@ -19,6 +21,29 @@ class ActionReviewFindingTests(unittest.IsolatedAsyncioTestCase):
     body=fixture.ActionBoundaryTests.body;send=fixture.ActionBoundaryTests.send
     prepared=fixture.ActionBoundaryTests.prepared;runtime=fixture.ActionBoundaryTests.runtime
     action_id=fixture.ActionBoundaryTests.action_id;provider_counts=fixture.ActionBoundaryTests.provider_counts
+
+    async def test_long_utf8_provider_identity_refuses_insufficient_output_before_dispatch(self):
+        self.external=LocalInboxProvider(self.path.parent/"inbox.sqlite3",identity="界"*128)
+        app=self.app(rules=policy(output_limit=512))
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body())
+            self.assertEqual(result["data"]["turn"]["status"],"completed",result)
+            self.assertEqual(self.adapter.calls,1)
+            self.assertEqual(self.c.execute("SELECT COUNT(*) FROM mind_actions").fetchone()[0],1)
+            self.assertEqual(self.external.calls,0)
+            self.assertEqual(self.runtime().repo.state(self.action_id())["delivery"],"prepared")
+        audit(self.c)
+
+    async def test_long_utf8_provider_identity_exact_closed_response_upper_bound_is_usable(self):
+        self.external=LocalInboxProvider(self.path.parent/"inbox.sqlite3",identity="界"*128)
+        app=self.app(rules=policy(output_limit=567))
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body())
+            self.assertEqual(result["data"]["turn"]["status"],"completed",result)
+            self.assertEqual(self.runtime().repo.state(self.action_id())["delivery"],"delivered")
+            self.assertEqual(self.external.calls,1)
+            self.assertLessEqual(len(self.external.receipts[0].response),567)
+        audit(self.c)
 
     async def test_effect_then_distinct_terminal_absence_retains_fact_and_constraint(self):
         app=self.app(operation="announce_scope_restriction");self.external.exit_after="effect"
