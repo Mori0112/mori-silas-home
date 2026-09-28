@@ -34,8 +34,12 @@ class LocalInboxProvider:
     def validate(self, request):
         body = json.loads(request.wire)
         require(body["provider"] == self.identity and body["mode"] in ("dispatch","query"), "Foreign controlled transport")
-        # Every fixed-width response shape fits this bound, before any external effect.
-        require(body["output_limit"] >= 512, "Controlled receipt cannot fit declared output bound")
+        # false is the longest of the two boolean encodings. All other fields
+        # are exactly request-bound, including variable-width UTF-8 identity.
+        largest=dict(provider=self.identity,call=body["call"],action=body["action"],
+            accepted=False,effect=False,delivered=False,terminal_absent=False)
+        require(len(canonical(largest).encode()) <= body["output_limit"],
+                "Controlled receipt cannot fit declared output bound")
 
     def invoke(self, request):
         self.validate(request); self.calls += 1
