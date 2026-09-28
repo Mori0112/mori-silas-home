@@ -129,6 +129,7 @@ class BudgetExecution:
     accepting_guard: object = None
     request_scope: object = None
     prior_scene_attempts: tuple[str, ...] = ()
+    request_validator: object = None
 
 
 class BudgetComposition:
@@ -206,8 +207,13 @@ class MeteredDispatcher:
             # Proved-unsent cleanup uses the existing accounting authority and
             # reservation CAS, not revoked authorship. Never cancels handed_off.
             if binding.accepting_guard is not None and scene_effect:
+                def accepting():
+                    allowed = binding.accepting_guard(action)
+                    if allowed and action in ("reserve", "handoff") and binding.request_validator is not None:
+                        binding.request_validator(request)
+                    return allowed
                 result = BudgetRepository(self.connection)._execute_composed(op, authority,
-                    lambda: binding.accepting_guard(action))
+                    accepting)
                 require(not result.value.get("gate_denied"), "Scene/dependency accepting gate denied")
                 return result
             return BudgetRuntime(self.connection, authority).execute(op)
@@ -301,8 +307,8 @@ class MeteredDispatcher:
             require(tuple(evidence.usage) == (1, len(request.wire), len(evidence.output)), "Conflicting byte evidence")
         except Exception:
             execute("unknown", dict(reservation=r["id"], expected_version=r["version"], reason="unverified-consumption",
-                floor=[0, 0, 0], evidence="dispatch-interruption"), "unknown", lambda: c.enabled is True)
+                floor=[0, 0, 0], evidence="dispatch-interruption"), "unknown", accounting_guard)
             raise
         execute("settle", dict(reservation=r["id"], expected_version=r["version"], usage=list(evidence.usage),
-            evidence=evidence.reference, unit=UNIT), "settle", lambda: c.enabled is True)
+            evidence=evidence.reference, unit=UNIT), "settle", accounting_guard)
         return decode(evidence.output.decode("utf-8"), 1048576)
