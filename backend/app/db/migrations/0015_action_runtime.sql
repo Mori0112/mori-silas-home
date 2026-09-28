@@ -90,6 +90,7 @@ BEGIN SELECT RAISE(ABORT,'Immutable scope history'); END;
 CREATE INDEX mind_constraint_target ON mind_provisional_constraints(subject_id,json_extract(data_json,'$.target'),id);
 CREATE INDEX mind_scope_effect_reason ON mind_capability_scope_events(subject_id,target,json_extract(data_json,'$.effect'),json_extract(data_json,'$.reason'));
 CREATE INDEX mind_outbox_fact ON mind_outbox_events(action_id,json_extract(command_json,'$.kind'),json_extract(command_json,'$.args.delivery'),version);
+CREATE INDEX mind_outbox_mode ON mind_outbox_events(action_id,json_extract(command_json,'$.kind'),json_extract(state_json,'$.request.mode'),version);
 CREATE UNIQUE INDEX mind_actions_outbox_identity ON mind_actions(json_extract(data_json,'$.outbox'));
 CREATE TRIGGER mind_actions_outbox_no_replace BEFORE INSERT ON mind_actions
 WHEN EXISTS(SELECT 1 FROM mind_actions WHERE json_extract(data_json,'$.outbox')=json_extract(NEW.data_json,'$.outbox'))

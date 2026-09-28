@@ -259,7 +259,7 @@ class ActionRepository:
             (value["id"], action["id"], value["reservation"], canonical(value), digest(value)))
         aid = ActionId(uuid.UUID(action["id"]))
         state = self.state(aid)
-        conflict = ((state["delivery"] == "delivered" and value["fact"] == "terminal_absent")
+        conflict = ((state["delivery"] in ("effect","delivered") and value["fact"] == "terminal_absent")
                     or (state["delivery"] == "terminal_absent" and value["fact"] in ("effect","delivered")))
         if conflict:
             self.append(aid,"evidence_conflict",dict(reservation=value["reservation"],evidence=value),now)

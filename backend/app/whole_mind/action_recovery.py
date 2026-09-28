@@ -27,8 +27,9 @@ def check_event(connection, action, row, previous):
     kind, args = command["kind"], command["args"]
     if kind == "reserve":
         request = args["request"]
-        require(set(request) == {"contract","mode","provider","action","operation","target","content","configuration","unit","output_limit","call"}
+        require(set(request) == {"contract","mode","provider","action","operation","target","content","configuration","unit","output_limit","call","retry"}
                 and request["contract"] == CONTRACT and request["unit"] == UNIT
+                and type(request["retry"]) is bool and (request["mode"]=="dispatch" or not request["retry"])
                 and request["mode"] == args["mode"] and request["action"] == action["id"]
                 and all(request[k] == action[k] for k in ("provider","operation","target","content","configuration"))
                 and request["call"] == identity(action["scene"],"dispatch:"+str(state["attempt"])), "Unverifiable final payload")
@@ -45,6 +46,7 @@ def check_event(connection, action, row, previous):
         require(previous["worker"] is not None and command["now"] < previous["deadline"],"Historical delivery holder expired")
         if previous["request"]["mode"] == "dispatch":
             require(not previous["cancelled"] and not previous["conflict"],"Unauthorized historical handoff")
+            require(previous["delivery"]=="prepared" or previous["request"]["retry"],"Missing explicit retry obligation")
         op = str(uuid.uuid5(uuid.UUID(action["id"]),args["reservation"]+":handoff"))
         budget = connection.execute("SELECT * FROM mind_budget_events WHERE operation_id=?",(op,)).fetchone()
         require(budget is not None,"Outbox handoff lacks atomic Budget handoff")
@@ -60,7 +62,7 @@ def check_event(connection, action, row, previous):
         require(outcome is not None and outcome["action"] == action["id"] and outcome["fact"] == args["delivery"],"Missing Outcome sink")
     elif kind == "cancel_unsent":
         sent = connection.execute("SELECT 1 FROM mind_outbox_events WHERE action_id=? AND version<? "
-            "AND json_extract(command_json,'$.kind')='handoff' LIMIT 1",(action["id"],state["version"])).fetchone()
+            "AND json_extract(command_json,'$.kind')='handoff' AND json_extract(state_json,'$.request.mode')='dispatch' LIMIT 1",(action["id"],state["version"])).fetchone()
         require(sent is None,"Local cancellation cannot disprove a handoff")
     elif kind == "evidence_conflict":
         require(args["evidence"]["action"] == action["id"] and args["evidence"]["reservation"] == args["reservation"], "Foreign conflict evidence")

@@ -2,6 +2,7 @@ from contextlib import closing
 import json
 import subprocess
 import sys
+import sqlite3
 import unittest
 import uuid
 from app.db.connection import connect_existing_database
@@ -43,15 +44,35 @@ class ActionProcessTests(unittest.IsolatedAsyncioTestCase):
                             if phase=="t1_owner_group":self.assertEqual(status,409,response)
                             else:self.assertEqual(response["data"]["turn"]["status"],"completed",response)
                         elif phase in ("completed","reserved","t3_inside"):
-                            app.state.whole_mind_action_ingress.run_delivery_page()
+                            reports=app.state.whole_mind_action_ingress.run_delivery_page()["reports"]
+                            self.assertEqual(len(reports),1)
+                            self.assertEqual(reports[0][1]["reason"],"evidence_accepted")
+                            self.assertEqual(reports[0][1]["evidence_scope"],"delivered")
+                            self.assertEqual(BudgetRepository(c).read(reports[0][1]["reservation"])["state"],"settled")
                         elif phase in ("t3_committed","external_returned","t4_inside"):
                             aid=ActionId(uuid.UUID(before[0]));state=ActionRepository(c).state(aid)
                             self.assertEqual(state["delivery"],"unknown")
                             outcome=app.state.whole_mind_action_ingress.reconcile_action(aid)
+                            self.assertEqual(outcome["reason"],"evidence_accepted")
+                            self.assertEqual(BudgetRepository(c).read(outcome["reservation"])["state"],"settled")
                             self.assertEqual(outcome["evidence_scope"],"unknown" if phase=="t3_committed" else "delivered")
                         else:
                             self.assertEqual(app.state.whole_mind_action_ingress.run_delivery_page()["reports"],[])
                     self.assertEqual(self.adapter.calls,0)
                     self.assertEqual(c.execute("SELECT id FROM mind_budget_heads WHERE json_extract(data_json,'$.kind')='chain'").fetchone()[0],chain)
                     self.assertEqual(c.execute("SELECT id FROM mind_actions").fetchone(),before)
+                    if before:
+                        final=ActionRepository(c).state(ActionId(uuid.UUID(before[0])))
+                        self.assertEqual(final["delivery"],"unknown" if phase=="t3_committed" else "delivered")
+                        with closing(sqlite3.connect(self.external.path)) as provider:
+                            counts=tuple(provider.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
+                                for table in ("operations","effects","deliveries","calls"))
+                        expected=(0,0,0,1) if phase=="t3_committed" else (1,1,1,2) if phase in ("external_returned","t4_inside") else (1,1,1,1)
+                        self.assertEqual(counts,expected)
+                        reservations=[json.loads(row[0]) for row in c.execute("SELECT data_json FROM mind_budget_heads "
+                            "WHERE json_extract(data_json,'$.kind')='reservation' AND json_extract(data_json,'$.binding.attempt') LIKE 'action:%'")]
+                        expected_states=["settled"]
+                        if phase in ("reserved","t3_inside"):expected_states+=["cancelled_unsent"]
+                        if phase in ("t3_committed","external_returned","t4_inside"):expected_states+=["unknown"]
+                        self.assertEqual(sorted(r["state"] for r in reservations),sorted(expected_states))
                     audit(c);BudgetRepository(c).audit_recovery_state();DecisionRepository(c).audit_recovery_state()

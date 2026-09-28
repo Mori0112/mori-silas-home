@@ -216,6 +216,7 @@ class DeliveryRuntime:
 
     def reserve(self, action, permit, mode, retry):
         p = self.b.policy
+        require(type(retry) is bool and (mode=="dispatch" or not retry),"Invalid retry declaration")
         with immediate_transaction(self.connection):
             self.access(mode, permit.action, spending=True)
             s = self.check(action, permit)
@@ -232,7 +233,7 @@ class DeliveryRuntime:
             wire = dict(contract=CONTRACT, mode=mode, provider=action["provider"], action=action["id"],
                 operation=action["operation"], target=action["target"], content=action["content"],
                 configuration=action["configuration"], unit=UNIT, output_limit=p.output_limit,
-                call=identity(action["scene"], "dispatch:"+str(s["attempt"]+1)))
+                call=identity(action["scene"], "dispatch:"+str(s["attempt"]+1)),retry=retry)
             frozen = FrozenRequest(canonical(wire).encode())
             require(len(frozen.wire) <= MAX_WIRE, "Aggregate Action request exceeds bound")
             self.c.provider.validate(frozen)
@@ -251,6 +252,11 @@ class DeliveryRuntime:
             self.access(body["mode"], permit.action, spending=True)
             s = self.check(action, permit)
             require(s["reservation"] == reservation["id"] and s["request"] == body, "Changed final payload")
+            if body["retry"]:
+                self.access("retry",permit.action,spending=True)
+                require(self.c.provider.idempotent is True,"Current transport cannot safely retry")
+            if body["mode"]=="query":
+                require(self.c.provider.queryable is True,"Current query contract unavailable")
             self.c.provider.validate(request)
             if not self.gate(action, permit, mode=body["mode"]):
                 return False
@@ -385,7 +391,7 @@ class DeliveryRuntime:
                     self.budget(action,"cancel",dict(reservation=r["id"],expected_version=r["version"],reason="cancel-proved-unsent"),r["id"]+":cancel")
                     state = self.repo.append(action_id,"release_unsent",dict(reservation=r["id"]),self.c.clock())
             sent = self.connection.execute("SELECT 1 FROM mind_outbox_events WHERE action_id=? "
-                "AND json_extract(command_json,'$.kind')='handoff' LIMIT 1",(action_id.encode(),)).fetchone()
+                "AND json_extract(command_json,'$.kind')='handoff' AND json_extract(state_json,'$.request.mode')='dispatch' LIMIT 1",(action_id.encode(),)).fetchone()
             if sent is None and state["delivery"]=="prepared":
                 state = self.repo.append(action_id,"cancel_unsent",{},self.c.clock())
                 scopes.observe(action,dict(id="local-unsent:"+action["id"],fact="terminal_absent"))

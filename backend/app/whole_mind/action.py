@@ -147,7 +147,7 @@ def transition(old, command):
         keys(a, "reservation")
         require(a["reservation"] == old["reservation"] and old["request"] is not None, "Unknown dispatch binding")
         require(old["delivery"] not in ("delivered", "terminal_absent") or old["request"]["mode"] == "query", "Terminal action")
-        if old["delivery"] == "prepared":
+        if old["delivery"] == "prepared" and old["request"]["mode"] == "dispatch":
             s["delivery"] = "unknown"
     elif kind in ("release_unsent", "retain_unknown"):
         keys(a, "reservation")
@@ -156,10 +156,10 @@ def transition(old, command):
     elif kind == "observe":
         keys(a, "delivery reservation")
         require(a["delivery"] in ("unknown", "accepted", "effect", "delivered", "terminal_absent"), "Unknown observation")
-        require(not (old["delivery"] == "delivered" and a["delivery"] == "terminal_absent")
+        require(not (old["delivery"] in ("effect","delivered") and a["delivery"] == "terminal_absent")
                 and not(old["delivery"] == "terminal_absent" and a["delivery"] in ("effect", "delivered")), "Conflicting terminal fact")
         rank = {"prepared":0,"unknown":0,"accepted":1,"effect":2,"delivered":3,"terminal_absent":3}
-        if rank[a["delivery"]] >= rank[old["delivery"]]:
+        if rank[a["delivery"]] >= rank[old["delivery"]] and not(old["delivery"]=="prepared" and a["delivery"]=="unknown"):
             s["delivery"] = a["delivery"]
         if a["reservation"] == old["reservation"]:
             s.update(reservation=None, request=None)
