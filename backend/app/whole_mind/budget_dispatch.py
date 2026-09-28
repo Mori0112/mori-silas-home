@@ -301,8 +301,8 @@ class MeteredDispatcher:
             require(tuple(evidence.usage) == (1, len(request.wire), len(evidence.output)), "Conflicting byte evidence")
         except Exception:
             execute("unknown", dict(reservation=r["id"], expected_version=r["version"], reason="unverified-consumption",
-                floor=[0, 0, 0], evidence="dispatch-interruption"), "unknown", lambda: c.enabled is True)
+                floor=[0, 0, 0], evidence="dispatch-interruption"), "unknown", accounting_guard)
             raise
         execute("settle", dict(reservation=r["id"], expected_version=r["version"], usage=list(evidence.usage),
-            evidence=evidence.reference, unit=UNIT), "settle", lambda: c.enabled is True)
+            evidence=evidence.reference, unit=UNIT), "settle", accounting_guard)
         return decode(evidence.output.decode("utf-8"), 1048576)
