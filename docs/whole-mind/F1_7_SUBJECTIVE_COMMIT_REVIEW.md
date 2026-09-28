@@ -1,6 +1,6 @@
 # F1-7 Subjective Commit / Decision Freshness — implementation and review
 
-Current status — 2026-09-28: **Implementation and external final review passed / APPROVED FOR MERGE CLOSEOUT; pending PR closeout and merge, not yet in main.** Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; F1-8 NOT STARTED. This closeout authorizes branch push and PR creation only, not merge or production activation. Earlier stop states below describe their historical revisions.
+Current status — 2026-09-28: **COMPLETE / APPROVED / merged by PR #37**, main merge `2e96e4242a8bb31e6ae823b728e46c5226dc425d`. F1-8 is separately authorized and remains local NOT APPROVED. Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. The earlier pending-merge / not-started wording below describes the historical closeout, not the current merged baseline; findings and evidence are unchanged.
 
 Original implementation status — 2026-09-27: **NOT APPROVED / local implementation awaiting external review.** Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No F1-8, push, PR or merge.
 

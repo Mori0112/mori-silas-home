@@ -54,6 +54,13 @@ class BudgetRepository:
         return self._execute(operation, authority, accepting_guard)
 
     def _execute(self, operation, authority, accepting_guard=None):
+        require(not self.connection.in_transaction, "Budget boundary requires a standalone short transaction")
+        proposal = self._proposal(operation, authority)
+        with immediate_transaction(self.connection):
+            return self._execute_in_transaction(operation, authority, accepting_guard, _expected=proposal)
+
+    @staticmethod
+    def _proposal(operation, authority):
         # Disabled ports must perform zero SQL, including reads of other Subjects.
         require(authority is not None and authority.enabled is True, "Budget capability disabled")
         require(type(operation) is BudgetOperationId, "Typed operation required")
@@ -61,26 +68,37 @@ class BudgetRepository:
         require(type(proposal) is BudgetCommand and proposal.operation == operation, "Unapproved operation")
         command = proposal.encode()
         require(len(canonical(command).encode("utf-8")) <= 65536, "Budget command too large")
-        require(not self.connection.in_transaction, "Budget boundary requires a standalone short transaction")
-        with immediate_transaction(self.connection):
-            current = authority.resolve(operation)
-            require(current == proposal and authority.enabled is True, "Stale operation approval")
-            subject = SubjectIdentityRepository(self.connection).resolve_silas().id
-            require(subject == proposal.subject, "Unknown/cross-subject budget authority")
-            if accepting_guard is not None and accepting_guard() is not True:
-                return BudgetResult({"gate_denied": True}, False)
-            row = self.connection.execute("SELECT * FROM mind_budget_events WHERE operation_id=?",
-                                          (command["operation"],)).fetchone()
-            if row:
-                saved, _, result = self.event(row)
-                require(saved == command, "Operation replay conflict")
-                return BudgetResult(result, True)
-            changes, result = transition(command, self.read)
-            seq = integer(self.connection.execute("SELECT COALESCE(MAX(seq),0)+1 FROM mind_budget_events").fetchone()[0])
-            self.connection.execute("INSERT INTO mind_budget_events VALUES(?,?,?,?,?,?,?)", (
-                seq, command["operation"], command["subject"], canonical(command), canonical(changes),
-                canonical(result), digest([seq, command, changes, result])))
-            return BudgetResult(result, False)
+        return proposal
+
+    def _execute_in_transaction(self, operation, authority, accepting_guard=None, *, _expected=None):
+        """Trusted accepting-owner composition; never opens a replacement transaction.
+
+        Reuses the public owner's validation, reducer, replay and event sink.
+        A caller must commit normal gate denial and abort any interrupted unit.
+        """
+        require(self.connection.in_transaction, "Budget accepting transaction required")
+        proposal = self._proposal(operation, authority)
+        require(_expected is None or proposal == _expected, "Stale operation approval")
+        command = proposal.encode()
+        current = authority.resolve(operation)
+        require(current == proposal and authority.enabled is True, "Stale operation approval")
+        subject = SubjectIdentityRepository(self.connection).resolve_silas().id
+        require(subject == proposal.subject, "Unknown/cross-subject budget authority")
+        if accepting_guard is not None and accepting_guard() is not True:
+            return BudgetResult({"gate_denied": True}, False)
+        require(self.connection.in_transaction, "SQLite aborted accepting transaction")
+        row = self.connection.execute("SELECT * FROM mind_budget_events WHERE operation_id=?",
+                                      (command["operation"],)).fetchone()
+        if row:
+            saved, _, result = self.event(row)
+            require(saved == command, "Operation replay conflict")
+            return BudgetResult(result, True)
+        changes, result = transition(command, self.read)
+        seq = integer(self.connection.execute("SELECT COALESCE(MAX(seq),0)+1 FROM mind_budget_events").fetchone()[0])
+        self.connection.execute("INSERT INTO mind_budget_events VALUES(?,?,?,?,?,?,?)", (
+            seq, command["operation"], command["subject"], canonical(command), canonical(changes),
+            canonical(result), digest([seq, command, changes, result])))
+        return BudgetResult(result, False)
 
     def audit_recovery_state(self):
         """Bound each replay unit, stream history through a scratch SQLite projection.

@@ -470,7 +470,7 @@ class CauseReceiptTests(unittest.TestCase):
         for p in old_sql: shutil.copyfile(p, old_dir / p.name)
         path = Path(self.tmp.name) / "old.sqlite3"
         self.assertEqual(initialize_database(path, migrations_dir=old_dir).current_version, 10)
-        self.assertEqual(upgrade_database(path).applied_versions, (11, 12, 13, 14))
+        self.assertEqual(upgrade_database(path).applied_versions, (11, 12, 13, 14, 15))
         self.assertEqual(upgrade_database(path).applied_versions, ())
         self.assertNotIn(b"\r", (MIGRATIONS_DIR / "0011_cause_receipt.sql").read_bytes())
         for p in old_sql: self.assertEqual(p.read_bytes(), (old_dir / p.name).read_bytes())
