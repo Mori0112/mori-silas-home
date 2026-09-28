@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from .budget import canonical, decode, digest
 from .scene import require
 
+MAX_READ_LIFETIME_MS = 300000
 
 @dataclass(frozen=True)
 class SlotRoles:
@@ -75,7 +76,10 @@ class AcceptedSourceReader:
         snapshot = execution.repo.snapshot(execution.permit.scene)
         require(snapshot is not None, "Read requires accepted input")
         self.snapshot = canonical(snapshot)
-        expiry = execution.composition.clock() + execution.composition.lease_ms
+        # A heartbeat can renew the same lawful holder during preparation.
+        # This bounded read grant is not a lease or a substitute for its current
+        # fence check. A short heartbeat interval must not expire live input.
+        expiry = execution.composition.clock() + MAX_READ_LIFETIME_MS
         policy = execution.dispatcher.composition.policy
         self.permission = RecallPermission(
             execution.access.subject.to_database(), execution.permit.scene.encode(), execution.permit.attempt.encode(),
