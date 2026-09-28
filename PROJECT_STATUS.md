@@ -13,6 +13,8 @@
 
 ## 现在在哪
 
+2026-09-28 F1-8 终审 R1/R2 定向修补：保留送审 `503cc54919c9d9b84035f13b58b6fde9d0937607` 和全部旧证据，在原工位、原支持环境完整迁移临时 Home 中确认两项问题。红测 `d6104de` 为 5 run / 2 pass / 1 failure / 2 errors；修补 `7f7e16b4612faf116f306405c59672063c5c2949` 的 Action 定向 **41/41**、关联回归 **59/59** 通过，含真实进程退出与加密恢复。只修最终 handoff 时间/租约一致性及单项分页拒绝；迁移、合同、预算额度未改。下条“runtime/SQL 与全量被测版一致”属于原送审历史，不适用于本次 runtime 修补；旧 851/851 不冒充修后全量。当前仍 NOT APPROVED / 待外部复核，production Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；不 push/PR/merge，不开始 F1-9。
+
 2026-09-28 F1-8 交回：一次冻结完整后端 `f46923ee133a0aadaa86a3938ebbdd07e91fe4c0` **851/851**，无跳过。其后仅发现并修补受控 provider 测试夹具的 UTF-8 回执上界预检，保留真实 Home 红测；`70a3aaefa7e0310ac1ee3737714cefd01434aafb` 相关 **39/39**（含真实加密恢复），两文件限定复核无剩余 finding。业务 runtime/SQL 与全量被测版一致；不宣称最终 853/853，也不把全量之后的差异说成全部 docs-only。最终相对 `70a3aaef` 仅本文件及 F1-8 审查记录更新。完整累计 patch、逐版本差异、全部失败/修补证据和清单随本地审查包交回；仍 NOT APPROVED，等待外部终审，无 push/PR/merge/生产启用/F1-9。
 
 2026-09-28 F1-8：从真实合并基线 `2e96e4242a8bb31e6ae823b728e46c5226dc425d` 继续原工位；donor 窄复核解除暂停，不引入 donor 代码或依赖。已实现受控双操作的 T1 接受、同链 T3 预算/交接、独立外侧落点及 Outcome/constraint 恢复；不是生活能力或生产激活。一次只读预审提出的 2 High、2 Medium 已保留红测并定向修补，同一代理限定复核关闭；迁移/SCN-R1 旧版本夹具失败同样保留。详细版本、验证与限制统一见 [F1_8_ACTION_RUNTIME_REVIEW.md](docs/whole-mind/F1_8_ACTION_RUNTIME_REVIEW.md)。F1-7 已由 PR #37 合入；下方待合并文字保留原版本历史，不覆盖当前状态。
