@@ -66,7 +66,7 @@ class CompositionDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(BudgetRepository(self.c).read(report["reservation"])["state"], "cancelled_unsent")
         audit(self.c)
 
-    async def test_disabled_old_typed_ports_preserve_inflight_fact_and_later_authorized_receipt(self):
+    async def disabled_old_ports(self, mode, accepted):
         entered, release = Event(), Event()
         hook_failures = []
 
@@ -86,7 +86,7 @@ class CompositionDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 aid = self.action_id()
                 r = ActionRepository(self.c).state(aid)["reservation"]
                 evidence = self.external.receipts[-1]
-                newer = self.app(mode="off")
+                newer = self.app(mode=mode, accepted=accepted)
                 async with newer.router.lifespan_context(newer):
                     before = self.event_counts()
                     release.set()
@@ -114,6 +114,15 @@ class CompositionDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ActionRepository(self.c).state(aid)["delivery"], "delivered")
         self.assertEqual(self.external.calls, 1)
         audit(self.c)
+
+    async def test_off_old_ports_preserve_inflight_and_authorized_late_receipt(self):
+        await self.disabled_old_ports("off", True)
+
+    async def test_shadow_old_ports_preserve_inflight_and_authorized_late_receipt(self):
+        await self.disabled_old_ports("shadow", True)
+
+    async def test_blocked_old_ports_preserve_inflight_and_authorized_late_receipt(self):
+        await self.disabled_old_ports("active", False)
 
     def event_counts(self):
         return tuple(self.c.execute("SELECT COUNT(*) FROM " + table).fetchone()[0] for table in

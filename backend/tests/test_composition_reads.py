@@ -57,7 +57,8 @@ class CompositionReadTests(unittest.IsolatedAsyncioTestCase):
         reader = await self.capture()
         changes = dict(subject="foreign", scene="foreign", request="foreign", fence=999, epoch=999,
             snapshot="forged", configuration="forged", capability="forged", chain="forged", sources=(),
-            source_classes=("private",), visibility="all", purpose="write", max_bytes=9999999, expires_at=9999999999999)
+            source_classes=("private",), visibility="all", purpose="write", max_bytes=9999999, expires_at=9999999999999,
+            issued_at=0, contract="future-v99", validity_minimum="ignore-validity")
         with patch.object(reader.execution.repo, "snapshot", side_effect=AssertionError("foreign request read owner")):
             for key, value in changes.items():
                 with self.subTest(key=key), self.assertRaisesRegex(SceneError, "scope"):

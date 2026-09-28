@@ -7,6 +7,7 @@ accepting transaction; these read slices cannot authorize a write or search.
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from ..db.connection import immediate_transaction
 from .budget import canonical, decode, digest
 from .scene import require
 
@@ -35,6 +36,8 @@ class ContextSlot:
     material: str | None
     omission: str | None
     expires_at: int
+    contract: str = "accepted-context-slot-v1"
+    eligibility: str = "requires-current-owner-gate"
 
     def require_available(self, *, privileged):
         require(type(privileged) is bool and type(self.roles) is SlotRoles, "Invalid Context use")
@@ -61,6 +64,9 @@ class RecallPermission:
     purpose: str
     max_bytes: int
     expires_at: int
+    issued_at: int
+    contract: str = "accepted-source-permission-v1"
+    validity_minimum: str = "current-semantic-content"
 
 
 class AcceptedSourceReader:
@@ -79,14 +85,15 @@ class AcceptedSourceReader:
         # A heartbeat can renew the same lawful holder during preparation.
         # This bounded read grant is not a lease or a substitute for its current
         # fence check. A short heartbeat interval must not expire live input.
-        expiry = execution.composition.clock() + MAX_READ_LIFETIME_MS
+        now = execution.composition.clock()
+        expiry = now + MAX_READ_LIFETIME_MS
         policy = execution.dispatcher.composition.policy
         self.permission = RecallPermission(
             execution.access.subject.to_database(), execution.permit.scene.encode(), execution.permit.attempt.encode(),
             execution.permit.fence, execution.permit.epoch, digest(snapshot), execution.access.configuration,
             execution.access.capability, snapshot["chain"],
             tuple(canonical(m["evidence"]) for m in snapshot["messages"]), ("text", "link"),
-            "accepted-scene-batch-only", "controlled-source-read", policy.request_limit, expiry)
+            "accepted-scene-batch-only", "controlled-source-read", policy.request_limit, expiry, now)
         self.slots = tuple(ContextSlot("accepted_batch", SlotRoles(required=True), "raw_evidence",
             canonical(m["evidence"]), m["evidence"]["version"], snapshot["manifest"], canonical(m), None, expiry)
             for m in snapshot["messages"]) + (
@@ -99,8 +106,13 @@ class AcceptedSourceReader:
         require(type(permission) is RecallPermission and permission == self.permission, "Unissued/changed read scope")
         require(type(slots) is tuple and slots == self.slots, "Changed Context slots")
         e = self.execution
-        require(e.composition.clock() < permission.expires_at, "Read scope expired")
+        require(permission.issued_at <= e.composition.clock() < permission.expires_at, "Read scope expired/clock regressed")
         require(e.authority(), "Read scope no longer current")
+        # Initial materialization also checks current pinned eligibility, not
+        # only the later dispatch. Denied gates retain owner restrictions.
+        with immediate_transaction(e.connection):
+            allowed = e.accepting("context_read")
+        require(allowed, "Read sources no longer eligible")
         require(canonical(e.repo.snapshot(e.permit.scene)) == self.snapshot, "Accepted input changed")
         material = []
         for slot in slots:
