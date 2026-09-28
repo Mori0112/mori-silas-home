@@ -44,7 +44,7 @@ Scene recovery separately reports subjective/Home stage and delivery stage/conti
 - Wake-Trace `d05bab1dd155d93252bc25222bb3eaec8430dc84`: evidence source distinction and failure-window comparison. Do not import send/bool/trace as Outcome proof or MCP wake.
 - Nocturne `161ed5868898a6bf232b607b2e152beccfca4275`: Intent candidate differs from execution/Outcome. No drive/fatigue/Satisfaction updates.
 
-Actual coverage: `DeliveryRuntime.run/report` returns stable Action/Outbox/reservation references, this attempt's not-handed-off/handed-off stage, policy refusal versus transport uncertainty versus unusable evidence, independently proven fact scope and the existing continuation entry. No ETA is invented. `test_action_boundaries` and `test_action_process` cover cancellation order, independent provider crash points, accepted/effect/delivery separation and same-action recovery. No donor source, dependency or service was introduced. The donor instruction was pasted in this conversation; a local receipt copy/hash will accompany export rather than claiming an unavailable original-file hash.
+Actual coverage: `DeliveryRuntime.run/report` returns stable Action/Outbox/reservation references, this attempt's not-handed-off/handed-off stage, policy refusal versus transport uncertainty versus unusable evidence, independently proven fact scope and the existing continuation entry. No ETA is invented. `test_action_boundaries` and `test_action_process` cover cancellation order, independent provider crash points, accepted/effect/delivery separation and same-action recovery. No donor source, dependency or service was introduced. The donor instruction was pasted in this conversation; export includes a normalized local `donor-instruction-receipt.json`, SHA-256 `446eeb21ce307ff7a9f16c72585f44d03d761bc1624a3032f2f9b051d9d303e5`. This fingerprints the explicitly labeled receipt, not the unavailable original instruction file or verbatim chat bytes.
 
 ## Development evidence and failures (not final acceptance)
 
@@ -54,4 +54,25 @@ Actual coverage: `DeliveryRuntime.run/report` returns stable Action/Outbox/reser
 - `b-process-boundaries-01.log`: 13/13, including one test enumerating nine real Home process-exit points and twelve boundary tests. Independent provider subprocess exits are also covered.
 - Development results above ran on uncommitted snapshots; they are not attributed to the later final implementation commit. Final targeted/recovery, independent review and frozen full backend results will be appended with exact commits.
 
-Pending: complete final targeted verification, independent readonly pre-review, limited remediation, one frozen full backend regression, artifact integrity checks. No final approval claimed.
+## Independent pre-review and narrow remediation
+
+One read-only reviewer, Volta (`01a0e709-8f51-7ae3-badd-afb0cbfeae7f`), statically reviewed `6fc616da9f8ef6624c9f5ddafe8e6b2fc3884e19` against base. No reviewer edits, tests, network or private-data access. Findings:
+
+| Finding | Severity | Narrow correction / witness |
+| --- | --- | --- |
+| Known effect could become terminal absence | High | Both effect/delivered conflict with terminal absence; original fact and pending protection retained, conflicting receipt and accounting recorded |
+| Retry grant only checked at T2 | High | Frozen retry declaration; T3 independently rechecks retry permission and current transport idempotence |
+| Query handoff polluted unsent Action state | Medium | Query debit/handoff remains real accounting but is not effectful dispatch; absent query preserves prepared state; cancellation proves absence using dispatch-only history |
+| Process recovery fixture ignored reports | Medium | Assert successful evidence acceptance, final fact, independent provider counts and exact Budget dispositions at every branch |
+
+`bdbfab21961e986c9d026206e2c5e421261809a4`: four red witnesses, all four fail as predicted (`b-prereview-red.log`). `407e769a8b43ccce940a8970eca9c7beff7bf73a`: bounded corrections; same reviewer limited follow-up closed all four. Subsequent `13f2e739ec86f84b4230c27c7993e601bbca576b` only fixes a legacy schema assertion and strengthens the true two-process fixture; included in limited follow-up, no additional finding. This closure is not external final approval.
+
+## Commit-bound tests before full freeze
+
+- `6fc616d`: `b-checkpoint-targeted-01.log` **25/25** in 38.228 s, including real encrypted maximum-record restore and nine real Home exit points. This first log lacks an embedded header; the run followed the clean checkpoint, and subsequent logs include HEAD/command/start/clean fields.
+- `6fc616d`: `b-existing-regression-01.log` **50 run / 41 pass / 5 failures / 4 errors**. Two errors are nonexistent module names in the command, not tests; the other seven failures/errors are obsolete migration fixtures (next synthetic version collided with new 0015, table list/counts still old). Actual loaded Budget/Scene/Subjective paths passed. The command and original log are preserved.
+- `af5e539f6a7ea7cb0b8d245da2664cdea462fa25`: only migration fixture correction; no runtime change.
+- `407e769`: `b-prereview-fix-01.log` **61 run / 57 pass / 4 failures** in 52.122 s. All Action/review witnesses, migration tests and BUD-R1 pass. Four SCN-R1 tests stopped at the same obsolete schema-version-14 assertion, not a new REPLACE loss; fixed to 15 without changing probes or old SQL.
+- `13f2e739`: `b-prereview-fix-02.log` **33/33** in 39.019 s, including stronger process recovery, simultaneous independent-process worker claim, SCN-R1 real encrypted restore, BUD-R1 and prior Budget/Scene review regressions. No runtime changes after `407e769`.
+
+The one necessary full backend run follows these targeted checks and reviewer closure, with code/SQL/tests frozen. Frontend files and existing public Home protocol are unchanged; real Home create/retry/complete regression is covered, so unrelated frontend is not rerun. All test datastores, provider keys and recovery identities are temporary and excluded from Git/export. No production or real life service is installed.

@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-28
-> 当前施工：F1-4、F1-5、F1-6 已经 PR #32–#36 合入。F1-7 Subjective Commit / Decision Freshness 实现及外部终审已通过，APPROVED FOR MERGE CLOSEOUT，待 PR 收尾与合并，尚未进入 main；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-8 未开始。
+> 当前施工：F1-4、F1-5、F1-6、F1-7 已经 PR #32–#37 合入。F1-8 Action / Outbox / Outcome 在独立工位按已批准的一包 B1/B2 实施，本地待外部终审 / NOT APPROVED；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-9 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
+
+2026-09-28 F1-8：从真实合并基线 `2e96e4242a8bb31e6ae823b728e46c5226dc425d` 继续原工位；donor 窄复核解除暂停，不引入 donor 代码或依赖。已实现受控双操作的 T1 接受、同链 T3 预算/交接、独立外侧落点及 Outcome/constraint 恢复；不是生活能力或生产激活。一次只读预审提出的 2 High、2 Medium 已保留红测并定向修补，同一代理限定复核关闭；迁移/SCN-R1 旧版本夹具失败同样保留。详细版本、验证与限制统一见 [F1_8_ACTION_RUNTIME_REVIEW.md](docs/whole-mind/F1_8_ACTION_RUNTIME_REVIEW.md)。F1-7 已由 PR #37 合入；下方待合并文字保留原版本历史，不覆盖当前状态。
 
 2026-09-28 F1-7 外部终审通过：已审 HEAD `e59e4a041b93c772f8ef7a5d6e2fd64b58dfb214`，已测提交 `e444d8046dd988bbbc60f0084f90448e54b15250`，基线及本轮核对的远端 main 均为 `e45ecdf8fb9c7134f3673e4318a40c1b3ce1a3e7`。终审核对原审查包及 821/821 原始日志，并在独立精简环境补充验证 15/15；后者不代替受支持 Home 全量或加密恢复。未发现新增实质 blocker，原 1 P1、2 P2、后续夹具 P2 及红测/修补历史全部保留。本轮仅本文件与 F1-7 审查记录做 docs-only 收尾，不重跑 821 项；授权推送施工分支并创建 PR，不授权自动合并或生产启用。完整证据边界见 [F1_7_SUBJECTIVE_COMMIT_REVIEW.md](docs/whole-mind/F1_7_SUBJECTIVE_COMMIT_REVIEW.md)。下方交回时的 NOT APPROVED、未 push/PR 等表述保留为对应版本历史，不覆盖本次终审结论。
 
@@ -57,7 +59,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前停止点：F1-7 已通过外部终审，仅推送施工分支并创建 PR，等待合并授权，不自动合并。F1-8 尚未开始，后续须先做聚焦产品/权威边界的开工前复核。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态，不构成本轮 F1-8 施工授权。
+当前停止点：F1-8 本地实现与证据交回后等待外部终审，NOT APPROVED；不 push、PR、merge、生产启用或开始 F1-9。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
