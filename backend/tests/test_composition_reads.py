@@ -74,12 +74,15 @@ class CompositionReadTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(SceneError, "expired"):
                 reader.read(reader.permission, reader.slots)
 
-    async def test_adapter_cannot_add_or_replace_accepted_material(self):
+    async def changed_material(self, *, extra):
         class Changed(ControlledFixedAdapter):
             def prepare(inner, context, kind, policy):
                 request = super().prepare(context, kind, policy)
                 body = json.loads(request.wire)
-                body["messages"][0]["content"] = "unadmitted private text"
+                if extra:
+                    body["unscoped_context"] = "unadmitted private text"
+                else:
+                    body["messages"][0]["content"] = "unadmitted private text"
                 return FrozenRequest(canonical(body).encode())
 
         adapter = Changed()
@@ -89,6 +92,12 @@ class CompositionReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(result["data"]["turn"]["status"], "completed")
         self.assertEqual((adapter.calls, self.provider.calls), (0, 0))
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM mind_budget_heads WHERE json_extract(data_json,'$.kind')='reservation'").fetchone()[0], 0)
+
+    async def test_adapter_cannot_replace_accepted_material(self):
+        await self.changed_material(extra=False)
+
+    async def test_adapter_cannot_add_an_unscoped_material_field(self):
+        await self.changed_material(extra=True)
 
     def test_roles_overlap_and_missing_critical_is_operation_specific(self):
         slot = ContextSlot("scope", SlotRoles(optional=True, authority_critical=True),
