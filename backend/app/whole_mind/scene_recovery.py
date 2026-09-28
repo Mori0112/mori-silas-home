@@ -60,6 +60,8 @@ class RecoveryAssessment:
     stage: str
     observations: tuple[EffectReadback, ...]
     blockers: tuple[str, ...] = ()
+    delivery_stage: str | None = None
+    delivery_continuation: str | None = None
 
 
 def inspect_effects(connection, identity, *, required_readers=(), readers=None, _full_history=False):
@@ -89,9 +91,11 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1"),"Unknown recovery capability")
-    subjective = state["capability"] == "controlled-subjective-v1"
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1"),"Unknown recovery capability")
+    action_capability = state["capability"] == "controlled-action-v1"
+    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1")
     committed = None
+    delivery = None
     if subjective:
         from .subjective_commit import DecisionRepository
         committed = DecisionRepository(connection).commit_for_scene(identity)
@@ -104,6 +108,27 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     # dispatcher composition. Not a claim about other capabilities or the DB.
     for name in ("subjective_commit","action_outbox"):
         if subjective and name == "subjective_commit":
+            continue
+        if action_capability and name == "action_outbox":
+            from .action_repository import ActionRepository
+            from .action_recovery import current_readback
+            action = ActionRepository(connection).for_commit(committed) if committed else None
+            delivery,scope_refs,outcome_refs = current_readback(connection,action) if action else (None,(),())
+            if action is None:
+                from .action import identity as action_identity
+                require(connection.execute("SELECT 1 FROM mind_actions WHERE id=?",(action_identity(state["id"],"action"),)).fetchone() is None,
+                        "Orphan Action without Commit")
+                require(connection.execute("SELECT 1 FROM mind_intents WHERE id=?",(action_identity(state["id"],"intent"),)).fetchone() is None,
+                        "Orphan Intent without Commit")
+            for owner,refs in (("intent",(action["intent"],) if action else ()),
+                               ("action_outbox",(action["id"],action["outbox"]) if action else ()),
+                               ("scope_effect_constraint",scope_refs)):
+                observations.append(EffectReadback(owner,"controlled-action-readback-v1",state["id"],True,
+                    "present" if refs else "verified_absent",refs))
+            # Current facts are independently read; this does not certify full
+            # Outcome history or infer nonoccurrence from missing receipts.
+            observations.append(EffectReadback("outcome","controlled-action-readback-v1",state["id"],True,
+                "present" if outcome_refs else ("unknown" if delivery and delivery["delivery"]=="unknown" else "verified_absent"),outcome_refs))
             continue
         if name not in required_readers:
             observations.append(EffectReadback(name,"controlled-provider-v1",state["id"],True,"not_applicable",()))
@@ -207,4 +232,7 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
         stage = "reserved"
     else:
         stage = "sealed" if snapshot else "prepare"
-    return RecoveryAssessment(stage,tuple(observations),tuple(blockers))
+    delivery_stage = ("conflict" if delivery["conflict"] else delivery["delivery"]) if delivery else None
+    return RecoveryAssessment(stage,tuple(observations),tuple(blockers),delivery_stage,
+        "reconcile_action" if delivery_stage in ("unknown","accepted","effect","conflict") else
+        ("run_delivery_page" if delivery_stage=="prepared" else None))

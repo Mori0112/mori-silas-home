@@ -32,8 +32,8 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         result = initialize_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
-        self.assertEqual(result.current_version, 14)
+        self.assertEqual(result.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
+        self.assertEqual(result.current_version, 15)
 
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
@@ -150,7 +150,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         first = initialize_database(self.database_path)
         second = initialize_database(self.database_path)
 
-        self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+        self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
         self.assertEqual(second.applied_versions, ())
 
         connection = connect_database(self.database_path)
@@ -198,7 +198,7 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         result = upgrade_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+        self.assertEqual(result.applied_versions, (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         self.assertEqual(

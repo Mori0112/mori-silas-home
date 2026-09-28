@@ -154,6 +154,8 @@ def create_app(
     application.state.whole_mind_budget = whole_mind_budget
     application.state.whole_mind_budget_admitted = False
     application.state.whole_mind_scene = whole_mind_scene
+    from .whole_mind.action_ingress import ActionIngress
+    application.state.whole_mind_action_ingress = ActionIngress(application)
     application.state.whole_mind_scene_admitted = False
     application.state.whole_mind_scene_recovery_cursor = None
     application.state.whole_mind_durable_activation = durable_activation

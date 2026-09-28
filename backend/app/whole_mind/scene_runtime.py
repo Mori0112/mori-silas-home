@@ -21,18 +21,19 @@ from .dependency_gate import DependencyGate
 from .identity import SubjectIdentityRepository
 from .raw_evidence_repository import RawEvidenceRepository
 from .source_lineage import EvidenceUsePurpose, EvidenceVersionPin
-from .scene import CONTRACT, MAX_ATTEMPTS, SceneError, SceneId, attempt_id, require, scene_id
+from .scene import CONTRACT, MAX_ATTEMPTS, SceneError, SceneId, attempt_id, require, scene_id, context_declarations
 from .scene_repository import SceneAccess, SceneRepository
 
 
 class SceneComposition:
-    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None):
+    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None):
         require(type(lease_ms) is int and type(heartbeat_ms) is int
                 and 10 <= lease_ms <= 300000 and 1 <= heartbeat_ms <= lease_ms // 3, "Invalid Scene liveness policy")
         self.enabled, self.lease_ms, self.heartbeat_ms = enabled, lease_ms, heartbeat_ms
         self.clock = clock or (lambda: time.time_ns() // 1000000)
         self.phase_hook = phase_hook or (lambda phase: None)
         self.budget = self.path = None
+        self.action = action
 
     def startup(self, connection, budget):
         require(self.enabled is True and budget.enabled is True and budget.epoch is not None, "Scene startup not admitted")
@@ -40,6 +41,9 @@ class SceneComposition:
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
         self.capability = budget.adapter.capability
+        if self.capability == "controlled-action-v1":
+            require(self.action is not None, "Action capability requires its delivery composition and readers")
+            self.action.validate_binding(budget)
 
     def recover_page(self, connection, ingress_guard, *, after="", limit=64):
         """Startup/request-bounded lifecycle recovery; never generates a reply."""
@@ -280,7 +284,7 @@ class SceneExecution:
         old = self.repo.snapshot(self.permit.scene)
         if old is not None:
             require(old["chain"] == chain["id"], "Scene budget chain changed")
-            if self.access.capability == "controlled-subjective-v1":
+            if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
                 from .subjective_runtime import prepare
                 prepare(self)
             return tuple(SimpleNamespace(**m) for m in old["messages"])
@@ -301,13 +305,12 @@ class SceneExecution:
         manifest = InputManifest(self.owner.operation,self.pin,tuple(inputs),uuid.uuid4(),"scene-capture-v1")
         self.owner.candidate = dict(contract=CONTRACT,scene=self.permit.scene.encode(),subject=self.access.subject.to_database(),
             chain=chain["id"],manifest=manifest.encode(),messages=frozen,configuration=self.access.configuration,
-            capability=self.access.capability,declarations={"required":["accepted_batch"],"optional":{"history":"not_installed"},
-                "authority_critical":["current_scene","current_sources","current_capability","budget"]},
+            capability=self.access.capability,declarations=context_declarations(self.access.capability),
             recovery="same-scene-owner-readback-v1",escalation="original-chain-explicit-authority-only")
         decision = self.gate.capture_and_commit("scene",self.owner.operation)
         require(decision.allowed, "Scene input not accepted: " + decision.reason)
         self.composition.phase_hook("sealed")
-        if self.access.capability == "controlled-subjective-v1":
+        if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
             from .subjective_runtime import prepare
             prepare(self)
         return tuple(SimpleNamespace(**m) for m in frozen)
@@ -323,7 +326,7 @@ class SceneExecution:
             accepting_guard=self.accepting,request_scope=lambda: dict(scene=self.permit.scene.encode(),
                 attempt=self.permit.attempt.encode(),fence=self.permit.fence,
                 snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration,
-                **({"scope_pins":self.subjective_pins} if self.access.capability=="controlled-subjective-v1" else {})))
+                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1") else {})))
         return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
 
     def suspend(self, reason):
@@ -367,7 +370,7 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
-                subjective = execution.access.capability == "controlled-subjective-v1"
+                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1")
                 output = commit = None
                 if subjective:
                     from . import subjective_runtime
@@ -395,6 +398,11 @@ class HomeSceneRuntime:
                             execution.repo.advance(execution.access,execution.permit,"finish",dict(reason="home_reply_accepted"))
                 require(completed.applied,"SCENE_REPLY_REJECTED")
                 self.composition.phase_hook("completed")
+            if execution.access.capability == "controlled-action-v1" and commit is not None:
+                # Delivery uses a new worker credential; never the finished Scene permit.
+                from .action import ActionId, identity
+                self.composition.action.bind(self.connection, self.composition.budget, self.ingress_guard).run(
+                    ActionId(uuid.UUID(identity(commit["scene"], "action"))), mode="dispatch")
         except Exception as error:
             try:
                 execution.suspend("SCENE_BUSY" if str(error)=="scene_busy" else "SCENE_RECOVERY_REQUIRED")
@@ -470,6 +478,12 @@ class HomeSceneRuntime:
             state=repo.read(scene_id(access.subject,"chat",turn.id))
             result=home.cancel(session_id,client_turn_id,expected,
                 _scene_guard=lambda c,r,o:self.ingress_guard(c) and r["attempt_no"]==expected)
+            if state and state["capability"] == "controlled-action-v1":
+                from .action import ActionId, identity
+                action_id = ActionId(uuid.UUID(identity(state["id"], "action")))
+                if self.connection.execute("SELECT 1 FROM mind_actions WHERE id=?", (action_id.encode(),)).fetchone():
+                    self.composition.action.bind(self.connection, self.composition.budget, self.ingress_guard).cancel(
+                        action_id, reason="home-cancelled")
             if state and state["status"] in ("preparing","running"):
                 if self.composition.clock()>=state["deadline"] or access.epoch>state["epoch"]:
                     repo._append(state,SceneId(uuid.UUID(state["id"])),access.subject,"expire",dict(epoch=access.epoch))

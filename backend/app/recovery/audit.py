@@ -72,6 +72,8 @@ def audit_database(
             scenes = SceneRepository(connection).audit_recovery_state()
             decisions = DecisionRepository(connection).audit_recovery_state()
             scopes = DecisionScopeRepository(connection).audit_recovery_state()
+            from ..whole_mind.action_recovery import audit as audit_actions
+            actions = audit_actions(connection)
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -116,6 +118,7 @@ def audit_database(
         "whole_mind_decisions": decisions[1],
         "whole_mind_decision_uses": decisions[2],
         "whole_mind_decision_scope_events": scopes,
+        **actions,
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

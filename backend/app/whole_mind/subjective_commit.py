@@ -28,6 +28,11 @@ CAPABILITY = "controlled-subjective-v1"
 CONTRACT = "home-decision-v1"
 OUTPUT = "controlled-subjective-output-v1"
 MAX_COMMIT_BYTES = 131072
+from .action import CAPABILITY as ACTION_CAPABILITY, DECISION as ACTION_DECISION, OUTPUT as ACTION_OUTPUT, COMMIT as ACTION_COMMIT
+
+
+def capability_for_output(value):
+    return ACTION_CAPABILITY if value.get("contract") == ACTION_OUTPUT else CAPABILITY
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,9 @@ def logical(scene, kind):
 
 
 def validate_output(value):
+    if type(value) is dict and value.get("contract") == ACTION_OUTPUT:
+        from .action import validate_output as validate_action_output
+        return validate_action_output(value)
     from ..turn_service import _normalize_provider_output
     require(type(value) is dict and set(value) == {"contract", "reply", "effects", "reply_basis", "speech"}
             and value["contract"] == OUTPUT and value["speech"] == "ordinary"
@@ -96,7 +104,7 @@ class DecisionRepository:
             (commit["scene"], attempt, fence, commit["snapshot"], "completed" if completed else "running")).fetchone()
         require(row is not None, "Missing accepting Scene history")
         _, state = SceneRepository.event(row)
-        require(state["subject"] == commit["subject"] and state["capability"] == CAPABILITY
+        require(state["subject"] == commit["subject"] and state["capability"] == capability_for_output(commit["output"])
                 and type(state["home_attempt"]) is int and 1 <= state["home_attempt"] <= MAX_ATTEMPTS,
                 "Foreign accepting Scene history")
         return state
@@ -137,7 +145,8 @@ class DecisionRepository:
         row, v = result
         require(set(v) == {"contract", "id", "scene", "subject", "attempt", "fence", "snapshot", "chain",
                 "reservation", "decision", "output", "scope_pins", "manifest", "cause", "cause_version"}
-                and v["contract"] == "subjective-commit-v1" and v["id"] == row["id"] == logical(v["scene"], "commit")
+                and v["contract"] == (ACTION_COMMIT if capability_for_output(v["output"]) == ACTION_CAPABILITY else "subjective-commit-v1")
+                and v["id"] == row["id"] == logical(v["scene"], "commit")
                 and v["scene"] == row["scene_id"] == scene.encode() and v["subject"] == row["subject_id"]
                 and v["decision"] == row["decision_id"] == logical(v["scene"], "decision"), "Commit binding mismatch")
         validate_output(v["output"])
@@ -149,7 +158,7 @@ class DecisionRepository:
                 "Commit/Decision mismatch")
         snapshot = SceneRepository(self.connection).snapshot(scene)
         state = SceneRepository(self.connection).read(scene)
-        require(snapshot is not None and state["capability"] == CAPABILITY and state["sealed"] == v["snapshot"]
+        require(snapshot is not None and state["capability"] == capability_for_output(v["output"]) and state["sealed"] == v["snapshot"]
                 and state["subject"] == v["subject"] and snapshot["chain"] == v["chain"], "Commit/Scene mismatch")
         require(set(v["scope_pins"]) == set(required_scopes(state["home_turn"])), "Missing accepted scope pins")
         for scope, generation in v["scope_pins"].items():
@@ -176,6 +185,9 @@ class DecisionRepository:
         if home[0] == "completed" and v["output"]["reply_basis"] == "decision":
             used = self.connection.execute("SELECT * FROM mind_decision_uses WHERE turn_id=?", (state["home_turn"],)).fetchone()
             self._use_record(used, v)
+        if state["capability"] == ACTION_CAPABILITY:
+            from .action_repository import ActionRepository
+            ActionRepository(self.connection).for_commit(v)
         return v
 
     def read(self, identity):
@@ -184,16 +196,21 @@ class DecisionRepository:
         require(result is not None, "Missing Decision")
         row, value = result
         require(set(value) == {"contract", "id", "subject", "scene", "commit", "version", "manifest", "scope_pins", "effect"}
-                and value["contract"] == CONTRACT and value["version"] == 1 and type(value["version"]) is int
+                and value["contract"] in (CONTRACT, ACTION_DECISION) and value["version"] == 1 and type(value["version"]) is int
                 and value["id"] == row["id"] == logical(value["scene"], "decision")
                 and value["subject"] == row["subject_id"] and value["commit"] == row["commit_id"], "Decision binding mismatch")
+        if value["contract"] == ACTION_DECISION:
+            from .action import validate_effect
+            validate_effect(value["effect"])
+        else:
+            require(value["effect"].get("type") == "decision-v1", "Decision v1 cannot carry new effects")
         m = DependencyRepository(self.connection).get(self.pin(value))
         require(str(m.operation) == row["manifest_id"] and m.digest == value["manifest"], "Decision capture missing")
         return value
 
     @staticmethod
     def pin(value):
-        return OwnerPin("decision", uuid.UUID(value["id"]), value["version"], CONTRACT, SubjectId.from_database(value["subject"]))
+        return OwnerPin("decision", uuid.UUID(value["id"]), value["version"], value["contract"], SubjectId.from_database(value["subject"]))
 
     def record_use(self, execution, commit, messages):
         require(self.connection.in_transaction, "Reply use requires final transaction")
@@ -225,7 +242,9 @@ class DecisionRepository:
 
 
 class _DecisionOwner:
-    contract = CONTRACT
+    @property
+    def contract(self):
+        return self.c.pin.contract
 
     def __init__(self, coordinator):
         self.c = coordinator
@@ -240,7 +259,7 @@ class _DecisionOwner:
         return self.manifest
 
     def read(self, connection, pin):
-        if connection is not self.c.connection or pin.owner != "decision" or pin.contract != CONTRACT:
+        if connection is not self.c.connection or pin.owner != "decision" or pin.contract != self.contract:
             return None
         row = connection.execute("SELECT id FROM mind_decisions WHERE id=?", (str(pin.identity),)).fetchone()
         if row is None:
@@ -273,7 +292,8 @@ class SubjectiveCoordinator:
         self.scene = execution.permit.scene.encode()
         self.operation = uuid.UUID(logical(self.scene, "commit"))
         self.identity = SubjectiveCommitId(self.operation)
-        self.pin = OwnerPin("decision", uuid.UUID(logical(self.scene, "decision")), 1, CONTRACT, execution.access.subject)
+        contract = ACTION_DECISION if execution.access.capability == ACTION_CAPABILITY else CONTRACT
+        self.pin = OwnerPin("decision", uuid.UUID(logical(self.scene, "decision")), 1, contract, execution.access.subject)
         self.repository = DecisionRepository(self.connection)
         self.owner = _DecisionOwner(self)
         self.gate = DependencyGate(self.connection, owners={"decision": self.owner}, cause_gate=CauseReceiptGate())
@@ -281,13 +301,14 @@ class SubjectiveCoordinator:
 
     def valid(self):
         e = self.execution
-        if e.access.capability != CAPABILITY or not e.authority():
+        if e.access.capability not in (CAPABILITY, ACTION_CAPABILITY) or not e.authority():
             return False
         e.repo.check(e.access, e.permit, sealed=True)
         return True
 
     def accept(self, output):
         self.output = validate_output(output)
+        require(capability_for_output(output) == self.execution.access.capability, "Output/capability version mismatch")
         if not output["effects"]:
             return None
         with immediate_transaction(self.connection):
@@ -317,7 +338,7 @@ class SubjectiveCoordinator:
         reservation = BudgetRepository(self.connection).read(reservation_id)
         require(reservation is not None and reservation["state"] == "settled"
                 and reservation["subject"] == e.access.subject.to_database(), "Unverified generation accounting")
-        d = dict(contract=CONTRACT, id=str(self.pin.identity), subject=e.access.subject.to_database(), scene=self.scene,
+        d = dict(contract=self.pin.contract, id=str(self.pin.identity), subject=e.access.subject.to_database(), scene=self.scene,
             commit=str(self.operation), version=1, manifest=manifest.digest, scope_pins=e.subjective_pins, effect=self.output["effects"][0])
         self.connection.execute("INSERT INTO mind_decisions VALUES(?,?,?,?,?,?)",
             (d["id"], d["commit"], d["subject"], str(manifest.operation), canonical(d), digest(d)))
@@ -332,7 +353,8 @@ class SubjectiveCoordinator:
         cause = CauseAdmission(self.connection, owners={"decision": self.owner}, authority=Authority())._admit_in_transaction(request.operation)
         require(cause.admitted, "Cause acceptance refused")
         receipt = cause.receipt
-        value = dict(contract="subjective-commit-v1", id=str(self.operation), scene=self.scene, subject=d["subject"],
+        value = dict(contract=ACTION_COMMIT if e.access.capability == ACTION_CAPABILITY else "subjective-commit-v1",
+            id=str(self.operation), scene=self.scene, subject=d["subject"],
             attempt=e.permit.attempt.encode(), fence=e.permit.fence, snapshot=e.repo.read(e.permit.scene)["sealed"],
             chain=snapshot["chain"], reservation=reservation_id, decision=d["id"], output=self.output,
             scope_pins=e.subjective_pins, manifest=manifest.digest, cause=str(receipt.id),
@@ -340,6 +362,9 @@ class SubjectiveCoordinator:
         require(len(canonical(value).encode()) <= MAX_COMMIT_BYTES, "Commit exceeds supported size")
         self.connection.execute("INSERT INTO mind_subjective_commits VALUES(?,?,?,?,?,?)",
             (value["id"], self.scene, value["subject"], d["id"], canonical(value), digest(value)))
+        if e.access.capability == ACTION_CAPABILITY:
+            from .action_repository import ActionRepository
+            ActionRepository(self.connection).accept(e, value)
 
     def may_use(self, commit):
         require(self.connection.in_transaction, "Final Decision use needs accepting transaction")
