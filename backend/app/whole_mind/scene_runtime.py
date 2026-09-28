@@ -240,6 +240,7 @@ class SceneExecution:
         self.gate = DependencyGate(connection,owners={"scene":self.owner})
         self.pulse = None
         self.subjective_pins = None
+        self.read_boundary = None
 
     @property
     def pin(self):
@@ -287,7 +288,7 @@ class SceneExecution:
             if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
                 from .subjective_runtime import prepare
                 prepare(self)
-            return tuple(SimpleNamespace(**m) for m in old["messages"])
+            return self.read_material()
         require(len(messages) == len(evidence) and 1 <= len(messages) <= 16, "Incomplete admitted batch")
         by_message = {r.source_ref.to_database(): r for r in evidence}
         frozen, inputs = [], []
@@ -313,7 +314,12 @@ class SceneExecution:
         if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
             from .subjective_runtime import prepare
             prepare(self)
-        return tuple(SimpleNamespace(**m) for m in frozen)
+        return self.read_material()
+
+    def read_material(self):
+        from .read_boundary import AcceptedSourceReader
+        self.read_boundary = AcceptedSourceReader(self)
+        return self.read_boundary.read(self.read_boundary.permission, self.read_boundary.slots)
 
     def generate(self, messages, evidence):
         home = self.home
@@ -323,7 +329,8 @@ class SceneExecution:
             self.authority,background=home is None,prior_home_attempts=home.attempt_no-1 if home else 0,
             prior_scene_attempts=() if home else tuple(attempt_id(self.permit.scene.encode(),n).encode()
                 for n in range(1,self.permit.fence)),
-            accepting_guard=self.accepting,request_scope=lambda: dict(scene=self.permit.scene.encode(),
+            accepting_guard=self.accepting,request_validator=lambda request:self.read_boundary.validate_request(request),
+            request_scope=lambda: dict(scene=self.permit.scene.encode(),
                 attempt=self.permit.attempt.encode(),fence=self.permit.fence,
                 snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration,
                 **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1") else {})))

@@ -1,0 +1,126 @@
+"""Ephemeral accepted-source reads, not Memory Recall or a Context owner.
+
+The Scene issuer retains the grant and exact owner snapshot. A caller-supplied
+dataclass is never a grant. Current authority is checked again in the final
+accepting transaction; these read slices cannot authorize a write or search.
+"""
+from dataclasses import dataclass
+from types import SimpleNamespace
+
+from .budget import canonical, decode, digest
+from .scene import require
+
+
+@dataclass(frozen=True)
+class SlotRoles:
+    required: bool = False
+    optional: bool = False
+    authority_critical: bool = False
+
+    def __post_init__(self):
+        require(all(type(v) is bool for v in (self.required, self.optional, self.authority_critical)),
+                "Invalid Context roles")
+        require(self.required or self.optional or self.authority_critical, "Undeclared Context role")
+
+
+@dataclass(frozen=True)
+class ContextSlot:
+    kind: str
+    roles: SlotRoles
+    owner: str | None
+    reference: str | None
+    version: int | None
+    provenance: str | None
+    material: str | None
+    omission: str | None
+    expires_at: int
+
+    def require_available(self, *, privileged):
+        require(type(privileged) is bool and type(self.roles) is SlotRoles, "Invalid Context use")
+        present = self.material is not None and self.omission is None
+        require(present or not (self.roles.required or (privileged and self.roles.authority_critical)),
+                "Missing required/authority-critical Context")
+        return present
+
+
+@dataclass(frozen=True)
+class RecallPermission:
+    subject: str
+    scene: str
+    request: str
+    fence: int
+    epoch: int
+    snapshot: str
+    configuration: str
+    capability: str
+    chain: str
+    sources: tuple[str, ...]
+    source_classes: tuple[str, ...]
+    visibility: str
+    purpose: str
+    max_bytes: int
+    expires_at: int
+
+
+class AcceptedSourceReader:
+    """Issued only by the current Scene from its already accepted exact batch.
+
+    Required current Scene/source/capability/Budget facts remain in the actual
+    owner gates, not model material or a cached eligible flag. Additional Action
+    scope/Decision/Cause/constraint requirements stay at their final owner gates.
+    """
+    def __init__(self, execution):
+        self.execution = execution
+        require(execution.authority(), "Read issuer has lost Scene authority")
+        snapshot = execution.repo.snapshot(execution.permit.scene)
+        require(snapshot is not None, "Read requires accepted input")
+        self.snapshot = canonical(snapshot)
+        expiry = execution.composition.clock() + execution.composition.lease_ms
+        policy = execution.dispatcher.composition.policy
+        self.permission = RecallPermission(
+            execution.access.subject.to_database(), execution.permit.scene.encode(), execution.permit.attempt.encode(),
+            execution.permit.fence, execution.permit.epoch, digest(snapshot), execution.access.configuration,
+            execution.access.capability, snapshot["chain"],
+            tuple(canonical(m["evidence"]) for m in snapshot["messages"]), ("text", "link"),
+            "accepted-scene-batch-only", "controlled-source-read", policy.request_limit, expiry)
+        self.slots = tuple(ContextSlot("accepted_batch", SlotRoles(required=True), "raw_evidence",
+            canonical(m["evidence"]), m["evidence"]["version"], snapshot["manifest"], canonical(m), None, expiry)
+            for m in snapshot["messages"]) + (
+                ContextSlot("history", SlotRoles(optional=True), None, None, None, None, None, "not_installed", expiry),)
+
+    def read(self, permission, slots, *, operation="accepted_source_read"):
+        # Reject foreign fields before any owner SQL. Scope does not authorize
+        # search, write, attention, ranking or a future owner's missing reader.
+        require(operation == "accepted_source_read", "Recall/search unsupported")
+        require(type(permission) is RecallPermission and permission == self.permission, "Unissued/changed read scope")
+        require(type(slots) is tuple and slots == self.slots, "Changed Context slots")
+        e = self.execution
+        require(e.composition.clock() < permission.expires_at, "Read scope expired")
+        require(e.authority(), "Read scope no longer current")
+        require(canonical(e.repo.snapshot(e.permit.scene)) == self.snapshot, "Accepted input changed")
+        material = []
+        for slot in slots:
+            if slot.require_available(privileged=True):
+                require(slot.owner == "raw_evidence" and slot.reference in permission.sources
+                        and slot.expires_at == permission.expires_at, "Foreign material owner")
+                member = decode(slot.material)
+                require(member["type"] in permission.source_classes, "Source class not permitted")
+                material.append(SimpleNamespace(**member))
+        require(len(canonical([decode(s.material) for s in slots if s.material is not None]).encode("utf-8"))
+                <= permission.max_bytes, "Read scope byte bound exceeded")
+        return tuple(material)
+
+    def validate_request(self, request):
+        """Final transaction callback, after current owner gates, before debit/handoff."""
+        e = self.execution
+        require(e.connection.in_transaction, "Read use requires final accepting transaction")
+        messages = self.read(self.permission, self.slots)
+        expected = [{key: getattr(m, key) for key in ("id", "version", "role", "type", "content", "metadata")}
+                    for m in messages]
+        body = decode(request.wire.decode("utf-8"), 1048576)
+        require(body.get("messages") == expected and body.get("configuration") == self.permission.configuration
+                and body.get("capability") == self.permission.capability, "Adapter changed accepted material")
+        scope = body.get("scene", {})
+        require(scope.get("scene") == self.permission.scene and scope.get("attempt") == self.permission.request
+                and scope.get("fence") == self.permission.fence and scope.get("snapshot") == self.permission.snapshot,
+                "Adapter changed read/Scene binding")

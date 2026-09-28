@@ -129,6 +129,7 @@ class BudgetExecution:
     accepting_guard: object = None
     request_scope: object = None
     prior_scene_attempts: tuple[str, ...] = ()
+    request_validator: object = None
 
 
 class BudgetComposition:
@@ -206,8 +207,13 @@ class MeteredDispatcher:
             # Proved-unsent cleanup uses the existing accounting authority and
             # reservation CAS, not revoked authorship. Never cancels handed_off.
             if binding.accepting_guard is not None and scene_effect:
+                def accepting():
+                    allowed = binding.accepting_guard(action)
+                    if allowed and action in ("reserve", "handoff") and binding.request_validator is not None:
+                        binding.request_validator(request)
+                    return allowed
                 result = BudgetRepository(self.connection)._execute_composed(op, authority,
-                    lambda: binding.accepting_guard(action))
+                    accepting)
                 require(not result.value.get("gate_denied"), "Scene/dependency accepting gate denied")
                 return result
             return BudgetRuntime(self.connection, authority).execute(op)
