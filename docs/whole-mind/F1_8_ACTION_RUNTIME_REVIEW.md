@@ -76,3 +76,31 @@ One read-only reviewer, Volta (`01a0e709-8f51-7ae3-badd-afb0cbfeae7f`), statical
 - `13f2e739`: `b-prereview-fix-02.log` **33/33** in 39.019 s, including stronger process recovery, simultaneous independent-process worker claim, SCN-R1 real encrypted restore, BUD-R1 and prior Budget/Scene review regressions. No runtime changes after `407e769`.
 
 The one necessary full backend run follows these targeted checks and reviewer closure, with code/SQL/tests frozen. Frontend files and existing public Home protocol are unchanged; real Home create/retry/complete regression is covered, so unrelated frontend is not rerun. All test datastores, provider keys and recovery identities are temporary and excluded from Git/export. No production or real life service is installed.
+
+## Final frozen run and post-run fixture-only evidence
+
+- Frozen `f46923ee133a0aadaa86a3938ebbdd07e91fe4c0`: **851/851**, no skips, 2329.232 seconds, `b-full-backend-frozen.log`. This is the single full backend run; it includes BUD-R1, SCN-R1, CR-R1 and F1-7 history/recovery regressions. Existing offsite tests use controlled fake/local providers, not real B2 or a renewed D-1C device exercise. Worktree remained clean throughout.
+- Final bound inspection found a separate controlled-provider **fixture** gap: a fixed 512-byte threshold did not include a 128-character UTF-8 provider identity; the largest closed response is 567 bytes. Initial read-only construction probes were corrected for canonical encoding/unit and are recorded separately; they did not invoke a provider.
+- After full completion, `b199be394938be781ba90f1da934ef023e8d39a9` added two real Home witnesses: **2 run / 1 pass / 1 failure** (`b-fixture-output-bound-red.log`). The refusal case reached one external call instead of zero; the 567-byte positive case passed. Red log preserved.
+- `70a3aaefa7e0310ac1ee3737714cefd01434aafb` changes only `backend/tests/action_test_support.py`: measure the exact closed response with its request-bound identity/call/action and all-false (longest) booleans before dispatch. Together with the preceding two tests, these are the only post-full non-document changes. **No runtime, SQL, migration or F0 changes after full testing.**
+- `70a3aaef`: **39/39**, no skips, 34.785 seconds (`b-final-fixture-targeted.log`): all Action tests, process boundaries/competition, maximum-record real encrypted restore, both new UTF-8 cases and existing Budget dispatch regression. The same read-only agent inspected only these two changed fixture/test files and identified no remaining issue. No second broad review or full run.
+- Final HEAD after `70a3aaef` changes only this record and `PROJECT_STATUS.md`. The export includes exact per-file diffs against every key tested checkpoint, especially `f46923e` and `70a3aaef`. **Do not relabel 851/851 as a final 853-test result or say the entire post-full diff is docs-only.**
+
+## Acceptance map and remaining limits
+
+| Boundary | Actual path / evidence |
+| --- | --- |
+| Real Home T1 and closed operations | `test_action_runtime`: actual create/replay, one accepted group; owner exception rolls back; notice protection exists before network |
+| Current authority and final T3 | `test_action_boundaries`: cross-Subject before write, changed payload/gate, source withdrawal after reserve; `test_action_review_findings`: retry grant revoked between T2/T3 |
+| Worker identity and crash windows | `test_action_process`: two independent processes/one epoch/one holder; nine Home exits from T1 through T4, exact same Action/chain, independent provider counts and debit dispositions |
+| Cancellation, unknown and external facts | `test_action_boundaries` plus review witnesses: before/after T3, accepted/effect/delivery separated, query-only unsent cancellation, conflicts preserved, no implicit resend/refund |
+| Scope and unique pending protection | Named publish vs notice pins, other-target isolation, terminal nonoccurrence, actual delivery conversion, conflicting effect evidence never clears pending protection |
+| Long history and late evidence | Indexed settlement after more than 128 events; advancing history pages; partial usage then late trusted settlement; full audit streams supported history |
+| Strict recovery and immutability | `test_action_recovery`: eight v8 classes, real age restore/quarantine, semantic rehash corruption, UPDATE/DELETE/REPLACE/all unique collisions/hidden-rowid negatives, 0015 LF/fresh checkout/checksum |
+| Existing mode and consumer boundary | New Action Off/Shadow/blocked tests plus frozen full existing Home/API/Scene/Budget regressions; actual production gate remains blocked |
+
+The implemented consumer is controlled Home chat plus typed bounded delivery/query/evidence/boundary entry. Non-chat Agency, scheduler/daemon, live mailbox/calendar/social/device/model adapters, user consent/commitment owners and F1-9 are not implemented. Fixed ordinary acknowledgment and two explicit operations are not a general natural-language high-authority classifier. Query cannot send; no-match observation is not terminal absence. Outcome delivery is the controlled inbox boundary, not human read or Satisfaction. Recovery cannot establish global exactly-once after an unannounced filesystem rollback; official old-backup quarantine remains enforced. The new provider proves only this closed byte protocol, not real token/price/billing behavior.
+
+0015 remained unpublished throughout local development; its checkpoint hashes are exported, with no registered checksum relabeling and merged 0001–0014 unchanged. Complete cumulative patch, original failed/passed technical logs, commands and commit bindings, review conclusions and manifest/hash are exported; temporary data/credentials/dependencies/probes are excluded. Old workstations and prior review materials remain intact.
+
+Stop: **F1-8 NOT APPROVED / 待外部终审**; local commits only. No push, PR, merge, production activation or F1-9. Production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.

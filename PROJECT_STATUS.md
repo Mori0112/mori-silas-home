@@ -13,6 +13,8 @@
 
 ## 现在在哪
 
+2026-09-28 F1-8 交回：一次冻结完整后端 `f46923ee133a0aadaa86a3938ebbdd07e91fe4c0` **851/851**，无跳过。其后仅发现并修补受控 provider 测试夹具的 UTF-8 回执上界预检，保留真实 Home 红测；`70a3aaefa7e0310ac1ee3737714cefd01434aafb` 相关 **39/39**（含真实加密恢复），两文件限定复核无剩余 finding。业务 runtime/SQL 与全量被测版一致；不宣称最终 853/853，也不把全量之后的差异说成全部 docs-only。最终相对 `70a3aaef` 仅本文件及 F1-8 审查记录更新。完整累计 patch、逐版本差异、全部失败/修补证据和清单随本地审查包交回；仍 NOT APPROVED，等待外部终审，无 push/PR/merge/生产启用/F1-9。
+
 2026-09-28 F1-8：从真实合并基线 `2e96e4242a8bb31e6ae823b728e46c5226dc425d` 继续原工位；donor 窄复核解除暂停，不引入 donor 代码或依赖。已实现受控双操作的 T1 接受、同链 T3 预算/交接、独立外侧落点及 Outcome/constraint 恢复；不是生活能力或生产激活。一次只读预审提出的 2 High、2 Medium 已保留红测并定向修补，同一代理限定复核关闭；迁移/SCN-R1 旧版本夹具失败同样保留。详细版本、验证与限制统一见 [F1_8_ACTION_RUNTIME_REVIEW.md](docs/whole-mind/F1_8_ACTION_RUNTIME_REVIEW.md)。F1-7 已由 PR #37 合入；下方待合并文字保留原版本历史，不覆盖当前状态。
 
 2026-09-28 F1-7 外部终审通过：已审 HEAD `e59e4a041b93c772f8ef7a5d6e2fd64b58dfb214`，已测提交 `e444d8046dd988bbbc60f0084f90448e54b15250`，基线及本轮核对的远端 main 均为 `e45ecdf8fb9c7134f3673e4318a40c1b3ce1a3e7`。终审核对原审查包及 821/821 原始日志，并在独立精简环境补充验证 15/15；后者不代替受支持 Home 全量或加密恢复。未发现新增实质 blocker，原 1 P1、2 P2、后续夹具 P2 及红测/修补历史全部保留。本轮仅本文件与 F1-7 审查记录做 docs-only 收尾，不重跑 821 项；授权推送施工分支并创建 PR，不授权自动合并或生产启用。完整证据边界见 [F1_7_SUBJECTIVE_COMMIT_REVIEW.md](docs/whole-mind/F1_7_SUBJECTIVE_COMMIT_REVIEW.md)。下方交回时的 NOT APPROVED、未 push/PR 等表述保留为对应版本历史，不覆盖本次终审结论。
