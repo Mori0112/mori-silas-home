@@ -145,6 +145,7 @@ def transition(old, command):
         s.update(reservation=a["reservation"], request=a["request"], attempt=old["attempt"]+1)
     elif kind == "handoff":
         keys(a, "reservation")
+        require(old["worker"] is not None and now < old["deadline"], "Historical delivery holder expired")
         require(a["reservation"] == old["reservation"] and old["request"] is not None, "Unknown dispatch binding")
         require(old["delivery"] not in ("delivered", "terminal_absent") or old["request"]["mode"] == "query", "Terminal action")
         if old["delivery"] == "prepared" and old["request"]["mode"] == "dispatch":

@@ -32,6 +32,10 @@ class ControlledActionAdapter(ControlledFixedAdapter):
         super().__init__(output)
 
 
+class _DeliveryItemUnavailable(SceneError):
+    """Only an item-local refusal before this invocation acquires a holder."""
+
+
 @dataclass(frozen=True)
 class DeliveryEvidence:
     """An installed transport verifies the receipt; constructing this grants nothing."""
@@ -118,7 +122,7 @@ class DeliveryRuntime:
                 "Current delivery deployment permission missing")
         self.c.validate_binding(self.b)
         require(SubjectIdentityRepository(self.connection).resolve_silas().id == self.subject, "Unknown runtime Subject")
-        require(self.c.permits(self.subject, action, operation), "Exact operation permission missing")
+        require(operation in self.c.gate.operations, "Exact operation permission missing")
         control = BudgetRepository(self.connection).read("control")
         require(control is not None and control["epoch"] == self.b.epoch, "Stale delivery deployment epoch")
         if spending:
@@ -131,19 +135,25 @@ class DeliveryRuntime:
                     "Foreign Action deployment/transport")
             if spending:
                 require(a["target"] in self.c.gate.targets and a["gate_generation"] == self.c.gate.generation, "Stale/revoked delivery scope")
+            if not self.c.permits(self.subject, action, operation):
+                # A missing global grant is not a skippable item denial.
+                self.access(operation, spending=spending)
+                raise _DeliveryItemUnavailable("operation_refused")
             return a
+        require(self.c.permits(self.subject, None, operation), "Exact operation permission missing")
 
     def source(self, action):
         commit = DecisionRepository(self.connection).commit_for_scene(SceneId(uuid.UUID(action["scene"])))
         require(commit is not None and commit["id"] == action["commit"], "Source acceptance missing")
         return commit
 
-    def check(self, action, permit):
+    def check(self, action, permit, *, now=None):
         require(type(permit) is DeliveryPermit and permit.action.encode() == action["id"]
                 and permit.subject == self.subject, "Foreign delivery permit")
         s = self.repo.state(permit.action)
+        now = self.c.clock() if now is None else now
         require(s is not None and (s["worker"], s["epoch"], s["fence"]) == (permit.worker, permit.epoch, permit.fence)
-                and s["updated"] <= self.c.clock() < s["deadline"] and permit.epoch == self.b.epoch, "Stale delivery holder")
+                and s["updated"] <= now < s["deadline"] and permit.epoch == self.b.epoch, "Stale delivery holder")
         return s
 
     def eligible(self, action, permit):
@@ -191,7 +201,13 @@ class DeliveryRuntime:
         self.access(mode, action, spending=True)
         with immediate_transaction(self.connection):
             self.access(mode, action, spending=True)
-            state = self.repo.append(action, "claim", dict(worker=str(uuid.uuid4()), epoch=self.b.epoch), self.c.clock())
+            previous = self.repo.state(action)
+            now = self.c.clock()
+            require(previous is not None and now >= previous["updated"] and self.b.epoch >= previous["epoch"],
+                    "Invalid delivery claim history/clock")
+            if previous["worker"] is not None and self.b.epoch == previous["epoch"] and now < previous["deadline"]:
+                raise _DeliveryItemUnavailable("Delivery already held")
+            state = self.repo.append(action, "claim", dict(worker=str(uuid.uuid4()), epoch=self.b.epoch), now)
             return DeliveryPermit(action, self.subject, state["worker"], state["epoch"], state["fence"])
 
     def cleanup_pending(self, action, permit):
@@ -260,10 +276,14 @@ class DeliveryRuntime:
             self.c.provider.validate(request)
             if not self.gate(action, permit, mode=body["mode"]):
                 return False
+            # Linearization time is after the recursive gate, not its earlier
+            # allowed snapshot. Use this same checked instant in owner history.
+            accepted_at = self.c.clock()
+            self.check(action, permit, now=accepted_at)
             handed = self.budget(action, "handoff", dict(reservation=reservation["id"], expected_version=reservation["version"],
                 epoch=self.b.epoch, payload=request.fingerprint), reservation["id"]+":handoff")
             require(not handed.replayed, "Consumed delivery permit")
-            self.repo.append(permit.action, "handoff", dict(reservation=reservation["id"]), self.c.clock())
+            self.repo.append(permit.action, "handoff", dict(reservation=reservation["id"]), accepted_at)
             self.c.phase_hook("t3_inside")
         self.c.phase_hook("t3_committed")
         return True
@@ -321,6 +341,10 @@ class DeliveryRuntime:
     def run(self, action_id, *, mode, retry=False):
         action = self.access(mode, action_id, spending=True)
         permit = self.claim(action_id, mode)
+        return self._run_claimed(action, permit, mode=mode, retry=retry)
+
+    def _run_claimed(self, action, permit, *, mode, retry=False):
+        action_id = permit.action
         handed = False
         reservation_id = None
         def report(reason, outcome=None):
@@ -412,6 +436,7 @@ class DeliveryRuntime:
 
     def run_delivery_page(self, *, after=""):
         self.access("pump")
+        self.access("dispatch", spending=True)
         require(type(after) is str and len(after) <= 36, "Invalid delivery cursor")
         rows = self.connection.execute("SELECT id FROM mind_actions WHERE id>? ORDER BY id LIMIT ?", (after, PAGE+1)).fetchall()
         reports = []
@@ -420,7 +445,26 @@ class DeliveryRuntime:
         for row in rows[:PAGE]:
             cursor = row[0]
             aid = ActionId(uuid.UUID(row[0])); state = self.repo.state(aid)
+            require(state is not None, "Missing accepted Outbox")
             if state["delivery"] == "prepared" and not state["cancelled"]:
-                reports.append((cursor, self.run(aid, mode="dispatch")))
+                try:
+                    action = self.access("dispatch", aid, spending=True)
+                    permit = self.claim(aid, "dispatch")
+                except _DeliveryItemUnavailable as refusal:
+                    # Only the pre-claim phase is classified. SQL, owner damage,
+                    # global revocation and all post-claim errors still propagate.
+                    self.access("dispatch", spending=True)
+                    from .action_recovery import current_readback
+                    action = self.repo.read(aid)
+                    current_readback(self.connection, action)
+                    self.source(action)
+                    state = self.repo.state(aid)
+                    result = dict(action=cursor, outbox=action["outbox"], reservation=None,
+                        local_stage="not_handed_off", reason="busy" if str(refusal)=="Delivery already held" else "operation_refused",
+                        evidence_scope=state["delivery"], conflict=state["conflict"], outcome=None,
+                        continuation="run_delivery_page")
+                else:
+                    result = self._run_claimed(action, permit, mode="dispatch")
+                reports.append((cursor, result))
                 return dict(reports=reports, next_cursor=cursor)
         return dict(reports=reports, next_cursor=cursor if len(rows)>PAGE else None)

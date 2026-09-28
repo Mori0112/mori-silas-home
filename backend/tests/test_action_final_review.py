@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import unittest
 import uuid
+import sqlite3
+from dataclasses import replace
 from unittest.mock import patch
 
 from app.whole_mind.action import ActionId
@@ -20,6 +22,8 @@ from app.whole_mind.action_recovery import audit
 from app.whole_mind.budget import BudgetError
 from app.whole_mind.budget_repository import BudgetRepository
 from app.whole_mind.scene import SceneError, canonical
+from app.db.connection import immediate_transaction
+from app.whole_mind.runtime_gate import build_runtime_gate_snapshot, CHAT_INGRESS_MODE_ENV
 from tests import test_action_runtime as fixture
 from tests.action_test_support import output
 
@@ -192,12 +196,20 @@ class ActionFinalReviewTests(unittest.IsolatedAsyncioTestCase):
             ingress = app.state.whole_mind_action_ingress
             runtime = ingress.bind(self.c)
             permit = runtime.claim(first, "dispatch")
+            action = runtime.access("dispatch", first, spending=True)
+            reservation, _ = runtime.reserve(action, permit, "dispatch", False)
             before = runtime.repo.state(first)
+            page = ingress.run_delivery_page()
+            self.assertEqual(page["reports"][0][1]["reason"], "busy")
+            self.assertEqual(page["reports"][0][1]["local_stage"], "not_handed_off")
+            self.assertEqual(page["next_cursor"], first.encode())
+            self.assertEqual(self.external.calls, 0)
             self.drive_bounded_pages(ingress, runtime, second)
             after = runtime.repo.state(first)
             self.assertEqual((after["worker"], after["fence"]), (permit.worker, permit.fence))
             self.assertEqual(after["delivery"], "prepared")
             self.assertEqual(after["reservation"], before["reservation"])
+            self.assertEqual(BudgetRepository(self.c).read(reservation["id"])["state"], "reserved")
             self.assertEqual(self.handoffs(first), 0)
             self.assertEqual(self.provider_counts(), (1, 1, 1, 1))
             audit(self.c)
@@ -210,12 +222,109 @@ class ActionFinalReviewTests(unittest.IsolatedAsyncioTestCase):
             self.action.authorize = lambda subject, action, op: not (op == "dispatch" and action == first)
             ingress = app.state.whole_mind_action_ingress
             runtime = ingress.bind(self.c)
+            page = ingress.run_delivery_page()
+            self.assertEqual(page["reports"][0][1]["reason"], "operation_refused")
+            self.assertEqual(page["next_cursor"], first.encode())
+            self.assertEqual(self.external.calls, 0)
             self.drive_bounded_pages(ingress, runtime, second)
             self.assertEqual(runtime.repo.state(first)["delivery"], "prepared")
             self.assertEqual(self.handoffs(first), 0)
             self.assertEqual(self.provider_counts(), (1, 1, 1, 1))
             audit(self.c)
             BudgetRepository(self.c).audit_recovery_state()
+
+    async def test_r1_checked_instant_is_recorded_and_late_evidence_survives_lease_loss(self):
+        app = self.app()
+        async with app.router.lifespan_context(app):
+            aid = await self.prepare_one(app)
+            tick = [self.action.clock()]
+            self.action.clock = lambda: tick[0]
+            runtime = app.state.whole_mind_action_ingress.bind(self.c)
+            action = runtime.access("dispatch", aid, spending=True)
+            permit = runtime.claim(aid, "dispatch")
+            reservation, wire = runtime.reserve(action, permit, "dispatch", False)
+            deadline = runtime.repo.state(aid)["deadline"]
+            tick[0] = deadline - 1
+            real_budget = runtime.budget
+
+            def cross_after_acceptance(*args, **kwargs):
+                result = real_budget(*args, **kwargs)
+                tick[0] = deadline
+                return result
+
+            with patch.object(runtime, "budget", side_effect=cross_after_acceptance):
+                self.assertTrue(runtime.handoff(action, permit, reservation, wire))
+            self.assertEqual(runtime.repo.state(aid)["updated"], deadline - 1)
+            with self.assertRaises(SceneError):
+                runtime.check(action, permit)
+            evidence = self.external.invoke(wire)
+            result = runtime.accept_evidence(aid, reservation["id"], evidence)
+            self.assertEqual(result["fact"], "delivered")
+            self.assertEqual(BudgetRepository(self.c).read(reservation["id"])["state"], "settled")
+            self.assertEqual(self.provider_counts(), (1, 1, 1, 1))
+            audit(self.c)
+            BudgetRepository(self.c).audit_recovery_state()
+
+    async def test_r1_owner_rejects_expired_handoff_even_without_runtime_check(self):
+        app = self.app()
+        async with app.router.lifespan_context(app):
+            aid = await self.prepare_one(app)
+            runtime = app.state.whole_mind_action_ingress.bind(self.c)
+            action = runtime.access("dispatch", aid, spending=True)
+            permit = runtime.claim(aid, "dispatch")
+            reservation, _ = runtime.reserve(action, permit, "dispatch", False)
+            before = runtime.repo.state(aid)
+            with self.assertRaisesRegex(SceneError, "holder expired"):
+                with immediate_transaction(self.c):
+                    runtime.repo.append(aid, "handoff", dict(reservation=reservation["id"]), before["deadline"])
+            self.assertEqual(runtime.repo.state(aid), before)
+            self.assertEqual(self.handoffs(aid), 0)
+            audit(self.c)
+
+    async def test_r2_global_grant_or_deployment_revocation_is_not_item_refusal(self):
+        app = self.app()
+        async with app.router.lifespan_context(app):
+            first, _ = await self.prepare_two(app)
+            ingress = app.state.whole_mind_action_ingress
+            runtime = ingress.bind(self.c)
+            runtime.claim(first, "dispatch")
+            before = runtime.repo.state(first)
+            gate = self.action.gate
+            self.action.gate = replace(gate, operations=gate.operations - {"dispatch"})
+            with self.assertRaises(SceneError):
+                ingress.run_delivery_page()
+            self.action.gate = gate
+            self.action.authorize = lambda subject, action, op: op != "dispatch"
+            with self.assertRaises(SceneError):
+                ingress.run_delivery_page()
+            self.action.authorize = lambda subject, action, op: True
+            for mode in ("off", "shadow"):
+                app.state.whole_mind_runtime_gate = build_runtime_gate_snapshot({CHAT_INGRESS_MODE_ENV: mode})
+                with self.assertRaises(SceneError):
+                    ingress.run_delivery_page()
+            app.state.whole_mind_runtime_gate = build_runtime_gate_snapshot({CHAT_INGRESS_MODE_ENV: "active"})
+            app.state.whole_mind_scene_admitted = False
+            with self.assertRaises(SceneError):
+                ingress.run_delivery_page()
+            self.assertEqual(runtime.repo.state(first), before)
+            self.assertEqual(self.external.calls, 0)
+
+    async def test_r2_sql_and_missing_owner_evidence_are_not_busy(self):
+        app = self.app()
+        async with app.router.lifespan_context(app):
+            first, _ = await self.prepare_two(app)
+            runtime = app.state.whole_mind_action_ingress.bind(self.c)
+            runtime.claim(first, "dispatch")
+            before = runtime.repo.state(first)
+            for failure in (sqlite3.OperationalError("injected SQL failure"), SceneError("Missing owner evidence")):
+                with patch.object(runtime.repo, "read", side_effect=failure):
+                    with self.assertRaises(type(failure)):
+                        runtime.run_delivery_page()
+            with patch.object(runtime, "source", side_effect=SceneError("Missing source acceptance")):
+                with self.assertRaisesRegex(SceneError, "Missing source acceptance"):
+                    runtime.run_delivery_page()
+            self.assertEqual(runtime.repo.state(first), before)
+            self.assertEqual(self.external.calls, 0)
 
 
 if __name__ == "__main__":
