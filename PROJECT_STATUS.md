@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-28
-> 当前施工：F1-4、F1-5、F1-6、F1-7 已经 PR #32–#37 合入。F1-8 Action / Outbox / Outcome 在独立工位按已批准的一包 B1/B2 实施，本地待外部终审 / NOT APPROVED；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-9 未开始。
+> 当前施工：F1-4、F1-5、F1-6、F1-7 已经 PR #32–#37 合入。F1-8 Action / Outbox / Outcome 已通过外部终审 / APPROVED FOR MERGE CLOSEOUT，待 PR 合并；尚未 production Active，production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-9 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
 
 ## 现在在哪
+
+2026-09-28 F1-8 外部终审通过：已审交回 HEAD `4da0501f65821831a710335eb2c326c944e9c686`，最终运行代码/测试提交 `7f7e16b4612faf116f306405c59672063c5c2949`。R1/R2 已关闭；原预审、红测及修补过程完整保留。旧 **851/851 @ f46923ee** 只属修补前完整后端；修补后 **41/41 + 59/59 @ 7f7e16b** 包含真实加密恢复相关路径，不冒称修后全量。本轮只更新本文件与 F1-8 审查记录，相对 `7f7e16b` 无 runtime/SQL/test 新变化；不重跑全量或前端。核对远端 main 仍为 `2e96e4242a8bb31e6ae823b728e46c5226dc425d` 后，授权推送原施工分支并创建 PR，**不自动合并**。当前为 APPROVED FOR MERGE CLOSEOUT / 待 PR 合并；production durable Active blocked；Stage 2D INCOMPLETE，D-1C deferred to Move-in Gate；F1-9 NOT STARTED。下方 NOT APPROVED、未推送等内容是当时的历史记录，不覆盖本次终审结论。
 
 2026-09-28 F1-8 终审 R1/R2 定向修补：保留送审 `503cc54919c9d9b84035f13b58b6fde9d0937607` 和全部旧证据，在原工位、原支持环境完整迁移临时 Home 中确认两项问题。红测 `d6104de` 为 5 run / 2 pass / 1 failure / 2 errors；修补 `7f7e16b4612faf116f306405c59672063c5c2949` 的 Action 定向 **41/41**、关联回归 **59/59** 通过，含真实进程退出与加密恢复。只修最终 handoff 时间/租约一致性及单项分页拒绝；迁移、合同、预算额度未改。下条“runtime/SQL 与全量被测版一致”属于原送审历史，不适用于本次 runtime 修补；旧 851/851 不冒充修后全量。当前仍 NOT APPROVED / 待外部复核，production Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；不 push/PR/merge，不开始 F1-9。
 
@@ -63,7 +65,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前停止点：F1-8 本地实现与证据交回后等待外部终审，NOT APPROVED；不 push、PR、merge、生产启用或开始 F1-9。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
+当前停止点：F1-8 外部终审通过 / APPROVED FOR MERGE CLOSEOUT；本轮仅 docs-only 收尾、推送原施工分支并创建 PR 后停止，待 PR 合并。不自动合并、不启用生产、不开始 F1-9。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。

@@ -1,6 +1,6 @@
 # F1-8 Action / Outbox / Outcome — implementation and review record
 
-Status: **NOT APPROVED / 待外部终审**. This is one B1/B2 package, not production activation.
+Status: **APPROVED FOR MERGE CLOSEOUT / 外部终审通过，待 PR 合并**. This is one B1/B2 package, not production activation. Historical NOT APPROVED / local-only stop points below retain their original version context; the final closeout section is the current status.
 Production durable Active remains blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F1-9 NOT STARTED.
 
 ## Authority, baseline and preserved work
@@ -132,3 +132,13 @@ Only runtime files `action.py` and `action_runtime.py`, new `test_action_final_r
 One limited read-only review by the same Volta agent (`01a0e709-8f51-7ae3-badd-afb0cbfeae7f`) inspected the three changed code/test files at `7f7e16b` and necessary adjacent interfaces. No remaining blocker/high/medium finding in R1/R2: final logical time agrees with owner audit; same-transaction Budget/Outbox remains atomic; only pre-claim typed item refusal becomes continuation; held reservations and late trusted usage are retained. The agent did not edit, execute tests, access private files or perform another broad review. Its verbatim conclusion and evidence limits are exported as `final-r1-r2-limited-review.txt`. The two completed regression logs above are primary-executor evidence, not tests independently rerun by the reviewer.
 
 Final HEAD after `7f7e16b` changes only this record and `PROJECT_STATUS.md`; export verifies that exact docs-only difference and both patches against their precise bases. Remains **NOT APPROVED / awaiting external re-review**; production durable Active blocked; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate; no push, PR, merge or F1-9.
+
+## External approval and docs-only PR closeout — 2026-09-28
+
+Mori supplied the final approval package (ZIP SHA-256 `c6e52461876da0fd798240ee33fe7893469074ffe876ab7716a7f1a71bae2797`); both Markdown members match their declared lengths and hashes. External review approved F1-8 and closed R1/R2 at delivered HEAD `4da0501f65821831a710335eb2c326c944e9c686`. It checked the original red evidence, 41/41 + 59/59 logs, the limited review, all 67 manifested repair-package members, and statically inspected the three changed Python files. This records the external review's stated scope; it does not claim another independent Home test run.
+
+At closeout the original branch is `agent/whole-mind-f1-8-action-runtime-20260928`, the checkout was clean, and remote main remained `2e96e4242a8bb31e6ae823b728e46c5226dc425d`. All 43 cumulative changed files match the delivered review manifest. Runtime/SQL/tests remain exactly as reviewed at `7f7e16b4612faf116f306405c59672063c5c2949`; only `PROJECT_STATUS.md` and this record differ after that commit. No F0, migration 0001–0015, dependency, provider or budget change is authorized or made by this closeout.
+
+Preserve the precise evidence boundary: **851/851 @ f46923ee133a0aadaa86a3938ebbdd07e91fe4c0** is pre-R1/R2 full-backend history; **41/41 + 59/59 @ 7f7e16b4612faf116f306405c59672063c5c2949** is the post-repair targeted/related evidence, including real encrypted restore. Original pre-review findings, fixture failures, R1/R2 red tests and fixes remain above and in the unchanged review artifacts. Pure status-document closeout requires diff-check and repository/version hygiene, not another backend or frontend run.
+
+Current outcome: **APPROVED FOR MERGE CLOSEOUT / 外部终审通过，待 PR 合并**. This authorization permits one docs-only local commit, push of the existing construction branch and one PR to main, **not automatic merge**. Production durable Active remains **blocked**; Stage 2D **INCOMPLETE**; D-1C deferred to Move-in Gate; F1-9 **NOT STARTED**. No real life provider, natural-language authority classification, real-provider exactly-once, human-read claim, new donor or device exercise is implied. Stop after PR handoff.
