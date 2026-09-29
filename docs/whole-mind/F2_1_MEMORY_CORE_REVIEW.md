@@ -207,3 +207,63 @@ no source changed while that process ran. The subsequent single full backend mus
 cover these old paths; do not add partial counts to another run.
 
 Limited read-only re-review of the two fixes is pending; frozen full backend NOT RUN.
+
+## Final local handoff (2026-09-30)
+
+The last line above is the recorded pre-freeze state. Both P2 findings are now
+closed by the **same** read-only reviewer after inspection of `1005325`:
+`lifecycle()` closed schema/header bindings; `commit_for_scene()` indexed orphan
+checks; `record/candidate/audit` links; accepting `_proposal/_event/write` ordering;
+existing 0016 UNIQUE indexes; corresponding fixture assertions. No recursive
+Commit/lifecycle loop or new current-use requirement in historical audit was
+found. No remaining blocker/high/medium finding in that review's scope. Reviewer
+ran no tests; execution results below are the primary implementer's evidence.
+The review transcription and limited re-review attribution are exported separately.
+
+Exactly one frozen complete backend run:
+
+- SHA: `acd3634796fd043c984ba40649ef6276de829dd2` (docs-only after runtime `1005325`).
+- Command: supported interpreter, `python -B -m unittest discover -s tests -v`.
+- `final-backend-frozen.log`: **924/924, no skips, 2586.155 seconds**, exit 0.
+- UTC: 2026-09-29 16:55:29.0943851 → 17:38:38.0349354.
+- Start/end HEAD identical; worktree clean throughout. No source edits during run.
+- Covers the actual affected F1 paths including BUD-R1, SCN-R1, CR-R1, F1-7/8/9,
+  source lineage, recovery/migration/public Home paths, plus new Memory witnesses.
+  Recovery/offsite tests use controlled temporary fixtures, not real B2/VM/USB
+  accounts or another D-1C drill. No unrelated frontend run.
+
+One explicitly recorded **post-full test-fixture-only** strengthening:
+`716f0983d761949a796a6dcde379b1b309f87fea` changes only
+`backend/tests/test_memory_review_findings.py` (restore original immutable trigger
+before corrupt-history owner readback in both pending/terminal probes, plus EOF
+normalization). This removes ambiguity from the fixture's original comment about
+schema coherence. The original red probe remains untouched as historical evidence;
+it demonstrated owner readback behavior, not acceptance by full schema attestation.
+`b2-post-full-fixture.log`: **4/4**, 9.432 seconds, exit 0, clean start/end at that
+SHA. Same 370/370 indexed-work observation. No runtime, SQL, migration, F0, budget,
+configuration, frontend or public protocol change after the full run. Do **not**
+claim a full run on the final fixture revision; do **not** sum 33+924+4 as unique
+coverage. The independent reviewer reviewed the runtime fix; this later fixture
+strengthening was diff-checked and executed by the implementer, not attributed
+to an additional independent audit.
+
+After `716f0983`, final tracked changes are only PROJECT_STATUS and this review
+record. Full final HEAD/clean status, all tested-version deltas, cumulative file
+list/patch/stat and exact-baseline application/tree check are in the review ZIP.
+New unpublished 0016 raw SHA-256:
+`49ef9a65ae50c003cec65a99c88399f98b19c1c2bd6cca5f6c0aff5e6ff3b927`.
+Old 0001–0015 and F0 files remain unchanged. Remote main was re-read after testing
+and still equals the approved `06227f019c6e485409715b40a19f8f3327a26ff2`.
+
+Limits remain explicit: controlled local byte adapter only; no real cognition,
+Recall/search/ranking, automatic Memory creation/curation, presentation product,
+Wake/Agency, third Action or new life source. The continuation cannot replace a
+frozen input or blind-retry unknown/result-missing generation. A v8 backup requires
+its pinned runtime before explicit forward migration; v9 does not reinterpret it.
+Maximum record/pending/page sizes are engineering supports, not permanent mental
+capacity, significance, retention or deletion policy. No donor code/dependency was
+copied. Stage A's versioned donor observations remain references, not new audits.
+
+**F2-1 is NOT APPROVED / pending external final review.** F1 limited engineering
+COMPLETE; production durable Active BLOCKED; Stage 2D INCOMPLETE;
+D-1C deferred to Move-in Gate. Local commits only; no push/PR/merge or later F2.
