@@ -1,4 +1,5 @@
 from contextlib import closing
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,11 @@ from app.recovery.audit import audit_database, RecoveryAuditError
 from app.recovery.service import create_encrypted_backup, restore_encrypted_backup
 from app.recovery.contracts import PrivateRecoveryManifest, RecoveryContractError, canonical_json_bytes
 from app.whole_mind.memory_repository import MemoryRepository
+from app.whole_mind.memory_input import MemoryContinuation
+from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
+from app.whole_mind.raw_evidence import RawEvidenceId
+from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+from app.whole_mind.source_lineage import EvidenceVersionPin
 from app.whole_mind import memory
 from app.whole_mind.budget import canonical as wire_canonical
 from app.whole_mind.scene import canonical
@@ -49,17 +55,45 @@ class MemoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(large['data']['turn']['status'],'completed',large)
             maximum = self.c.execute('SELECT MAX(length(CAST(data_json AS BLOB))) FROM mind_memory_versions').fetchone()[0]
             self.assertEqual(maximum,65536)
-            for n in range(65):
+            tick[0] += 1001
+            largest['effects'][0]['content'] += 'x'
+            self.adapter.output = wire_canonical(largest).encode()
+            _, oversized = await self.send(app,self.body())
+            self.assertNotEqual(oversized['data']['turn']['status'],'completed',oversized)
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],2)
+            for n in range(128):
                 tick[0] += 1001
                 self.adapter.output = wire_canonical(fixture.output('defer','operation')).encode()
                 _, deferred = await self.send(app,self.body('deferred-'+str(n)))
                 self.assertEqual(deferred['data']['turn']['status'],'completed',deferred)
             page1, cursor = app.state.whole_mind_memory_ingress.list_pending()
             page2, done = app.state.whole_mind_memory_ingress.list_pending(after=cursor)
-            self.assertEqual((len(page1),len(page2),done),(64,1,None))
-            self.assertEqual(len(set(page1+page2)),65)
+            self.assertEqual((len(page1),len(page2),done),(64,64,None))
+            self.assertEqual(len(set(page1+page2)),128)
+            tick[0] += 1001
+            _, full = await self.send(app,self.body('capacity overflow; no false success'))
+            self.assertNotEqual(full['data']['turn']['status'],'completed',full)
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_candidates').fetchone()[0],128)
+            # Current disposal frees only pending capacity; old payload/history
+            # remain. No budget increase, source deletion or dependency bypass.
+            evidence = RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(self.c.execute(
+                "SELECT e.id FROM mind_raw_evidence e JOIN messages m ON e.source_message_id=m.id WHERE m.content=?",
+                ('capacity overflow; no false success',)).fetchone()[0]))
+            request = MemoryContinuation(SUBJECT,page1[0],'retire-deferred',(EvidenceVersionPin.of(evidence),))
+            self.memory.continuation_authority = lambda c,r:r==request
+            value = fixture.output('retire-deferred','operation')
+            value['effects'][0].update(target=str(page1[0].identity),expected=1,content=None)
+            self.adapter.output = wire_canonical(value).encode()
+            tick[0] += 1001
+            retired = await asyncio.to_thread(app.state.whole_mind_memory_ingress.run,request)
+            self.assertEqual(retired['phase'],'accepted')
+            tick[0] += 1001
+            self.adapter.output = wire_canonical(fixture.output('defer','operation')).encode()
+            _, again = await self.send(app,self.body('capacity legally available'))
+            self.assertEqual(again['data']['turn']['status'],'completed',again)
+            self.assertEqual(self.c.execute("SELECT COUNT(*) FROM mind_memory_candidate_heads WHERE status='pending'").fetchone()[0],128)
         expected = MemoryRepository(self.c).audit_recovery_state()
-        self.assertEqual(expected,(2,2,65,65,65,67))
+        self.assertEqual(expected,(2,2,129,130,129,132))
         tools = configured_age_tools(); self.assertIsNotNone(tools)
         root = Path(self.tmp.name)
         _, revision = create_clean_test_checkout(root)
