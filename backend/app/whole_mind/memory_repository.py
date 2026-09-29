@@ -91,12 +91,54 @@ class MemoryRepository:
         values = []
         for n, row in enumerate(rows, 1):
             value = self.value(row, 16384)
+            require(set(value)=={'contract','id','version','subject','candidate','commit','scene',
+                    'status','memory','accepted_at_ms','manifest'}
+                    and type(value['version']) is int and value['version']==1
+                    and type(value['accepted_at_ms']) is int and 0<=value['accepted_at_ms']<=2**53-1,
+                    'Unsupported candidate event shape/version')
             require(row['sequence'] == n and row['subject_id'] == subject.to_database()
                     and value['candidate'] == identity.encode() and value['subject'] == row['subject_id']
                     and value['commit'] == row['commit_id'] and value['status'] == row['status']
                     and value['id'] == row['id'], 'Candidate event index mismatch')
             require(value['status'] == 'pending' if n == 1 else value['status'] in ('adopted','retired'),
                     'Invalid candidate lifecycle')
+            retired = value['status']=='retired'
+            require(value['contract']==(protocol.DISPOSITION if retired else 'memory-candidate-lifecycle-v1')
+                    and str(uuid.UUID(value['scene']))==value['scene']
+                    and value['id']==protocol.identity(value['scene'],'pending' if n==1 else 'terminal')
+                    and value['commit']==protocol.identity(value['scene'],'commit'), 'Changed candidate event identity')
+            # Read only the canonical header here: calling commit_for_scene
+            # would recursively ask for this same lifecycle. Full Commit audit
+            # separately checks Scene/Budget/manifest/Cause acceptance history.
+            header = self.connection.execute('SELECT * FROM mind_subjective_commits WHERE id=?',(value['commit'],)).fetchone()
+            commit = self.value(header,131072)
+            require(commit['contract']==protocol.COMMIT and header['decision_id'] is None
+                    and commit['decision'] is None and commit['scene']==header['scene_id']==value['scene']
+                    and commit['subject']==header['subject_id']==value['subject']
+                    and commit['id']==value['commit'] and type(commit['accepted_at_ms']) is int
+                    and commit['accepted_at_ms']==value['accepted_at_ms'], 'Candidate event/Commit binding mismatch')
+            protocol.validate_output(commit['output'])
+            require(len(commit['output']['effects'])==1, 'Candidate event has no accepted operation')
+            op = commit['output']['effects'][0]
+            expected_op = 'defer' if n==1 else 'retire-deferred' if retired else 'adopt'
+            require(op['operation']==expected_op and (n==1 or (op['target']==identity.encode() and op['expected']==1)),
+                    'Candidate event changed accepted operation')
+            from .dependency import pin_value, decode_pin
+            if n==1:
+                expected_result = pin_value(OwnerPin('memory-candidate',identity.value,1,protocol.CANDIDATE,subject))
+            elif retired:
+                expected_result = pin_value(OwnerPin('memory-disposition',uuid.UUID(value['id']),1,protocol.DISPOSITION,subject))
+            else:
+                expected_result = pin_value(OwnerPin('memory',uuid.UUID(protocol.identity(value['scene'],'memory')),1,protocol.CONTRACT,subject))
+            require(canonical(commit['result'])==canonical(expected_result)
+                    and canonical(value['memory'])==canonical(expected_result if value['status']=='adopted' else None),
+                    'Candidate event changed accepted result')
+            if retired:
+                manifest = DependencyRepository(self.connection).get(decode_pin(expected_result))
+                require(value['manifest']==commit['manifest']==manifest.digest
+                        and row['manifest_id']==str(manifest.operation)==value['commit'], 'Broken disposal manifest')
+            else:
+                require(value['manifest'] is None and row['manifest_id'] is None, 'Unexpected lifecycle manifest')
             values.append(value)
         head = self.connection.execute('SELECT * FROM mind_memory_candidate_heads WHERE id=?', (identity.encode(),)).fetchone()
         require(head is not None and (head['sequence'],head['subject_id'],head['status']) ==
@@ -107,9 +149,13 @@ class MemoryRepository:
         require(type(scene) is SceneId, 'Typed SceneId required')
         row = self.connection.execute('SELECT * FROM mind_subjective_commits WHERE scene_id=?', (scene.encode(),)).fetchone()
         if row is None:
+            commit_id = protocol.identity(scene.encode(),'commit')
             for table in ('mind_memory_versions','mind_memory_candidates','mind_memory_candidate_events'):
-                require(self.connection.execute(f"SELECT 1 FROM {table} WHERE json_extract(data_json,'$.scene')=?",
-                                                (scene.encode(),)).fetchone() is None, 'Orphan Memory operation')
+                # Every accepted owner effect uses this deterministic Commit
+                # identity. Existing UNIQUE indexes make absence bounded;
+                # the independent full audit still checks all historical rows.
+                require(self.connection.execute(f'SELECT 1 FROM {table} WHERE commit_id=?',
+                                                (commit_id,)).fetchone() is None, 'Orphan Memory operation')
             return None
         commit = self.value(row, 131072)
         require(set(commit) == {'contract','id','scene','subject','attempt','fence','snapshot','chain','reservation',
