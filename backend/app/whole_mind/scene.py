@@ -113,6 +113,9 @@ def context_declarations(capability):
 
 
 def validate_snapshot(value, state):
+    if value.get('contract') == 'memory-scene-input-v1':
+        from .memory_input import validate_snapshot as validate_memory_snapshot
+        return validate_memory_snapshot(value, state)
     keys(value, "contract scene subject chain manifest messages declarations configuration capability recovery escalation")
     require(value["contract"] == CONTRACT and value["scene"] == state["id"]
             and value["subject"] == state["subject"] and value["configuration"] == state["configuration"]

@@ -130,6 +130,7 @@ class BudgetExecution:
     request_scope: object = None
     prior_scene_attempts: tuple[str, ...] = ()
     request_validator: object = None
+    parent_chain: object = None
 
 
 class BudgetComposition:
@@ -191,7 +192,11 @@ class MeteredDispatcher:
         require(c.enabled is True and type(binding) is BudgetExecution, "Budget dispatch disabled/unbound")
         if c.adapter.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1"):
             require(binding.accepting_guard is not None and binding.request_scope is not None
-                    and binding.issuer == "home-turn-v1", "Subjective output requires Scene composition")
+                    and (binding.issuer == "home-turn-v1" or (c.adapter.capability == 'controlled-memory-v1'
+                        and binding.issuer == 'controlled-scene-v1' and callable(binding.parent_chain))),
+                    "Subjective output requires Scene composition")
+        require(binding.parent_chain is None or (c.adapter.capability=='controlled-memory-v1'
+                and binding.issuer=='controlled-scene-v1' and callable(binding.parent_chain)), 'Unapproved budget parent binding')
         subject = SubjectIdentityRepository(self.connection).resolve_silas().id
         require(binding.subject == subject and type(binding.namespace) is uuid.UUID, "Foreign dispatch binding")
         pending = binding.guard
@@ -259,7 +264,8 @@ class MeteredDispatcher:
         # Named-work authority uses the actual canonical Home turn, with retry
         # attempt excluded from the work key. New turns still share Home quotas.
         chain = execute("admit", dict(epoch=c.epoch, work=binding.work, issuer=binding.issuer,
-            parent=None, background=binding.background, capability=c.adapter.capability, cap=list(p.chain_cap)), "admit").value
+            parent=binding.parent_chain() if binding.parent_chain else None,
+            background=binding.background, capability=c.adapter.capability, cap=list(p.chain_cap)), "admit").value
         if on_admitted is not None:
             context = on_admitted(chain)
         request = c.adapter.prepare(context, binding.kind, p)

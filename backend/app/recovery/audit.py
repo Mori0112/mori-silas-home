@@ -74,6 +74,8 @@ def audit_database(
             scopes = DecisionScopeRepository(connection).audit_recovery_state()
             from ..whole_mind.action_recovery import audit as audit_actions
             actions = audit_actions(connection)
+            from ..whole_mind.memory_repository import MemoryRepository
+            memories = MemoryRepository(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -119,6 +121,12 @@ def audit_database(
         "whole_mind_decision_uses": decisions[2],
         "whole_mind_decision_scope_events": scopes,
         **actions,
+        "whole_mind_memory_versions": memories[0],
+        "whole_mind_memory_heads": memories[1],
+        "whole_mind_memory_candidates": memories[2],
+        "whole_mind_memory_candidate_events": memories[3],
+        "whole_mind_memory_candidate_heads": memories[4],
+        "whole_mind_memory_uses": memories[5],
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

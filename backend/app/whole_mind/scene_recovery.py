@@ -138,6 +138,24 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     if snapshot:
         m = InputManifest.decode(snapshot["manifest"])
         require(DependencyRepository(connection).get(m.target) == m, "Missing/changed Scene dependency manifest")
+        if snapshot['contract']=='memory-scene-input-v1':
+            from .memory_repository import MemoryRepository
+            from .memory_ingress import review_value
+            from .dependency import OwnerPin
+            from .identity import SubjectId
+            from . import memory as memory_protocol
+            import uuid
+            memory_repository = MemoryRepository(connection)
+            for item in snapshot['owner_inputs']:
+                value = memory_repository.record(decode_pin(item['pin']))
+                from .scene import canonical
+                require(value is not None and canonical(value)==canonical(item['record']), 'Changed accepted Memory input history')
+            review = snapshot['review']
+            contract = memory_protocol.CONTRACT if review['owner']=='memory' else memory_protocol.CANDIDATE
+            target = memory_repository.record(OwnerPin(review['owner'],uuid.UUID(review['identity']),review['version'],
+                                                      contract,SubjectId.from_database(state['subject'])))
+            require(target is not None and review_value(target)==review and snapshot['parent_chain']==target['origin_chain'],
+                    'Unknown Memory historical review target')
         for message in snapshot["messages"]:
             budget.evidence(decode_pin(message["evidence"]).evidence_id)
         for message in snapshot["messages"]:

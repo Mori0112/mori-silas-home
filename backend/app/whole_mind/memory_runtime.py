@@ -28,11 +28,24 @@ class ControlledMemoryAdapter(ControlledFixedAdapter):
     def __init__(self, output):
         super().__init__(protocol.validate_output(output))
 
+    def prepare(self, context, kind, policy):
+        from .memory_input import MemoryMaterial
+        if type(context) is not MemoryMaterial:
+            return super().prepare(context,kind,policy)
+        from .budget_dispatch import FrozenRequest
+        from .budget import UNIT, decode, canonical as wire_canonical
+        from .scene import decode as decode_material
+        require(len(self.output)<=policy.output_limit, 'Controlled Memory output cannot fit before dispatch')
+        return FrozenRequest(wire_canonical(dict(memory_input=decode_material(context.value,1048576),kind=kind,
+            tools=decode(self.tools),output_limit=policy.output_limit,configuration=policy.configuration,
+            capability=self.capability,unit=UNIT)).encode())
+
 
 class MemoryComposition:
-    def __init__(self, authorize, *, enabled=False):
+    def __init__(self, authorize, *, enabled=False, continuation_authority=None):
         require(callable(authorize), 'Memory composition needs its current scope authority')
         self.authorize, self.enabled = authorize, enabled
+        self.continuation_authority = continuation_authority
 
     def permits(self, execution, operation, target):
         return (self.enabled is True and execution.access.capability == protocol.CAPABILITY
@@ -59,6 +72,15 @@ class MemoryDependencyOwner:
         if pin.owner == 'memory':
             head = self.c.repository.head(protocol.MemoryId(pin.identity))
             current = head is not None and head['version'] == pin.version
+        commit_row = connection.execute('SELECT data_json FROM mind_subjective_commits WHERE id=?', (value['commit'],)).fetchone()
+        if commit_row is not None:
+            from .scene import decode
+            accepted = decode(commit_row[0],131072)
+            receipt = CauseRepository(connection).bound(CauseReceiptId.parse(accepted['cause']))
+            current = current and not CauseRepository(connection).revoked(receipt.request,receipt.roots,receipt.id)
+        else:
+            require(self.c.pin==pin and value['commit']==str(self.c.operation) and connection.in_transaction,
+                    'Memory effect has no canonical Commit')
         return OwnerHeader(pin,value['manifest'],current)
 
     def capture(self, connection, operation):
