@@ -241,6 +241,13 @@ class MemoryCoordinator:
         coordinator = self
         request = CauseRequest(uuid.UUID(protocol.identity(self.scene,'cause')),self.pin,manifest.digest,
             EvidenceUsePurpose.SEMANTIC_CONTENT,uuid.UUID(protocol.identity(self.scene,'cause-authorization')),e.access.configuration)
+        # Cause scope is stable across owner versions. Rebuilding M/v2 with B
+        # must preserve the earlier receipt lineage, not pretend to be a new
+        # independent scope. The old root is not adopted into the new manifest.
+        latest = CauseRepository(self.connection).latest(request.scope)
+        if latest is not None:
+            from dataclasses import replace
+            request = replace(request,previous=CauseReceiptId.parse(latest[0]))
         class Authority:
             enabled = True
             contract = REQUEST_AUTHORITY_CONTRACT

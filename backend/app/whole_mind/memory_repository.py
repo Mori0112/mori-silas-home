@@ -155,7 +155,7 @@ class MemoryRepository:
                 and reservation['binding']['configuration']==accepted['configuration'], 'Missing Memory generation consumption')
         receipt = CauseRepository(self.connection).bound(CauseReceiptId.parse(commit['cause']))
         require(receipt.request.target == pin and receipt.request.manifest_digest == commit['manifest']
-                and type(commit['cause_version']) is int and commit['cause_version']==receipt.sequence==1,
+                and type(commit['cause_version']) is int and commit['cause_version']==1,
                 'Missing Memory Cause acceptance history')
         if state['home_turn']:
             from .decision_scope import DecisionScopeRepository, required_scopes
