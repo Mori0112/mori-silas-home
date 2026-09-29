@@ -1,0 +1,264 @@
+"""Memory-owned immutable history and independently checked projections.
+
+Internal history readback is not a grant to use or present historical content.
+Current reads are issued by the controlled Memory runtime and gated there.
+"""
+import uuid
+
+from . import memory as protocol
+from .scene import SceneId, canonical, decode, digest, require, attempt_id, MAX_ATTEMPTS
+from .identity import SubjectId, SubjectIdentityRepository
+from .dependency import OwnerPin, InputManifest
+from .dependency_repository import DependencyRepository
+from .cause_receipt import CauseReceiptId
+from .cause_repository import CauseRepository
+from .budget import issued
+from .budget_repository import BudgetRepository
+from .scene_repository import SceneRepository
+
+
+class MemoryRepository:
+    def __init__(self, connection):
+        self.connection = connection
+
+    @staticmethod
+    def pin(value):
+        names = {protocol.CONTRACT: 'memory', protocol.CANDIDATE: 'memory-candidate',
+                 protocol.DISPOSITION: 'memory-disposition'}
+        return OwnerPin(names[value['contract']], uuid.UUID(value['id']), value['version'],
+                        value['contract'], SubjectId.from_database(value['subject']))
+
+    @staticmethod
+    def value(row, maximum=protocol.MAX_RECORD_BYTES):
+        require(row is not None, 'Missing Memory owner record')
+        value = decode(row['data_json'], maximum)
+        require(digest(value) == row['digest'], 'Corrupt Memory owner digest')
+        return value
+
+    def record(self, pin):
+        require(type(pin) is OwnerPin, 'Exact typed Memory owner pin required')
+        tables = {'memory': ('mind_memory_versions', protocol.CONTRACT),
+                  'memory-candidate': ('mind_memory_candidates', protocol.CANDIDATE),
+                  'memory-disposition': ('mind_memory_candidate_events', protocol.DISPOSITION)}
+        require(pin.owner in tables and pin.contract == tables[pin.owner][1], 'Unsupported Memory owner/version')
+        table = tables[pin.owner][0]
+        if pin.owner == 'memory':
+            row = self.connection.execute(f'SELECT * FROM {table} WHERE id=? AND version=?',
+                                          (str(pin.identity), pin.version)).fetchone()
+        else:
+            require(pin.version == 1, 'Unsupported candidate/disposition version')
+            row = self.connection.execute(f'SELECT * FROM {table} WHERE id=?', (str(pin.identity),)).fetchone()
+        if row is None:
+            return None
+        value = self.value(row)
+        require(self.pin(value) == pin and value['subject'] == row['subject_id']
+                and value['commit'] == row['commit_id'], 'Memory index/identity binding mismatch')
+        manifest = DependencyRepository(self.connection).get(pin)
+        require(value['manifest'] == manifest.digest and str(manifest.operation) == row['manifest_id'],
+                'Missing Memory capture history')
+        if pin.owner in ('memory', 'memory-candidate'):
+            require(set(value) == {'contract','id','version','subject','commit','scene','manifest','content',
+                    'occurred_at_ms','accepted_at_ms','kind','previous','origin_chain','presentation'}, 'Unknown Memory record shape')
+            require(value['kind'] == 'experience-v1' and type(value['content']) is str and bool(value['content'])
+                    and type(value['accepted_at_ms']) is int and value['accepted_at_ms'] >= 0
+                    and (value['occurred_at_ms'] is None or type(value['occurred_at_ms']) is int)
+                    and value['presentation'] == 'presentation-not-installed', 'Malformed accepted Memory content')
+            require(value['previous'] == (pin.version-1 if pin.version > 1 else None), 'Memory version history broken')
+        else:
+            require(value['status'] == 'retired' and value['candidate'] == row['candidate_id']
+                    and row['sequence'] == 2, 'Disposition is not a Memory/content endorsement')
+        return value
+
+    def head(self, identity):
+        require(type(identity) is protocol.MemoryId, 'Typed MemoryId required')
+        row = self.connection.execute('SELECT * FROM mind_memory_heads WHERE id=?', (identity.encode(),)).fetchone()
+        if row is None:
+            return None
+        pin = OwnerPin('memory', identity.value, row['version'], protocol.CONTRACT, SubjectId.from_database(row['subject_id']))
+        return self.record(pin)
+
+    def candidate(self, identity, subject):
+        require(type(identity) is protocol.CandidateId and type(subject) is SubjectId, 'Typed candidate/Subject required')
+        row = self.connection.execute('SELECT subject_id FROM mind_memory_candidates WHERE id=?', (identity.encode(),)).fetchone()
+        require(row is not None and row[0] == subject.to_database(), 'Foreign/missing candidate')
+        return self.record(OwnerPin('memory-candidate', identity.value, 1, protocol.CANDIDATE, subject))
+
+    def lifecycle(self, identity, subject):
+        self.candidate(identity, subject)
+        rows = self.connection.execute('SELECT * FROM mind_memory_candidate_events WHERE candidate_id=? ORDER BY sequence LIMIT 3',
+                                       (identity.encode(),)).fetchall()
+        require(1 <= len(rows) <= 2, 'Incomplete candidate lifecycle')
+        values = []
+        for n, row in enumerate(rows, 1):
+            value = self.value(row, 16384)
+            require(row['sequence'] == n and row['subject_id'] == subject.to_database()
+                    and value['candidate'] == identity.encode() and value['subject'] == row['subject_id']
+                    and value['commit'] == row['commit_id'] and value['status'] == row['status']
+                    and value['id'] == row['id'], 'Candidate event index mismatch')
+            require(value['status'] == 'pending' if n == 1 else value['status'] in ('adopted','retired'),
+                    'Invalid candidate lifecycle')
+            values.append(value)
+        head = self.connection.execute('SELECT * FROM mind_memory_candidate_heads WHERE id=?', (identity.encode(),)).fetchone()
+        require(head is not None and (head['sequence'],head['subject_id'],head['status']) ==
+                (len(rows),subject.to_database(),values[-1]['status']), 'Corrupt candidate projection')
+        return values[-1]
+
+    def commit_for_scene(self, scene):
+        require(type(scene) is SceneId, 'Typed SceneId required')
+        row = self.connection.execute('SELECT * FROM mind_subjective_commits WHERE scene_id=?', (scene.encode(),)).fetchone()
+        if row is None:
+            for table in ('mind_memory_versions','mind_memory_candidates','mind_memory_candidate_events'):
+                require(self.connection.execute(f"SELECT 1 FROM {table} WHERE json_extract(data_json,'$.scene')=?",
+                                                (scene.encode(),)).fetchone() is None, 'Orphan Memory operation')
+            return None
+        commit = self.value(row, 131072)
+        require(set(commit) == {'contract','id','scene','subject','attempt','fence','snapshot','chain','reservation',
+                'decision','output','scope_pins','manifest','cause','cause_version','result','accepted_at_ms'}
+                and commit['contract'] == protocol.COMMIT and row['decision_id'] is None and commit['decision'] is None
+                and commit['id'] == row['id'] == protocol.identity(scene.encode(), 'commit')
+                and commit['scene'] == row['scene_id'] == scene.encode() and commit['subject'] == row['subject_id'],
+                'Memory Commit header mismatch')
+        protocol.validate_output(commit['output'])
+        require(len(commit['output']['effects']) == 1, 'Accepted Memory Commit has no operation')
+        from .dependency import decode_pin
+        pin = decode_pin(commit['result'])
+        require(type(pin) is OwnerPin and pin.subject.to_database() == commit['subject'], 'Foreign Memory result')
+        record = self.record(pin)
+        require(record is not None and record['commit'] == commit['id'] and record['scene'] == scene.encode()
+                and record['manifest'] == commit['manifest'] and record['accepted_at_ms'] == commit['accepted_at_ms'],
+                'Memory Commit/effect mismatch')
+        op = commit['output']['effects'][0]
+        expected_owner = 'memory-candidate' if op['operation']=='defer' else (
+            'memory-disposition' if op['operation']=='retire-deferred' else 'memory')
+        require(pin.owner == expected_owner, 'Operation/result type mismatch')
+        if pin.owner != 'memory-disposition':
+            require(record['content'] == op['content'] and record['occurred_at_ms'] == op['occurred_at_ms'],
+                    'Accepted content/output mismatch')
+        state = SceneRepository(self.connection).read(scene)
+        snapshot = SceneRepository(self.connection).snapshot(scene)
+        require(state is not None and snapshot is not None and state['capability'] == protocol.CAPABILITY
+                and state['subject'] == commit['subject'] and state['sealed'] == commit['snapshot']
+                and snapshot['chain'] == commit['chain'], 'Memory Commit/Scene mismatch')
+        require(type(commit['fence']) is int and 1 <= commit['fence'] <= MAX_ATTEMPTS
+                and commit['attempt'] == attempt_id(scene.encode(),commit['fence']).encode(), 'Invalid Memory accepting fence')
+        accepted = self.connection.execute("SELECT * FROM mind_scene_events WHERE scene_id=? "
+            "AND json_extract(state_json,'$.attempt')=? AND json_extract(state_json,'$.fence')=? "
+            "AND json_extract(state_json,'$.status')='running' AND json_extract(state_json,'$.sealed')=? LIMIT 1",
+            (scene.encode(),commit['attempt'],commit['fence'],commit['snapshot'])).fetchone()
+        require(accepted is not None, 'Missing Memory accepting Scene history')
+        _, accepted = SceneRepository.event(accepted)
+        attempt = str(accepted['home_attempt']) if accepted['home_turn'] else accepted['attempt']
+        reservation = BudgetRepository(self.connection).read(commit['reservation'])
+        require(reservation is not None and reservation['state']=='settled' and reservation['subject']==commit['subject']
+                and commit['reservation']==issued('reservation',[commit['chain'],attempt])
+                and reservation['binding']['attempt']==attempt and reservation['binding']['epoch']==accepted['epoch']
+                and reservation['binding']['configuration']==accepted['configuration'], 'Missing Memory generation consumption')
+        receipt = CauseRepository(self.connection).bound(CauseReceiptId.parse(commit['cause']))
+        require(receipt.request.target == pin and receipt.request.manifest_digest == commit['manifest']
+                and type(commit['cause_version']) is int and commit['cause_version']==receipt.sequence==1,
+                'Missing Memory Cause acceptance history')
+        if state['home_turn']:
+            from .decision_scope import DecisionScopeRepository, required_scopes
+            require(set(commit['scope_pins']) == set(required_scopes(state['home_turn'])), 'Missing Memory reply scope history')
+            for scope, generation in commit['scope_pins'].items():
+                old = self.connection.execute('SELECT * FROM mind_decision_scope_events WHERE subject_id=? AND scope=? AND generation=?',
+                                             (commit['subject'],scope,generation)).fetchone()
+                require(old is not None and not DecisionScopeRepository.read_row(old)['blocked'], 'Invalid Memory accepted scope')
+        else:
+            require(commit['scope_pins'] == {}, 'Nonchat cannot invent Home reply scopes')
+        if op['operation'] in ('defer','adopt','retire-deferred'):
+            candidate_id = pin.identity if op['operation']=='defer' else uuid.UUID(op['target'])
+            lifecycle = self.lifecycle(protocol.CandidateId(candidate_id), pin.subject)
+            sequence = 1 if op['operation']=='defer' else 2
+            event = self.connection.execute('SELECT * FROM mind_memory_candidate_events WHERE candidate_id=? AND sequence=?',
+                                           (str(candidate_id),sequence)).fetchone()
+            require(event is not None and event['commit_id']==commit['id'], 'Missing atomic candidate lifecycle')
+            if op['operation']=='adopt':
+                require(self.value(event)['memory'] == commit['result'], 'Candidate adoption result mismatch')
+        return commit
+
+    def record_use(self, execution, commit, messages):
+        require(self.connection.in_transaction, 'Memory use requires final accepting transaction')
+        value = dict(contract='memory-operation-use-v1',scene=execution.permit.scene.encode(),commit=commit['id'],
+            subject=commit['subject'],result=commit['result'],basis=commit['output']['reply_basis'],
+            attempt=execution.permit.attempt.encode(),fence=execution.permit.fence,
+            reply_digest=digest(commit['output']['reply']),messages=[m.id for m in messages],
+            turn=execution.home.id if execution.home else None)
+        self.connection.execute('INSERT INTO mind_memory_uses VALUES(?,?,?,?,?)',
+            (value['scene'],value['commit'],value['turn'],canonical(value),digest(value)))
+
+    def read_use(self, row):
+        from ..turn_service import _normalize_provider_output
+        value = self.value(row,16384)
+        require(set(value)=={'contract','scene','commit','subject','result','basis','attempt','fence','reply_digest','messages','turn'}
+                and value['contract']=='memory-operation-use-v1' and value['scene']==row['scene_id']
+                and value['commit']==row['commit_id'] and value['turn']==row['turn_id'], 'Memory use binding mismatch')
+        commit = self.commit_for_scene(SceneId(uuid.UUID(value['scene'])))
+        require(commit is not None and value['commit']==commit['id'] and value['subject']==commit['subject']
+                and canonical(value['result'])==canonical(commit['result']) and value['basis']==commit['output']['reply_basis']
+                and value['basis'] in ('memory','operation') and value['reply_digest']==digest(commit['output']['reply']),
+                'Memory use does not match accepted operation')
+        event = self.connection.execute("SELECT * FROM mind_scene_events WHERE scene_id=? "
+            "AND json_extract(state_json,'$.attempt')=? AND json_extract(state_json,'$.fence')=? "
+            "AND json_extract(state_json,'$.status')='completed' LIMIT 1",
+            (value['scene'],value['attempt'],value['fence'])).fetchone()
+        require(event is not None, 'Missing completed Memory use Scene')
+        _, state = SceneRepository.event(event)
+        require(type(value['fence']) is int and state['home_turn']==value['turn'], 'Memory use/Scene mismatch')
+        if value['turn']:
+            home = self.connection.execute('SELECT status,attempt_no FROM turns WHERE id=?',(value['turn'],)).fetchone()
+            require(home is not None and tuple(home)==('completed',state['home_attempt']), 'Missing Memory Home use')
+            rows = self.connection.execute("SELECT * FROM messages WHERE turn_id=? AND role='silas' ORDER BY created_at_ms,id", (value['turn'],)).fetchall()
+            expected = _normalize_provider_output(commit['output']['reply'])
+            require([r['id'] for r in rows]==value['messages'] and len(rows)==len(expected), 'Missing actual Memory reply sink')
+            import json
+            for actual, accepted in zip(rows,expected):
+                recalled = actual['recalled_at_ms'] is not None
+                require((actual['status']=='recalled')==recalled, 'Corrupt recalled Memory reply')
+                content = actual['original_content'] if recalled else actual['content']
+                require(content==accepted.content and actual['type']==accepted.type
+                        and canonical(json.loads(actual['metadata_json']))==canonical(accepted.metadata), 'Changed Memory reply history')
+        else:
+            require(value['messages']==[], 'Nonchat cannot fabricate Home message use')
+        return value
+
+    def audit_recovery_state(self):
+        subject = SubjectIdentityRepository(self.connection).resolve_silas().id
+        counts = []
+        for table, owner, contract in (('mind_memory_versions','memory',protocol.CONTRACT),
+                                       ('mind_memory_candidates','memory-candidate',protocol.CANDIDATE)):
+            count = 0
+            for row in self.connection.execute(f'SELECT * FROM {table} ORDER BY id'):
+                pin = OwnerPin(owner,uuid.UUID(row['id']),row['version'] if owner=='memory' else 1,contract,subject)
+                value = self.record(pin)
+                commit = self.commit_for_scene(SceneId(uuid.UUID(value['scene'])))
+                require(commit is not None and commit['id']==value['commit'], 'Orphan Memory effect')
+                count += 1
+            counts.append(count)
+        heads = 0
+        for row in self.connection.execute('SELECT * FROM mind_memory_heads ORDER BY id'):
+            require(row['subject_id']==subject.to_database(), 'Foreign Memory head')
+            value = self.head(protocol.MemoryId(uuid.UUID(row['id'])))
+            versions = [r[0] for r in self.connection.execute('SELECT version FROM mind_memory_versions WHERE id=? ORDER BY version', (row['id'],))]
+            require(versions == list(range(1,value['version']+1)), 'Incomplete Memory version sequence')
+            heads += 1
+        require(heads == self.connection.execute('SELECT COUNT(DISTINCT id) FROM mind_memory_versions').fetchone()[0], 'Missing Memory projection')
+        events = 0
+        for row in self.connection.execute('SELECT id FROM mind_memory_candidates ORDER BY id'):
+            terminal = self.lifecycle(protocol.CandidateId(uuid.UUID(row[0])),subject)
+            if terminal['status'] != 'pending':
+                self.commit_for_scene(SceneId(uuid.UUID(terminal['scene'])))
+            events += 1 if terminal['status']=='pending' else 2
+        require(events == self.connection.execute('SELECT COUNT(*) FROM mind_memory_candidate_events').fetchone()[0], 'Orphan candidate event')
+        require(counts[1] == self.connection.execute('SELECT COUNT(*) FROM mind_memory_candidate_heads').fetchone()[0], 'Orphan candidate head')
+        uses = 0
+        for row in self.connection.execute('SELECT * FROM mind_memory_uses ORDER BY scene_id'):
+            self.read_use(row)
+            uses += 1
+        for row in self.connection.execute("SELECT scene_id FROM mind_subjective_commits WHERE decision_id IS NULL"):
+            commit = self.commit_for_scene(SceneId(uuid.UUID(row[0])))
+            state = SceneRepository(self.connection).read(SceneId(uuid.UUID(row[0])))
+            if state['status']=='completed' and commit['output']['reply_basis']!='independent':
+                require(self.connection.execute('SELECT 1 FROM mind_memory_uses WHERE scene_id=?',(row[0],)).fetchone() is not None,
+                        'Completed dependent result lacks actual use linkage')
+        return counts[0], heads, counts[1], events, counts[1], uses

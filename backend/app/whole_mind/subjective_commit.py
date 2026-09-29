@@ -143,6 +143,9 @@ class DecisionRepository:
                     (scene.encode(),)).fetchone() is None, "Orphan Decision")
             return None
         row, v = result
+        if v.get('contract') == 'memory-commit-v1':
+            from .memory_repository import MemoryRepository
+            return MemoryRepository(self.connection).commit_for_scene(scene)
         require(set(v) == {"contract", "id", "scene", "subject", "attempt", "fence", "snapshot", "chain",
                 "reservation", "decision", "output", "scope_pins", "manifest", "cause", "cause_version"}
                 and v["contract"] == (ACTION_COMMIT if capability_for_output(v["output"]) == ACTION_CAPABILITY else "subjective-commit-v1")
@@ -221,11 +224,12 @@ class DecisionRepository:
             (execution.home.id, commit["decision"], canonical(value), digest(value)))
 
     def audit_recovery_state(self):
-        commits = decisions = uses = 0
+        commits = decisions = uses = memory_commits = 0
         subject = SubjectIdentityRepository(self.connection).resolve_silas().id.to_database()
         for row in self.connection.execute("SELECT scene_id FROM mind_subjective_commits ORDER BY id"):
             commit = self.commit_for_scene(SceneId(uuid.UUID(row[0])))
             require(commit["subject"] == subject, "Foreign committed Subject")
+            memory_commits += int(commit['contract'] == 'memory-commit-v1')
             for scope, generation in commit["scope_pins"].items():
                 old = self.connection.execute("SELECT * FROM mind_decision_scope_events WHERE subject_id=? AND scope=? AND generation=?",
                     (subject, scope, generation)).fetchone()
@@ -233,7 +237,7 @@ class DecisionRepository:
             commits += 1
         for row in self.connection.execute("SELECT id FROM mind_decisions ORDER BY id"):
             self.read(DecisionId(uuid.UUID(row[0]))); decisions += 1
-        require(commits == decisions, "Orphan subjective owner effect")
+        require(commits == decisions + memory_commits, "Orphan subjective owner effect")
         for row in self.connection.execute("SELECT * FROM mind_decision_uses ORDER BY turn_id"):
             d = self.read(DecisionId(uuid.UUID(row["decision_id"]))); c = self.commit_for_scene(SceneId(uuid.UUID(d["scene"])))
             self._use_record(row, c)

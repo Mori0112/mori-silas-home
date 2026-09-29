@@ -91,17 +91,19 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1"),"Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1"),"Unknown recovery capability")
     action_capability = state["capability"] == "controlled-action-v1"
-    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1")
+    memory_capability = state['capability'] == 'controlled-memory-v1'
+    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1","controlled-memory-v1")
     committed = None
     delivery = None
     if subjective:
         from .subjective_commit import DecisionRepository
         committed = DecisionRepository(connection).commit_for_scene(identity)
         # Mandatory real readers come from this capability, never caller omission.
-        for name in ("subjective_commit", "decision"):
-            ref = (committed["id" if name=="subjective_commit" else "decision"],) if committed else ()
+        for name in (("subjective_commit", "memory_operation") if memory_capability else ("subjective_commit", "decision")):
+            ref = ((committed['result']['identity'],) if name=='memory_operation' else
+                   (committed["id" if name=="subjective_commit" else "decision"],)) if committed else ()
             observations.append(EffectReadback(name,"subjective-readback-v1",state["id"],True,
                 "present" if committed else "verified_absent",ref))
     # This exact capability has no domain/effect writer, enforced at claim and
