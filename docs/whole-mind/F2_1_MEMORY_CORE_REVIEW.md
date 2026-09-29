@@ -169,3 +169,41 @@ claimed closed yet. Related legacy regressions and one frozen full backend are
 still pending. No frontend tests planned: no frontend/public Home protocol change.
 Old F1 889/889 and other historical totals are not F2-1 results. Final delivery
 must append exact results, findings/remediation and final-vs-tested differences.
+
+## Independent pre-review and narrow remediation
+
+The preceding paragraph records the pre-review start, not its final verdict.
+Russell reviewed `8bab7d0` (observed `432177a` was docs-only). Static findings:
+
+- P2-1: candidate lifecycle accepted unknown schema/version and unchecked event
+  fields when digest/indexes were self-consistent. Fixed by closed per-state shape,
+  exact deterministic IDs, version/types, canonical Commit/operation/result/time
+  and disposal manifest binding, without recursive Commit/lifecycle readback.
+- P2-2: absent Commit foreground checks scanned all Memory JSON by Scene. Fixed
+  by exact deterministic Commit ID probes through existing UNIQUE indexes. Full
+  history audit still visits all records independently; exact orphans still fail.
+  No new index/migration or increased work ceiling.
+
+Author reproduced both at clean `432177a97376044f3519d895f887e61fcdceea45` using
+`prereview-findings-red.log`: two tests, eight failed assertions (seven malformed
+pending fields plus growing query work). Probe SHA-256
+`9307dc373d37a27321c152dc1cc7b0d378d63cc3448c1310972ef3d8abcd3076`.
+For ten missing-Commit lookups, SQLite VM work grew from 350 to 5460 with only
+64 unrelated real-owner deferred histories. No fabricated successful rows.
+
+Fix/test commit `1005325b6202f86e68ab8c3f06a7f7a137ca5137`:
+`prereview-fixes-targeted.log` **33/33**, 80.764 seconds, no skips. All new Memory
+modules included; pending/adopted/retired corruption negatives, exact orphan
+rejection, real dual-entry process exits, maximum shape/capacity and age restore.
+The same missing-Commit witness now costs 370/370 steps (empty/64 histories).
+Original red probe/log retained; final regression source in
+`backend/tests/test_memory_review_findings.py` extends it with terminal/orphan cases.
+
+`b2-legacy-regression.log` at `432177a` was intentionally stopped while the CR-R1
+large-history fixture was still constructing, to fix the confirmed review issues
+before freezing. It is **partial / not a passing suite** (exit 1), not a test
+failure verdict and not a claimed regression total. Completed lines are preserved;
+no source changed while that process ran. The subsequent single full backend must
+cover these old paths; do not add partial counts to another run.
+
+Limited read-only re-review of the two fixes is pending; frozen full backend NOT RUN.
