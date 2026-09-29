@@ -35,6 +35,20 @@ class MemoryExecution(SceneExecution):
         coordinator = MemoryCoordinator(self)
         self.gate = DependencyGate(self.connection,owners={'scene':self.owner,**coordinator.owners},cause_gate=CauseReceiptGate())
 
+    def accepting(self, action):
+        if not super().accepting(action):
+            return False
+        if action in ('admit','cancel'):
+            return True
+        snapshot = self.repo.snapshot(self.permit.scene)
+        from .dependency import decode_pin
+        # A current source slice requires its own Cause gate, not just the
+        # structural transitive dependency walk. Historical review is separate.
+        for item in snapshot['owner_inputs']:
+            if not MemoryCoordinator(self).current_input(decode_pin(item['pin'])):
+                return False
+        return True
+
     def seal(self, chain, messages, evidence):
         old = self.repo.snapshot(self.permit.scene)
         if old is not None:

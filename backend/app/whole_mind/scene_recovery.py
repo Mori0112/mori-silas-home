@@ -100,6 +100,10 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     if subjective:
         from .subjective_commit import DecisionRepository
         committed = DecisionRepository(connection).commit_for_scene(identity)
+        if memory_capability and committed and state['status']=='completed' and committed['output']['reply_basis']!='independent':
+            from .memory_repository import MemoryRepository
+            MemoryRepository(connection).read_use(connection.execute('SELECT * FROM mind_memory_uses WHERE scene_id=?',
+                                                                    (state['id'],)).fetchone())
         # Mandatory real readers come from this capability, never caller omission.
         for name in (("subjective_commit", "memory_operation") if memory_capability else ("subjective_commit", "decision")):
             ref = ((committed['result']['identity'],) if name=='memory_operation' else

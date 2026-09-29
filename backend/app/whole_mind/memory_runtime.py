@@ -72,13 +72,8 @@ class MemoryDependencyOwner:
         if pin.owner == 'memory':
             head = self.c.repository.head(protocol.MemoryId(pin.identity))
             current = head is not None and head['version'] == pin.version
-        commit_row = connection.execute('SELECT data_json FROM mind_subjective_commits WHERE id=?', (value['commit'],)).fetchone()
-        if commit_row is not None:
-            from .scene import decode
-            accepted = decode(commit_row[0],131072)
-            receipt = CauseRepository(connection).bound(CauseReceiptId.parse(accepted['cause']))
-            current = current and not CauseRepository(connection).revoked(receipt.request,receipt.roots,receipt.id)
-        else:
+        commit_row = connection.execute('SELECT id FROM mind_subjective_commits WHERE id=?', (value['commit'],)).fetchone()
+        if commit_row is None:
             require(self.c.pin==pin and value['commit']==str(self.c.operation) and connection.in_transaction,
                     'Memory effect has no canonical Commit')
         return OwnerHeader(pin,value['manifest'],current)
@@ -120,9 +115,12 @@ class MemoryCoordinator:
             ('memory-disposition',protocol.DISPOSITION))}
         self.gate = DependencyGate(self.connection,owners=self.owners,cause_gate=CauseReceiptGate())
         self.saved = self.pin = self.manifest = self.output = None
+        self.read_pin = None
 
     def valid(self):
         e = self.execution
+        if self.read_pin is not None:
+            return self.composition.permits(e,'read-current',str(self.read_pin.identity))
         if self.output is None or not self.output['effects']:
             return False
         effect = self.output['effects'][0]
@@ -270,6 +268,16 @@ class MemoryCoordinator:
         if not self.valid():
             return False
         return self.gate._use_in_transaction(self.operation,self.pin,preflight=True).allowed
+
+    def current_input(self, pin):
+        require(self.connection.in_transaction and pin.subject==self.execution.access.subject,
+                'Current Memory input requires final same-Subject transaction')
+        value = self.repository.record(pin)
+        require(value is not None, 'Missing current Memory input')
+        from .scene import SceneId
+        self.saved = self.repository.commit_for_scene(SceneId(uuid.UUID(value['scene'])))
+        self.read_pin = self.pin = pin
+        return self.gate._use_in_transaction(self.operation,pin,preflight=True).allowed
 
 
 def accept_output(execution, output):

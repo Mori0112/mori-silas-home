@@ -201,6 +201,12 @@ class _SceneDependencyOwner:
         e = self.execution
         require(connection is e.connection, "Foreign Scene capture connection")
         e.repo.check(e.access,e.permit)
+        if self.candidate and self.candidate.get('contract') == 'memory-scene-input-v1':
+            from .memory_runtime import MemoryCoordinator
+            from .dependency import decode_pin
+            for item in self.candidate['owner_inputs']:
+                require(MemoryCoordinator(e).current_input(decode_pin(item['pin'])),
+                        'Memory input Cause/current-use authority refused before seal')
         if self.candidate:
             for member in self.candidate["messages"]:
                 current=connection.execute("SELECT * FROM messages WHERE id=?",(member["id"],)).fetchone()

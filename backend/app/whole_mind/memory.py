@@ -86,6 +86,8 @@ def validate_output(value):
     require(op == 'revise' or not excluded, 'Only revision excludes previous premises')
     require(value['reply_basis'] != 'memory' or op in ('create', 'adopt', 'revise'),
             'Candidate operation cannot claim an accepted Memory')
+    require(op not in ('defer','retire-deferred') or value['reply_basis']=='operation',
+            'Candidate persistence/disposal acknowledgment requires operation result')
     # Explicit persistence confirmations are typed as operation-dependent.
     # Independent replies are ordinary, not storage acknowledgements; no NLP
     # classifier or reply rewriting is introduced by this controlled protocol.
