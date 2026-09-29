@@ -211,7 +211,7 @@ class MemoryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         app = self.app(value)
         tick = [1000]; self.budget.clock = lambda:tick[0]
         async with app.router.lifespan_context(app):
-            for n in range(8):
+            for n in range(16):
                 tick[0] += 1001
                 _, response = await self.send(app,self.body('独立来源🙂'+str(n)))
                 self.assertEqual(response['data']['turn']['status'],'completed',response)
