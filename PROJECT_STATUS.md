@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-28
-> 当前施工：F1-4–F1-8 已经 PR #32–#38 合入。F1-9 Composition Acceptance 一包 B1/B2 本地实现/验证交回，NOT APPROVED / 待外部终审；不宣称 F1 COMPLETE。production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；未开始 F2。
+> 最后更新：2026-09-30
+> 当前施工：F1-9 已经 PR #39 合入 main `06227f019c6e485409715b40a19f8f3327a26ff2`，F1 有限工程 COMPLETE。F2-1 Memory Core 阶段 B 一包 B1/B2 获准、本地施工验证中，NOT APPROVED / 待外部终审。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；不开始后续 F2 包。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,11 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F1。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-1。
 
 ## 现在在哪
+
+2026-09-30 F2-1 B：独立工位保留原 F1 施工材料。从固定 main 实施 Home-native Memory/Candidate owner、原 canonical Commit 的闭合 Memory 版本、当场与延后 typed continuation 两条入口、0016/v9 恢复；不造 Decision、不提高预算、不放宽生产门禁。非空 0015 真实 Commit/Decision/Action 历史升级门槛先通过，再扩大接线；当前定向证据、失败及修补版本见 [F2_1_MEMORY_CORE_REVIEW.md](docs/whole-mind/F2_1_MEMORY_CORE_REVIEW.md)。一次独立预审与冻结全后端尚待完成，不宣称实现验收通过。下方 F1 各版本“待终审/未开始 F2/尚未合并”均是当时记录，不覆盖当前合并状态，也不将其旧测试总数算作本包结果。
 
 2026-09-28 F1-9-R1 限定修补交回：在已审 `938f68949cffed0f07c7b7084b6aa9181e64fa5e`、原受支持环境与完整迁移临时 Home 中真实复现：16×100 ASCII 的内部来源材料 10721 bytes，而实际 wire 3854 + 输出预留 1000 = 4854 ≤ 原 10000 限额，却被读取 byte bound 拒绝。只将瞬时读取工程上限对齐既有 Scene Snapshot 上限，最终派发预算及全部来源/类型/权限绑定不变；未提高预算、删来源或跳过门禁。运行/测试提交 `76c95bab771b529cee7086de2a560cd25a92bbdc`：相关定向 **73/73**、原包未改见证 **2/2**（与定向见证重叠，不当作 75 个不同测试），含真实最大输入加密恢复；一次限定只读复核无剩余 blocker/high/medium。首次定向命令模块拼写错误的 65 pass + 1 import error 与原红测完整保留。下条原 **889/889 @ 8c8ada99** 和“其后仅文档”仅指原交回历史，不适用于本次 runtime 修补；没有重跑或冒称修后全量。当前 **NOT APPROVED / 待外部限定终审**；production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；未 push/PR/merge，未开始 F2。
 

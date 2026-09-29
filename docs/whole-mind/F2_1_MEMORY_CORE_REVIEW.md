@@ -19,7 +19,7 @@ Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No later F2 package.
 Remote main and fetched commit/tree match the approval. The approved plan's
 fingerprint was checked. No runtime/contract/donor redesign is being performed.
 
-## B1 migration compatibility gate (not yet passed)
+## B1 initial gate record (historical, before first test)
 
 The initial candidate 0016 only rebuilds the canonical Commit header. It keeps
 the six existing columns, old IDs/JSON/digests, nullable Decision only for the
@@ -44,5 +44,128 @@ used for testing. The existing supported runner was then read from the prior
 technical record and successfully verified. This was environment discovery,
 not a failed Home test. Only synthetic temporary Home/provider databases.
 
-Full B1/B2, W1–W10, independent pre-review and final backend run remain NOT RUN.
-No claim of Memory implementation completion or production eligibility.
+At the initial commit these checks were NOT RUN. That historical statement is
+superseded only by the explicit results below, not rewritten as initially green.
+
+## Implemented boundary (2026-09-30, before independent pre-review)
+
+One package B1/B2; no parallel Commit authority, new service, provider, donor
+code, automatic curation or public Memory endpoint. `experience-v1` is one
+controlled supported shape, not a permanent taxonomy. Empty emotion/significance
+is not synthesized and unknown event time stays null. All authorization callbacks
+are installed by trusted local composition, never JSON role/owner declarations.
+
+| Record / port | Authority and boundary |
+| --- | --- |
+| `mind_subjective_commits`, `memory-commit-v1` | Same canonical header/Scene uniqueness. Old Decision/Action contracts still require actual Decision; Memory has null Decision and exactly one closed operation. |
+| `mind_memory_versions` + heads | Immutable MemoryId/version, explicit content, accepted time distinct from optional occurrence time, manifest/Cause/Commit/Scene/root binding. Head is a verified projection. |
+| `mind_memory_candidates` + events/heads | Only explicit defer persists. Pending → adopted or retired, one terminal event. Payload survives both. `memory-disposition` names the approved retirement event, not a new content/domain fact. |
+| `mind_memory_uses` | Exact Commit/result → final Home reply IDs or typed nonchat accepted result; not an extra Memory interpretation. |
+| `MemoryComposition` / `MemoryIngress.run` | Current app-owned exact operation authority, current mode/epoch/Subject/fence, no public API or Wake. `list_pending` is scoped ID pagination, not content Recall. |
+| `MemoryInputReader` | Closed `memory-scene-input-v1` target/history plus current accepted Evidence/owner slices. Exact issuer-held scope/slots and frozen material are bound to actual adapter wire. Old Recall/read protocols stay unchanged. |
+
+Transitions: create/adopt → Memory v1; revise → same MemoryId next version;
+defer → pending candidate (not Memory); retire → historical terminal lifecycle
+(not endorsement). One output has zero or one operation. `reply_basis=memory`
+requires actual Memory/version. Defer/retire require `operation` result binding;
+they cannot fall back to an independent success confirmation. A genuinely
+independent ordinary create reply can survive a known atomic owner refusal.
+No natural-language classifier or generic response DSL is introduced.
+
+Actual paths:
+
+1. Existing Home create/retry → Scene/accepted batch → original Budget dispatcher
+   → controlled-memory output → Memory owner + dependency manifest + Cause receipt
+   + canonical Commit in one short transaction → current final Home acceptance,
+   exact use link and Scene finish in one transaction. Ordinary Off remains the
+   original provider path; no new public Home schema or frontend change.
+2. Explicit installed `MemoryContinuation` → exact target/operation authorization
+   → nonchat Scene (no fabricated turn/message/Evidence) → immutable snapshot →
+   same-capability child of recorded original root → same metered dispatcher →
+   canonical acceptance → typed result/use + finish. Retry identity is stable;
+   completed replay is history acknowledgement, not a current-use grant. Changed
+   replay premises are rejected before acknowledging old history.
+
+Current gate, historical audit and historical review target are separate. Adopt
+must actually retain the candidate premise and pass its current dependency/Cause
+qualification. Invalid A can be explicitly excluded while valid B rebuilds M/v2;
+M/v1, pins, restrictions and receipt lineage survive. Retirement uses valid current
+input B plus exact historical disposal target; the invalid candidate is not a
+current premise. No global dependency/Cause rule is relaxed.
+
+Engineering bounds: 64 KiB canonical Memory record/output, 128 pending per Subject,
+64-ID page with progressing cursor, at most 32 source pins/16 Evidence messages,
+existing 1 MiB Scene input engineering limit and existing bounded dependency walk.
+These are controlled implementation supports, not psychological capacity or
+retention policy. Existing Budget canonical UTF-8 wire bytes/output reservation,
+root/pools/unknown accounting remain authoritative; no token/price claim. Internal
+provenance is not charged as a different undefined unit, nor stripped to fit.
+
+## Migration, recovery and trust
+
+The B1 compatibility gate passed **before Memory writers were added**: real Home
+owners constructed Decision-only and Action histories in a full byte-preserved
+0015 file DB; actual migrator ran 0016. Original header IDs/JSON/digests and all
+dependent rows/indexes/triggers survive. Deliberate failure after full DDL restores
+the old schema, rows and schema_migrations atomically. foreign_keys stays ON;
+no global connection changes/sqlite_master writes. Fresh/repeat/checksum/LF new
+checkout and closed-contract/REPLACE/update/delete/hidden-key negatives included.
+Only new unpublished 0016 evolved within this branch; no registered production
+checksum was rewritten. 0001–0015 and six F0 contracts remain byte-identical.
+
+Recovery manifest/set v9 includes six exact Memory counts/classes and independent
+Memory owner readback, Commit/Scene mandatory readers, schema attestation. A v8
+manifest is not filled with synthetic zero fields: use its pinned v8 runtime for
+restore/readback, then explicit forward migration to 0016 before v9 operation.
+Normal same-DB restart retains Scene/Commit/root and never resends unknown.
+Old-backup restore remains Budget quarantine; successful owner audit grants no
+dispatch/query permission. Existing local age encryption only, no D-1C device drill.
+
+Trusted local installation controls mode/configuration, scope/continuation grants,
+clocks and controlled adapters; ordinary caller values confer none of these.
+Independent ordinary reply classification is a closed typed adapter contract,
+not proof about arbitrary natural language. Review/Memory history retained here
+does not grant presentation, search, automatic future surfacing or domain writes.
+Unknown/result-missing generation remains blocked instead of invented adoption;
+no daily Mori unlock/product UI was added. Production installation remains blocked.
+
+## W1–W10 evidence map
+
+| Group | Actual witnesses (all synthetic full-migration Home DBs) |
+| --- | --- |
+| W1 | `test_memory_core`: real Home create/empty effects via revision seed, ordinary fragment/null time, actual Commit with zero Decisions. |
+| W2 | `test_memory_core`, `test_memory_boundaries`, `test_memory_revision`: real defer/adopt/retire, chat/nonchat competition, no fake Evidence, current target authorization, original root child. |
+| W3 | `test_memory_boundaries`: independent connections same candidate, exact Subject, missing reader, changed replay, unissued slot/bool fence; `test_memory_process`: actual replacement processes. |
+| W4 | Final accept and post-Commit reply source withdrawal; candidate receipt revocation before dispatch; old source pins preserved (`test_memory_boundaries`). |
+| W5 | `test_memory_revision`: invalid A → restricted v1 → same-ID v2/B excluding A; invalid candidate adopt refused, precise lawful retire succeeds. |
+| W6 | Exact material mutation and forged slot/grant deny; 16 individually small inputs exceed unchanged aggregate budget, zero continuation dispatch; real unicode/emoji/escapes retained. |
+| W7 | Atomic failure, independent vs Memory/operation-dependent replies, failed retire leaves pending and cannot confirm; `mind_memory_uses` audits actual sink including old reply history. |
+| W8 | Real os._exit in 10 Home phases plus 6 typed-continuation phases; same Scene/child, no half adoption, no unknown refund/blind retry, accepted Commit resumes without regeneration. |
+| W9 | `test_memory_migration`, `test_memory_recovery`: nonempty old owners, rollback, checksum/LF, guards/corruption, 65536-byte record, 128 pending + overflow + retire/reuse, all-page age restore. |
+| W10 | `test_memory_modes` reuses actual W4 barrier with Memory capability: Off/Shadow/blocked after handoff rejects late writes and retains holds. Normal restart and old backup separately covered. Full affected F1 regression still pending below. |
+
+## Versioned raw evidence (not additive totals)
+
+Every log carries full tested HEAD, exact runner/command, UTC start/end, exit and
+start/end clean status. Logs are ignored outputs and exported explicitly, not Git.
+
+| SHA | Log | Actual result |
+| --- | --- | --- |
+| `44506655b638f780be735810b019e877ad25e4ac` | b1-migration-first | 1/1 |
+| `9872b154ad087fb078ab681f662c2715ff82dfc9` | b1-migration-gate | 2/2 compatibility gate |
+| `daea855d7d2f2a0218b390d3da739f8cb2f6bcf1` | b1-home-first | 18/18 Memory + old Commit/Action |
+| `98dd81d75139b5ba8e8fbed9884cad719e13f03f` | b2-continuation-first | 6/6 |
+| `6b3e1ebb457e9c69b5d892268ae6252a84127e4a` | b2-revision-first | 6 run / 5 pass / 1 error: revision Cause scope needed previous receipt |
+| `d464991b837706f904454e89902a3a059d0007a6` | b2-revision-confirmed | 6/6; stable Cause scope history retained, audit uses receipt state-version not scope sequence |
+| `4271072aa37825ce0445e29a6e8777ee1d3bd9a8` | b2-recovery-first | 11/11, original 65-candidate page witness and age restore |
+| `50202416201317ea8819143bfdc4adf94b1848bd` | b2-boundaries-first | 8/8 |
+| `4663876e928228a19bb2ec900abf7515f664b7be` | b2-max-continuation-modes | 28 run / 26 pass / 1 fail / 1 error; old table-set fixture omitted new tables; max-output fixture correctly hit background budget. Both real process suites and 6 mode cases passed. |
+| `b570948d5f239157ea6edc0d810b4271efd3ea31` | b2-max-confirmed | 20/20; table list corrected, after max test output reservation tightened to 1000, no pool raised/cleared. Real 128-capacity and age restore. |
+| `80b7fdbe0e5b5383e74d4576661eb9e1a2fa2bed` | b2-final-boundaries | 19 run / 18 pass / 1 fail: eight slices actually fit; negative fixture did not cross ceiling. |
+| `8bab7d040efe2c299fca95c55e57fe9d5ab6b146` | b2-final-boundaries-confirmed | 19/19; sixteen slices actually cross unchanged ceiling; no provenance deletion/budget increase. |
+
+One independent read-only pre-review is in progress at `8bab7d0`; no findings
+claimed closed yet. Related legacy regressions and one frozen full backend are
+still pending. No frontend tests planned: no frontend/public Home protocol change.
+Old F1 889/889 and other historical totals are not F2-1 results. Final delivery
+must append exact results, findings/remediation and final-vs-tested differences.
