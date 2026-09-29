@@ -36,8 +36,11 @@ class MemoryPreReviewTests(unittest.IsolatedAsyncioTestCase):
                 self.c.execute('SAVEPOINT corrupt_case')
                 try:
                     value = dict(original); value[field]=replacement
+                    guard = self.c.execute("SELECT sql FROM sqlite_schema WHERE name='mind_memory_candidate_events_no_update'").fetchone()[0]
                     self.c.execute('DROP TRIGGER mind_memory_candidate_events_no_update')
                     self.c.execute('UPDATE mind_memory_candidate_events SET data_json=?,digest=?',(canonical(value),digest(value)))
+                    self.c.execute(guard)
+                    self.assertEqual(self.c.execute("SELECT sql FROM sqlite_schema WHERE name='mind_memory_candidate_events_no_update'").fetchone()[0],guard)
                     # Digest and schema remain coherent: this probes owner
                     # semantic readback, not a checksum-only corruption test.
                     with self.assertRaises((SceneError,KeyError,ValueError)):
@@ -85,8 +88,11 @@ class MemoryPreReviewTests(unittest.IsolatedAsyncioTestCase):
                 self.c.execute('SAVEPOINT corrupt_case')
                 try:
                     value = dict(original); value[field]=replacement
+                    guard = self.c.execute("SELECT sql FROM sqlite_schema WHERE name='mind_memory_candidate_events_no_update'").fetchone()[0]
                     self.c.execute('DROP TRIGGER mind_memory_candidate_events_no_update')
                     self.c.execute('UPDATE mind_memory_candidate_events SET data_json=?,digest=? WHERE sequence=2',(canonical(value),digest(value)))
+                    self.c.execute(guard)
+                    self.assertEqual(self.c.execute("SELECT sql FROM sqlite_schema WHERE name='mind_memory_candidate_events_no_update'").fetchone()[0],guard)
                     with self.assertRaises((SceneError,KeyError,ValueError)): repo.audit_recovery_state()
                 finally:
                     self.c.execute('ROLLBACK TO corrupt_case'); self.c.execute('RELEASE corrupt_case')
@@ -130,4 +136,3 @@ class MemoryPreReviewTests(unittest.IsolatedAsyncioTestCase):
 
 
 if __name__=='__main__': unittest.main(verbosity=2)
-
