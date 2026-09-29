@@ -20,6 +20,9 @@ from app.whole_mind.scene_repository import SceneRepository
 from app.whole_mind.cause_admission import CauseAdmission
 from app.whole_mind.cause_repository import CauseRepository
 from app.whole_mind.cause_receipt import CauseReceiptId, CauseRevocation, RevocationKind
+from app.whole_mind.raw_evidence import RawEvidenceId
+from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+from app.whole_mind.source_lineage import EvidenceVersionPin
 from tests import test_memory_core as fixture
 from tests import test_subjective_freshness as freshness
 from tests.cause_test_support import ControlledCauseAuthority
@@ -177,3 +180,69 @@ class MemoryBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError): app.state.whole_mind_memory_ingress.list_pending()
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],0)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_candidates').fetchone()[0],0)
+
+    async def test_unissued_slot_and_changed_history_replay_are_not_read_authority(self):
+        app = self.app(fixture.output('defer','operation'))
+        async with app.router.lifespan_context(app):
+            proposal = await self.deferred(app)
+            read = MemoryInputReader.read
+            def forged(reader,grant,slots,**kwargs):
+                for permission,items,operation in (
+                    (replace(grant,fence=True),slots,'exact_memory_input_read'),
+                    (grant,(replace(slots[0],material='changed'),),'exact_memory_input_read'),
+                    (grant,slots,'recall')):
+                    with self.assertRaises(SceneError): read(reader,permission,items,operation=operation)
+                return read(reader,grant,slots,**kwargs)
+            with patch.object(MemoryInputReader,'read',forged):
+                result = await asyncio.to_thread(app.state.whole_mind_memory_ingress.run,proposal)
+            self.assertEqual(result['phase'],'accepted')
+            evidence = RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(
+                self.c.execute('SELECT id FROM mind_raw_evidence').fetchone()[0]))
+            changed = replace(proposal,sources=proposal.sources+(EvidenceVersionPin.of(evidence),))
+            self.memory.continuation_authority = lambda c,r:True
+            before = self.counts()
+            with self.assertRaises(SceneError):
+                await asyncio.to_thread(app.state.whole_mind_memory_ingress.run,changed)
+            self.assertEqual(before,self.counts())
+
+    async def test_aggregate_owner_material_exceeds_original_budget_without_dispatch(self):
+        value = fixture.output('defer','operation')
+        value['effects'][0]['content'] = '雨🙂\\"'*6
+        app = self.app(value)
+        tick = [1000]; self.budget.clock = lambda:tick[0]
+        async with app.router.lifespan_context(app):
+            for n in range(8):
+                tick[0] += 1001
+                _, response = await self.send(app,self.body('独立来源🙂'+str(n)))
+                self.assertEqual(response['data']['turn']['status'],'completed',response)
+            pins, cursor = app.state.whole_mind_memory_ingress.list_pending()
+            self.assertIsNone(cursor)
+            proposal = MemoryContinuation(SUBJECT,pins[0],'adopt',pins)
+            self.memory.continuation_authority = lambda c,r:r==proposal
+            value = fixture.output('adopt'); value['effects'][0].update(target=str(pins[0].identity),expected=1)
+            self.adapter.output = wire_canonical(value).encode()
+            calls = self.adapter.calls
+            reservations = self.c.execute("SELECT COUNT(*) FROM mind_budget_heads WHERE json_extract(data_json,'$.kind')='reservation'").fetchone()[0]
+            with self.assertRaisesRegex(ValueError,'Aggregate request limit|Budget exhausted'):
+                await asyncio.to_thread(app.state.whole_mind_memory_ingress.run,proposal)
+            self.assertEqual(self.adapter.calls,calls)
+            self.assertEqual(self.c.execute("SELECT COUNT(*) FROM mind_budget_heads WHERE json_extract(data_json,'$.kind')='reservation'").fetchone()[0],reservations)
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],0)
+
+    async def test_failed_retire_preserves_candidate_and_cannot_confirm_disposal(self):
+        app = self.app(fixture.output('defer','operation'))
+        async with app.router.lifespan_context(app):
+            proposal = await self.deferred(app)
+            evidence = RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(
+                self.c.execute('SELECT id FROM mind_raw_evidence').fetchone()[0]))
+            proposal = replace(proposal,operation='retire-deferred',sources=(EvidenceVersionPin.of(evidence),))
+            self.memory.continuation_authority = lambda c,r:r==proposal
+            value = fixture.output('retire-deferred','operation')
+            value['effects'][0].update(target=str(proposal.target.identity),expected=1,content=None)
+            self.adapter.output = wire_canonical(value).encode()
+            with patch.object(MemoryCoordinator,'write',side_effect=SceneError('controlled disposal rejection')):
+                with self.assertRaises(SceneError):
+                    await asyncio.to_thread(app.state.whole_mind_memory_ingress.run,proposal)
+        repo = MemoryRepository(self.c)
+        self.assertEqual(repo.lifecycle(memory.CandidateId(proposal.target.identity),SUBJECT)['status'],'pending')
+        self.assertEqual(repo.audit_recovery_state(),(0,0,1,1,1,1))
