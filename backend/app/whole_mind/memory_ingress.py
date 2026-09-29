@@ -189,3 +189,18 @@ class MemoryIngress:
                 except Exception:
                     pass
                 raise
+
+    def list_pending(self, *, after=''):
+        require(type(after) is str and (after=='' or str(uuid.UUID(after))==after), 'Invalid candidate cursor')
+        with closing(connect_existing_database(self.app.state.database_path)) as connection:
+            require(self.current(connection), 'Candidate index deployment blocked')
+            subject = SubjectIdentityRepository(connection).resolve_silas().id
+            composition = self.app.state.whole_mind_scene.memory
+            require(composition.authorize(connection,subject,'list-pending',None) is True,
+                    'Candidate index read scope missing')
+            rows = connection.execute("SELECT id FROM mind_memory_candidate_heads WHERE subject_id=? "
+                "AND status='pending' AND id>? ORDER BY id LIMIT ?",(subject.to_database(),after,protocol.PAGE+1)).fetchall()
+            # An index page is not an adoption/use grant, nor a content search.
+            references = tuple(OwnerPin('memory-candidate',uuid.UUID(r[0]),1,protocol.CANDIDATE,subject)
+                               for r in rows[:protocol.PAGE])
+            return references, rows[protocol.PAGE-1][0] if len(rows)>protocol.PAGE else None

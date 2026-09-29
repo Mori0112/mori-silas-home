@@ -99,7 +99,11 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     delivery = None
     if subjective:
         from .subjective_commit import DecisionRepository
-        committed = DecisionRepository(connection).commit_for_scene(identity)
+        if memory_capability:
+            from .memory_repository import MemoryRepository
+            committed = MemoryRepository(connection).commit_for_scene(identity)
+        else:
+            committed = DecisionRepository(connection).commit_for_scene(identity)
         if memory_capability and committed and state['status']=='completed' and committed['output']['reply_basis']!='independent':
             from .memory_repository import MemoryRepository
             MemoryRepository(connection).read_use(connection.execute('SELECT * FROM mind_memory_uses WHERE scene_id=?',

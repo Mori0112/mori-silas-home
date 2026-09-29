@@ -139,6 +139,32 @@ class MemoryRepository:
         require(state is not None and snapshot is not None and state['capability'] == protocol.CAPABILITY
                 and state['subject'] == commit['subject'] and state['sealed'] == commit['snapshot']
                 and snapshot['chain'] == commit['chain'], 'Memory Commit/Scene mismatch')
+        from .dependency import DependencyInput
+        from .source_lineage import EvidenceUsePurpose
+        source = InputManifest.decode(snapshot['manifest'])
+        manifest = DependencyRepository(self.connection).get(pin)
+        require(all(p['index']<len(source.inputs) for p in op['premises']), 'Unknown accepted Memory premise')
+        expected_inputs = tuple(DependencyInput(source.inputs[p['index']].pin,EvidenceUsePurpose(p['role'])) for p in op['premises'])
+        require(manifest.inputs==expected_inputs and str(manifest.operation)==commit['id']
+                and str(manifest.capture_event)==protocol.identity(scene.encode(),'capture')
+                and manifest.configuration==state['configuration'], 'Memory manifest/output mismatch')
+        if op['operation']=='revise':
+            previous = OwnerPin('memory',uuid.UUID(op['target']),op['expected'],protocol.CONTRACT,pin.subject)
+            old_inputs = DependencyRepository(self.connection).get(previous).inputs
+            require(all(n<len(old_inputs) for n in op['excluded']) and manifest.previous==previous
+                    and pin.identity==previous.identity and pin.version==previous.version+1
+                    and manifest.excluded==tuple(old_inputs[n] for n in op['excluded']), 'Revision silently replaced history')
+        else:
+            kind = 'candidate' if op['operation']=='defer' else 'terminal' if op['operation']=='retire-deferred' else 'memory'
+            require(str(pin.identity)==protocol.identity(scene.encode(),kind) and pin.version==1
+                    and manifest.previous is None and not manifest.excluded, 'Unexpected new Memory identity/history')
+        if op['operation'] in ('adopt','revise','retire-deferred'):
+            review = snapshot.get('review')
+            require(review is not None and review['identity']==op['target'] and review['version']==op['expected']
+                    and snapshot['operation']==op['operation'], 'Effect changed admitted historical target')
+        chain = BudgetRepository(self.connection).read(snapshot['chain'])
+        if pin.owner!='memory-disposition':
+            require(chain is not None and record['origin_chain']==chain['root'], 'Changed original Memory budget root')
         require(type(commit['fence']) is int and 1 <= commit['fence'] <= MAX_ATTEMPTS
                 and commit['attempt'] == attempt_id(scene.encode(),commit['fence']).encode(), 'Invalid Memory accepting fence')
         accepted = self.connection.execute("SELECT * FROM mind_scene_events WHERE scene_id=? "
@@ -239,8 +265,8 @@ class MemoryRepository:
         for row in self.connection.execute('SELECT * FROM mind_memory_heads ORDER BY id'):
             require(row['subject_id']==subject.to_database(), 'Foreign Memory head')
             value = self.head(protocol.MemoryId(uuid.UUID(row['id'])))
-            versions = [r[0] for r in self.connection.execute('SELECT version FROM mind_memory_versions WHERE id=? ORDER BY version', (row['id'],))]
-            require(versions == list(range(1,value['version']+1)), 'Incomplete Memory version sequence')
+            shape = self.connection.execute('SELECT COUNT(*),MIN(version),MAX(version) FROM mind_memory_versions WHERE id=?', (row['id'],)).fetchone()
+            require(tuple(shape)==(value['version'],1,value['version']), 'Incomplete Memory version sequence')
             heads += 1
         require(heads == self.connection.execute('SELECT COUNT(DISTINCT id) FROM mind_memory_versions').fetchone()[0], 'Missing Memory projection')
         events = 0

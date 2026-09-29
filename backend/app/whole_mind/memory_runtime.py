@@ -76,6 +76,15 @@ class MemoryDependencyOwner:
         if commit_row is None:
             require(self.c.pin==pin and value['commit']==str(self.c.operation) and connection.in_transaction,
                     'Memory effect has no canonical Commit')
+        elif self.c.read_pin is not None:
+            # During current consumption, every visited Memory ancestor's
+            # receipt must still qualify. This flag is deliberately absent in
+            # the previous-version header check of a legitimate revision.
+            from .scene import decode
+            accepted = decode(connection.execute('SELECT data_json FROM mind_subjective_commits WHERE id=?',
+                                                 (value['commit'],)).fetchone()[0],131072)
+            receipt = CauseRepository(connection).bound(CauseReceiptId.parse(accepted['cause']))
+            current = current and not CauseRepository(connection).revoked(receipt.request,receipt.roots,receipt.id)
         return OwnerHeader(pin,value['manifest'],current)
 
     def capture(self, connection, operation):
@@ -128,7 +137,8 @@ class MemoryCoordinator:
             return False
         e.repo.check(e.access,e.permit,sealed=True)
         if e.home is not None:
-            return DecisionScopeRepository(self.connection).current(e.access.subject,e.home.id,e.subjective_pins)
+            pins = self.saved['scope_pins'] if self.saved is not None else e.subjective_pins
+            return DecisionScopeRepository(self.connection).current(e.access.subject,e.home.id,pins)
         return True
 
     def _proposal(self):
@@ -227,7 +237,8 @@ class MemoryCoordinator:
                 subject=e.access.subject.to_database(),commit=str(self.operation),scene=self.scene,manifest=manifest.digest,
                 content=effect['content'],occurred_at_ms=effect['occurred_at_ms'],accepted_at_ms=self.accepted_at,
                 kind='experience-v1',previous=manifest.previous.version if manifest.previous else None,
-                origin_chain=snapshot['chain'],presentation='presentation-not-installed')
+                origin_chain=BudgetRepository(self.connection).read(snapshot['chain'])['root'],
+                presentation='presentation-not-installed')
             require(len(canonical(record).encode())<=protocol.MAX_RECORD_BYTES, 'Memory record exceeds bound')
             common = (record['subject'],record['commit'],str(manifest.operation),canonical(record),digest(record))
             if op=='defer':

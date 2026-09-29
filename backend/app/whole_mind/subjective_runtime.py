@@ -28,6 +28,9 @@ def prepare(execution):
 
 
 def accepted(execution):
+    if execution.access.capability == 'controlled-memory-v1':
+        from .memory_repository import MemoryRepository
+        return MemoryRepository(execution.connection).commit_for_scene(execution.permit.scene)
     return DecisionRepository(execution.connection).commit_for_scene(execution.permit.scene)
 
 
