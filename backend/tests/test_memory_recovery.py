@@ -1,4 +1,5 @@
 from contextlib import closing
+from dataclasses import replace
 import asyncio
 import hashlib
 import json
@@ -61,6 +62,10 @@ class MemoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             _, oversized = await self.send(app,self.body())
             self.assertNotEqual(oversized['data']['turn']['status'],'completed',oversized)
             self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],2)
+            # The engineering maximum above does not fit the ordinary existing
+            # background pool. Tighten the adapter's output reservation for the
+            # following small operations; do not enlarge ANY pool or erase use.
+            self.budget.policy = replace(rules,output_limit=1000)
             for n in range(128):
                 tick[0] += 1001
                 self.adapter.output = wire_canonical(fixture.output('defer','operation')).encode()

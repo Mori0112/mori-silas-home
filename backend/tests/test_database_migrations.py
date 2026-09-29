@@ -97,6 +97,12 @@ class DatabaseMigrationTests(unittest.TestCase):
                 "mind_pending_scope_effects",
                 "mind_provisional_constraints",
                 "mind_constraint_resolutions",
+                "mind_memory_versions",
+                "mind_memory_heads",
+                "mind_memory_candidates",
+                "mind_memory_candidate_events",
+                "mind_memory_candidate_heads",
+                "mind_memory_uses",
             },
         )
         self.assertTrue(
