@@ -155,6 +155,12 @@ class MemoryIngress:
                 from .scene_recovery import inspect_effects
                 report = inspect_effects(connection,identity)
                 require(not report.blockers and report.stage not in ('unknown','result_missing'), 'Unresolved continuation cannot be blindly retried')
+                frozen = execution.repo.snapshot(identity)
+                if frozen is not None:
+                    require(frozen['review']==review_value(target) and frozen['operation']==request.operation
+                            and sorted(canonical(pin_value(p)) for p in request.sources)==sorted(
+                                canonical(pin_value(i.pin)) for i in InputManifest.decode(frozen['manifest']).inputs),
+                            'Continuation replay changed frozen premises')
                 if old['status']=='completed':
                     commit = repo.commit_for_scene(identity)
                     require(commit is not None, 'Completed continuation has no accepted result')
