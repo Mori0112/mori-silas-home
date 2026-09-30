@@ -108,7 +108,7 @@ class ReplySourceRepository:
         self.connection = connection
 
     @evidence_read_snapshot
-    def reference(self, subject, ref):
+    def reference(self, subject, ref, *, work=None):
         """Validate current or previously captured version, without granting use."""
         require(type(ref) is ReplyReference and type(subject) is SubjectId
                 and SubjectIdentityRepository(self.connection).resolve_silas().id==subject,'Foreign reply Subject/reference')
@@ -119,7 +119,11 @@ class ReplySourceRepository:
         existing=self.connection.execute('SELECT id FROM mind_reply_bindings WHERE id=?',(identity,)).fetchone()
         value=self.read(identity,subject)[0] if existing else None
         supported=(source['version'],value['observed_version']) if value else (source['version'],)
-        require(ref.version in supported,'Unaccepted/changed reply version')
+        captured=False
+        if value is not None and ref.version not in supported and ref.version<source['version']:
+            from .formation_work import FormationWorkRepository
+            captured=FormationWorkRepository(self.connection).captured_reference(subject,ref,work)
+        require(ref.version in supported or captured,'Unaccepted/changed reply version')
         return acceptance,source,value
 
     @evidence_read_snapshot
@@ -204,7 +208,7 @@ Each call rechecks it; a stored binding itself never authorizes another read.
             # Validate the whole batch before any capture; a forged later member
             # cannot cause partial binding writes or domain effects.
             for ref in scope.references:
-                acceptance,source,value = self.repository.reference(scope.subject,ref)
+                acceptance,source,value = self.repository.reference(scope.subject,ref,work=scope.work)
                 self._lifecycle(source, scope.purpose)
                 identity = binding_id(scope.subject, ref.message)
                 existing = value is not None
@@ -227,7 +231,7 @@ Each call rechecks it; a stored binding itself never authorizes another read.
             self._authority(scope)
             require(identity in {binding_id(scope.subject,r.message) for r in scope.references}, 'Reply outside exact grant')
             ref = next(r for r in scope.references if binding_id(scope.subject,r.message)==identity)
-            _,source,value = self.repository.reference(scope.subject,ref)
+            _,source,value = self.repository.reference(scope.subject,ref,work=scope.work)
             require(value is not None and ref.turn==value['turn'],'Changed exact source reference')
             self._lifecycle(source, scope.purpose)
             # Semantic reuse requires the additional final Dependency/Cause

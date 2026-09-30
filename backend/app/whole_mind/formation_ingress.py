@@ -70,7 +70,7 @@ class FormationIngress:
                             record=RawEvidenceRepository(c).get_by_id(p.evidence_id)
                             require(record.subject_id==request.subject and EvidenceVersionPin.of(record)==p,'Foreign/stale work Evidence')
                         else:
-                            ReplySourceRepository(c).reference(request.subject,p)
+                            ReplySourceRepository(c).reference(request.subject,p,work='formation-work:'+request.identity)
                 repository=FormationWorkRepository(c)
                 work=repository.accept(request,scene.budget.policy.configuration,scene.clock())
                 scene.phase_hook('formation_work_registered')

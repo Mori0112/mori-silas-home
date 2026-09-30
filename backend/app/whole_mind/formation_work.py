@@ -47,6 +47,25 @@ class FormationWork:
 class FormationWorkRepository:
     def __init__(self,connection): self.connection=connection
 
+    def captured_reference(self,subject,reference,scope_work):
+        """Exact accepted page proof; not a grant and never a global scan."""
+        if type(scope_work) is not str:return False
+        if scope_work.startswith('formation-review:'):
+            identity=scope_work.removeprefix('formation-review:')
+            if not self.connection.execute('SELECT 1 FROM mind_formation_opportunities WHERE id=?',(identity,)).fetchone():
+                return False
+            opportunity=self.opportunity(identity)
+            work=self.read(opportunity['work']);allowed_cursor=opportunity['cursor']
+        elif scope_work.startswith('formation-work:'):
+            identity=scope_work.removeprefix('formation-work:')
+            if not self.connection.execute('SELECT 1 FROM mind_formation_work WHERE id=?',(identity,)).fetchone():return False
+            work=self.read(identity);allowed_cursor=None
+        else:return False
+        require(work['subject']==subject.to_database(),'Foreign captured work')
+        pages,_=self.pages(work['id'])
+        return any((allowed_cursor is None or page['cursor']==allowed_cursor)
+                   and source_value(reference) in work['sources'][page['cursor']:page['end']] for page in pages)
+
     def read(self,identity):
         row=self.connection.execute('SELECT * FROM mind_formation_work WHERE id=?',(identity,)).fetchone()
         require(row is not None,'Missing formation work')
