@@ -1,6 +1,6 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
-Status: **BLOCKED at B1/G3 compatibility gate; NOT APPROVED**.
+Status: **B1/G3 limited repair authorized; verification pending; NOT APPROVED**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No subsequent package, push, PR or merge is authorized.
 
@@ -119,3 +119,27 @@ checkpoint packet contains cumulative patch/list/stat, exact Git state, this
 record, original raw red log and runner, plus hashes. It is **not** the promised
 completed implementation final-review package. Existing work remains preserved;
 no push/PR/merge/production activation or subsequent package has occurred.
+
+## Limited G3 continuation authorization (2026-09-30)
+
+Mori supplied the reviewed repair package, SHA-256
+`6405ac1ea657f4859cc93891564593de95e767218f8a0b7c2c9ac2a4c4720993`;
+the full `00_B1-G3` authorization is 12012 bytes, SHA-256
+`968e3bf7b37ff57578443735789138cd1c7847fa9c3e4c7805d1cc275fea8c94`.
+All eight manifest members verified. Existing branch/clean HEAD `6ab0383` and
+remote main `b0515019` match. Original red log remains unchanged, SHA-256
+`2fedbdc68f33cb261abf7d12e926e8e754888448f446476898b85277e3293f11`.
+The reviewer supplied an isolated SQL probe; its 4 passing tests are not Home
+tests and are not counted as G3 evidence here.
+
+The repair uses explicit column lists to preserve both tables, drops the immediate
+child before its parent, restores the same child DDL and its three immutable
+triggers, then drops transaction-private copies. No foreign-key deferral or
+connection/migrator change. Only these two old tables are rebuilt. G1/profile
+code remains at the prior draft while G3 is tested.
+
+The original positive test stays positive. Added actual nonchat adoption/use with
+NULL turn, live-schema FK/view closure inspection, exact child schema/index/FK
+comparison, three fault points including the end of the migration, old owner
+audits, UPDATE/DELETE/REPLACE and immediate-FK/CHECK/rowid negatives, fresh/repeat/
+checksum and new-checkout LF. Results below will bind the actual tested commit.

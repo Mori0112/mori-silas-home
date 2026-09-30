@@ -1,6 +1,11 @@
 -- F2-2 unpublished B1 candidate. No original migration is changed.
 -- G3 compatibility probe: the original canonical header, not a parallel owner.
-CREATE TEMP TABLE f2_2_commit_copy AS SELECT * FROM mind_subjective_commits;
+CREATE TEMP TABLE f2_2_commit_copy AS
+ SELECT id,scene_id,subject_id,decision_id,data_json,digest FROM mind_subjective_commits;
+CREATE TEMP TABLE f2_2_use_copy AS
+ SELECT scene_id,commit_id,turn_id,data_json,digest FROM mind_memory_uses;
+-- This immediate child must be preserved before replacing its parent.
+DROP TABLE mind_memory_uses;
 DROP TABLE mind_subjective_commits;
 CREATE TABLE mind_subjective_commits (
  id TEXT PRIMARY KEY, scene_id TEXT NOT NULL UNIQUE REFERENCES mind_scenes(id),
@@ -27,7 +32,8 @@ CREATE TABLE mind_subjective_commits (
     AND json_extract(data_json,'$.output.effects[0].operation') IN ('create','defer')),
    0))
 ) WITHOUT ROWID;
-INSERT INTO mind_subjective_commits SELECT * FROM f2_2_commit_copy;
+INSERT INTO mind_subjective_commits(id,scene_id,subject_id,decision_id,data_json,digest)
+ SELECT id,scene_id,subject_id,decision_id,data_json,digest FROM f2_2_commit_copy;
 DROP TABLE f2_2_commit_copy;
 CREATE TRIGGER mind_subjective_commits_no_replace BEFORE INSERT ON mind_subjective_commits
 WHEN EXISTS(SELECT 1 FROM mind_subjective_commits WHERE id=NEW.id OR scene_id=NEW.scene_id OR decision_id=NEW.decision_id)
@@ -36,6 +42,25 @@ CREATE TRIGGER mind_subjective_commits_no_update BEFORE UPDATE ON mind_subjectiv
 BEGIN SELECT RAISE(ABORT,'Immutable owner history'); END;
 CREATE TRIGGER mind_subjective_commits_no_delete BEFORE DELETE ON mind_subjective_commits
 BEGIN SELECT RAISE(ABORT,'Immutable owner history'); END;
+
+-- Identical 0016 child definition, including its immediate FK and nullable turn.
+CREATE TABLE mind_memory_uses (
+ scene_id TEXT PRIMARY KEY REFERENCES mind_scenes(id),
+ commit_id TEXT NOT NULL UNIQUE REFERENCES mind_subjective_commits(id),
+ turn_id TEXT UNIQUE REFERENCES turns(id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=16384),
+ digest TEXT NOT NULL CHECK(length(digest)=64)
+) WITHOUT ROWID;
+INSERT INTO mind_memory_uses(scene_id,commit_id,turn_id,data_json,digest)
+ SELECT scene_id,commit_id,turn_id,data_json,digest FROM f2_2_use_copy;
+DROP TABLE f2_2_use_copy;
+CREATE TRIGGER mind_memory_uses_no_replace BEFORE INSERT ON mind_memory_uses
+WHEN EXISTS(SELECT 1 FROM mind_memory_uses WHERE scene_id=NEW.scene_id OR commit_id=NEW.commit_id OR turn_id=NEW.turn_id)
+BEGIN SELECT RAISE(ABORT,'Immutable Memory owner history cannot be replaced'); END;
+CREATE TRIGGER mind_memory_uses_no_update BEFORE UPDATE ON mind_memory_uses
+BEGIN SELECT RAISE(ABORT,'Immutable Memory owner history'); END;
+CREATE TRIGGER mind_memory_uses_no_delete BEFORE DELETE ON mind_memory_uses
+BEGIN SELECT RAISE(ABORT,'Immutable Memory owner history'); END;
 
 -- Home owns the acceptance witness; it contains no duplicate reply body.
 CREATE TABLE home_reply_acceptances (
