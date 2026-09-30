@@ -165,3 +165,30 @@ accepted Memory without a reply, no-effect replies, replay, forged source rows,
 Subject/version scope, favorite/regenerate/recall and immutable conflict paths.
 This is the source gate checkpoint; final formation/recognition composition,
 G2 and v10 recovery remain unproved and are not presented as complete.
+
+### G1/G2 gate results and B1 continuation
+
+G1 first ran 8 tests at `4b3f560a6ef4dddb0df17596d0ca8e983442d9e6`: 7 passed,
+one regeneration fixture supplied a non-64-character request hash and hit the
+existing CHECK before regeneration. Corrected fixture plus real process exits
+before/after Home commit: **9/9** at `b5cc74d3eeca4905c86d4d44d36d48c0b0eccc1d`.
+Both logs retained. G2 initial **6/6** at `747e7e42d6e93f8873f2f07bd5d6ca708a2c5ceb`
+uses actual Home, Material, Dependency and Cause owners. Anchors never become
+Raw Evidence. Unknown producer lineage is explicit; semantic promotion denied.
+
+Related gate/legacy run at that same SHA: **86 run / 84 pass / 2 old migration-list
+fixture failures** (expected lists ended at 0016). No runtime failure was relabelled.
+After those exact list updates and whole-input identity preflight, **92/92** at
+`2978dab00183d6f9036eb91f7e1e4bb7d1768233`, 08:52:29–08:52:53 UTC;
+`gates-and-legacy-confirmed.log`. Includes G1, G2, G3, existing Dependency/final
+review, Cause and Memory tests. Revised unpublished 0017 at that checkpoint:
+`dbe6485f0a00a4a04ad6d2dc8a86fb70c2c2a7e3839e0385c6676b3c2f7384b8`.
+These are preliminary gates and old-path compatibility, not final F2-2 acceptance.
+
+B1 now connects the actual verbatim builder, new closed Snapshot/output and the
+original Memory/Commit owner. Every offered source is retained in the Snapshot;
+the new manifest retains selected inputs plus explicit non-adopted inputs, without
+changing legacy v1 exclusion semantics. Zero effects get a processing receipt, not
+an empty Commit. Old versions retain their exact meaning. New results/uses and
+the eventual finite processing-work/opportunity records still require v10 audit,
+entry/recovery coverage and independent pre-review before package completion.

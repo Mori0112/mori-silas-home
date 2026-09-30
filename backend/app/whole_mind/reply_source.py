@@ -89,6 +89,9 @@ def _producer(connection, subject, acceptance):
     if state['capability'] == 'controlled-memory-v1':
         from .memory_repository import MemoryRepository
         MemoryRepository(connection).commit_for_scene(identity)
+    elif state['capability'] == 'controlled-formation-v1':
+        from .formation_repository import FormationRepository
+        require(FormationRepository(connection).result(identity) is not None,'Missing producing formation result')
     elif state['capability'] in ('controlled-subjective-v1','controlled-action-v1'):
         from .subjective_commit import DecisionRepository
         DecisionRepository(connection).commit_for_scene(identity)

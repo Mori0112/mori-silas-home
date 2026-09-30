@@ -143,7 +143,7 @@ class DecisionRepository:
                     (scene.encode(),)).fetchone() is None, "Orphan Decision")
             return None
         row, v = result
-        if v.get('contract') == 'memory-commit-v1':
+        if v.get('contract') in ('memory-commit-v1','formation-memory-commit-v1'):
             from .memory_repository import MemoryRepository
             return MemoryRepository(self.connection).commit_for_scene(scene)
         require(set(v) == {"contract", "id", "scene", "subject", "attempt", "fence", "snapshot", "chain",

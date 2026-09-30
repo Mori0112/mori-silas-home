@@ -104,8 +104,11 @@ class MemoryDependencyOwner:
     def cause_requirement(self, operation, pin):
         if self.c.saved is None:
             return None
-        return CauseUseRequirement(CauseReceiptId.parse(self.c.saved['cause']), self.c.saved['cause_version'],
-                                   EvidenceUsePurpose.SEMANTIC_CONTENT)
+        purpose = EvidenceUsePurpose.SEMANTIC_CONTENT
+        if self.c.saved['contract'] == 'formation-memory-commit-v1':
+            if self.c.saved['output']['recognition']['interpretation'] == 'expression-only':
+                purpose = EvidenceUsePurpose.CAUSAL_HISTORY
+        return CauseUseRequirement(CauseReceiptId.parse(self.c.saved['cause']), self.c.saved['cause_version'],purpose)
 
     def use(self, connection, operation, pin):
         raise SceneError('Memory use belongs to its final accepting sink')
@@ -125,6 +128,12 @@ class MemoryCoordinator:
         self.gate = DependencyGate(self.connection,owners=self.owners,cause_gate=CauseReceiptGate())
         self.saved = self.pin = self.manifest = self.output = None
         self.read_pin = None
+        self.output_protocol = protocol
+        if execution.access.capability == 'controlled-formation-v1':
+            from . import formation
+            self.output_protocol = formation
+            self.gate = DependencyGate(self.connection,owners=self.owners,cause_gate=CauseReceiptGate(),
+                                       formation=True,reply_authority=execution.reply_authority)
 
     def valid(self):
         e = self.execution
@@ -142,6 +151,9 @@ class MemoryCoordinator:
         return True
 
     def _proposal(self):
+        if self.output_protocol is not protocol:
+            from .formation_runtime import configure_memory_proposal
+            return configure_memory_proposal(self)
         e = self.execution
         effect = self.output['effects'][0]
         op = effect['operation']
@@ -190,7 +202,7 @@ class MemoryCoordinator:
                                       e.access.configuration,previous,excluded)
 
     def accept(self, output):
-        self.output = protocol.validate_output(output)
+        self.output = self.output_protocol.validate_output(output)
         if not output['effects']:
             return None
         with immediate_transaction(self.connection):
@@ -250,8 +262,11 @@ class MemoryCoordinator:
                     self._event('adopted',memory=pin_value(self.pin))
         e.composition.phase_hook('memory_owner_group')
         coordinator = self
+        formation = self.output_protocol is not protocol
+        purpose = EvidenceUsePurpose.CAUSAL_HISTORY if formation and manifest.interpretation=='expression-only' else EvidenceUsePurpose.SEMANTIC_CONTENT
         request = CauseRequest(uuid.UUID(protocol.identity(self.scene,'cause')),self.pin,manifest.digest,
-            EvidenceUsePurpose.SEMANTIC_CONTENT,uuid.UUID(protocol.identity(self.scene,'cause-authorization')),e.access.configuration)
+            purpose,uuid.UUID(protocol.identity(self.scene,'cause-authorization')),e.access.configuration,
+            profile='whole-mind-formation-cause-v1' if formation else 'whole-mind-cause-receipt-v1')
         # Cause scope is stable across owner versions. Rebuilding M/v2 with B
         # must preserve the earlier receipt lineage, not pretend to be a new
         # independent scope. The old root is not adopted into the new manifest.
@@ -264,9 +279,10 @@ class MemoryCoordinator:
             contract = REQUEST_AUTHORITY_CONTRACT
             def admission(self, operation):
                 return request if operation==request.operation and coordinator.valid() else None
-        result = CauseAdmission(self.connection,owners=self.owners,authority=Authority())._admit_in_transaction(request.operation)
+        result = CauseAdmission(self.connection,owners=self.owners,authority=Authority(),formation=formation,
+            reply_authority=e.reply_authority if formation else None)._admit_in_transaction(request.operation)
         require(result.admitted, 'Memory Cause acceptance refused')
-        value = dict(contract=protocol.COMMIT,id=str(self.operation),scene=self.scene,subject=record['subject'],
+        value = dict(contract=self.output_protocol.COMMIT,id=str(self.operation),scene=self.scene,subject=record['subject'],
             attempt=e.permit.attempt.encode(),fence=e.permit.fence,snapshot=e.repo.read(e.permit.scene)['sealed'],
             chain=snapshot['chain'],reservation=reservation_id,decision=None,output=self.output,
             scope_pins=e.subjective_pins if e.home else {},manifest=manifest.digest,cause=str(result.receipt.id),

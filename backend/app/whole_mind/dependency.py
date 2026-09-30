@@ -193,7 +193,7 @@ class InputManifest:
                     or self.previous != OwnerPin(self.target.owner, self.target.identity,
                         self.target.version - 1, self.target.contract, self.target.subject)):
                 raise DependencyError("Revalidation must advance the same owner's version.")
-        elif self.excluded or self.target.version != 1:
+        elif (self.excluded and self.profile != FORMATION_DEPENDENCY) or self.target.version != 1:
             raise DependencyError("A later version requires explicit prior-version disposition.")
         if set(self.inputs) & set(self.excluded):
             raise DependencyError("A premise cannot be accepted and excluded.")

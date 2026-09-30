@@ -111,3 +111,31 @@ CREATE TRIGGER mind_formation_materials_no_update BEFORE UPDATE ON mind_formatio
 BEGIN SELECT RAISE(ABORT,'Immutable material coverage'); END;
 CREATE TRIGGER mind_formation_materials_no_delete BEFORE DELETE ON mind_formation_materials
 BEGIN SELECT RAISE(ABORT,'Immutable material coverage'); END;
+
+CREATE TABLE mind_formation_results (
+ scene_id TEXT PRIMARY KEY REFERENCES mind_scenes(id),
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ commit_id TEXT UNIQUE REFERENCES mind_subjective_commits(id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=131072),
+ digest TEXT NOT NULL CHECK(length(digest)=64)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_results_no_replace BEFORE INSERT ON mind_formation_results
+WHEN EXISTS(SELECT 1 FROM mind_formation_results WHERE scene_id=NEW.scene_id OR commit_id=NEW.commit_id)
+BEGIN SELECT RAISE(ABORT,'Immutable processing result'); END;
+CREATE TRIGGER mind_formation_results_no_update BEFORE UPDATE ON mind_formation_results
+BEGIN SELECT RAISE(ABORT,'Immutable processing result'); END;
+CREATE TRIGGER mind_formation_results_no_delete BEFORE DELETE ON mind_formation_results
+BEGIN SELECT RAISE(ABORT,'Immutable processing result'); END;
+CREATE TABLE mind_formation_uses (
+ scene_id TEXT PRIMARY KEY REFERENCES mind_formation_results(scene_id),
+ turn_id TEXT UNIQUE REFERENCES turns(id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=16384),
+ digest TEXT NOT NULL CHECK(length(digest)=64)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_uses_no_replace BEFORE INSERT ON mind_formation_uses
+WHEN EXISTS(SELECT 1 FROM mind_formation_uses WHERE scene_id=NEW.scene_id OR turn_id=NEW.turn_id)
+BEGIN SELECT RAISE(ABORT,'Immutable processing use'); END;
+CREATE TRIGGER mind_formation_uses_no_update BEFORE UPDATE ON mind_formation_uses
+BEGIN SELECT RAISE(ABORT,'Immutable processing use'); END;
+CREATE TRIGGER mind_formation_uses_no_delete BEFORE DELETE ON mind_formation_uses
+BEGIN SELECT RAISE(ABORT,'Immutable processing use'); END;

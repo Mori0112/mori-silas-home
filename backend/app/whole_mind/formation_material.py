@@ -39,7 +39,7 @@ class FormationMaterialRepository:
                 and value['grouping'] == 'authorized-bounded-source-order-not-experience-boundary'
                 and type(value['captured_at_ms']) is int and value['captured_at_ms'] >= 0
                 and canonical(value) == row['data_json'] and digest(value) == row['digest'], 'Corrupt material coverage')
-        expected = uuid.uuid5(NAMESPACE,canonical([value['subject'],value['work'],value['sources'],value['interpretation']]))
+        expected = uuid.uuid5(NAMESPACE,canonical([value['subject'],value['sources'],value['interpretation']]))
         require(pin.identity == expected,'Material identity/coverage mismatch')
         return value
 
@@ -64,7 +64,7 @@ class FormationMaterialOwner:
         self.work = work
         from .dependency import token
         token(work)
-        identity = uuid.uuid5(NAMESPACE,canonical([subject.to_database(),work,[input_value(i) for i in inputs],interpretation]))
+        identity = uuid.uuid5(NAMESPACE,canonical([subject.to_database(),[input_value(i) for i in inputs],interpretation]))
         self.pin = OwnerPin('formation-material',identity,1,CONTRACT,subject)
         self.operation = uuid.uuid5(identity,'capture')
         self.manifest = InputManifest(self.operation,self.pin,inputs,uuid.uuid5(identity,'audit'),configuration,

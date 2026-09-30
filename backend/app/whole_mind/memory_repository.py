@@ -158,13 +158,17 @@ class MemoryRepository:
                                                 (commit_id,)).fetchone() is None, 'Orphan Memory operation')
             return None
         commit = self.value(row, 131072)
+        output_protocol = protocol
+        formation = commit.get('contract') == 'formation-memory-commit-v1'
+        if formation:
+            from . import formation as output_protocol
         require(set(commit) == {'contract','id','scene','subject','attempt','fence','snapshot','chain','reservation',
                 'decision','output','scope_pins','manifest','cause','cause_version','result','accepted_at_ms'}
-                and commit['contract'] == protocol.COMMIT and row['decision_id'] is None and commit['decision'] is None
+                and commit['contract'] == output_protocol.COMMIT and row['decision_id'] is None and commit['decision'] is None
                 and commit['id'] == row['id'] == protocol.identity(scene.encode(), 'commit')
                 and commit['scene'] == row['scene_id'] == scene.encode() and commit['subject'] == row['subject_id'],
                 'Memory Commit header mismatch')
-        protocol.validate_output(commit['output'])
+        output_protocol.validate_output(commit['output'])
         require(len(commit['output']['effects']) == 1, 'Accepted Memory Commit has no operation')
         from .dependency import decode_pin
         pin = decode_pin(commit['result'])
@@ -182,7 +186,7 @@ class MemoryRepository:
                     'Accepted content/output mismatch')
         state = SceneRepository(self.connection).read(scene)
         snapshot = SceneRepository(self.connection).snapshot(scene)
-        require(state is not None and snapshot is not None and state['capability'] == protocol.CAPABILITY
+        require(state is not None and snapshot is not None and state['capability'] == output_protocol.CAPABILITY
                 and state['subject'] == commit['subject'] and state['sealed'] == commit['snapshot']
                 and snapshot['chain'] == commit['chain'], 'Memory Commit/Scene mismatch')
         from .dependency import DependencyInput
@@ -194,6 +198,14 @@ class MemoryRepository:
         require(manifest.inputs==expected_inputs and str(manifest.operation)==commit['id']
                 and str(manifest.capture_event)==protocol.identity(scene.encode(),'capture')
                 and manifest.configuration==state['configuration'], 'Memory manifest/output mismatch')
+        if formation:
+            selected = {p['index'] for p in op['premises']}
+            excluded = op['excluded']
+            require(selected | set(excluded) == set(range(len(source.inputs)))
+                    and manifest.excluded == tuple(source.inputs[n] for n in excluded)
+                    and manifest.profile == 'whole-mind-formation-dependency-v1'
+                    and manifest.interpretation == commit['output']['recognition']['interpretation'],
+                    'Incomplete actual formation input/disposition')
         if op['operation']=='revise':
             previous = OwnerPin('memory',uuid.UUID(op['target']),op['expected'],protocol.CONTRACT,pin.subject)
             old_inputs = DependencyRepository(self.connection).get(previous).inputs
@@ -203,7 +215,7 @@ class MemoryRepository:
         else:
             kind = 'candidate' if op['operation']=='defer' else 'terminal' if op['operation']=='retire-deferred' else 'memory'
             require(str(pin.identity)==protocol.identity(scene.encode(),kind) and pin.version==1
-                    and manifest.previous is None and not manifest.excluded, 'Unexpected new Memory identity/history')
+                    and manifest.previous is None and (formation or not manifest.excluded), 'Unexpected new Memory identity/history')
         if op['operation'] in ('adopt','revise','retire-deferred'):
             review = snapshot.get('review')
             require(review is not None and review['identity']==op['target'] and review['version']==op['expected']
@@ -229,6 +241,10 @@ class MemoryRepository:
         require(receipt.request.target == pin and receipt.request.manifest_digest == commit['manifest']
                 and type(commit['cause_version']) is int and commit['cause_version']==1,
                 'Missing Memory Cause acceptance history')
+        if formation:
+            require(receipt.request.profile == 'whole-mind-formation-cause-v1'
+                    and receipt.request.purpose.value == ('causal_history' if manifest.interpretation=='expression-only' else 'semantic_content'),
+                    'Changed formation Cause use scope')
         if state['home_turn']:
             from .decision_scope import DecisionScopeRepository, required_scopes
             require(set(commit['scope_pins']) == set(required_scopes(state['home_turn'])), 'Missing Memory reply scope history')
