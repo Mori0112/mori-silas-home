@@ -31,7 +31,11 @@ async def main(destination):
         assert backup.audit==restored.audit
         print(json.dumps(dict(pinned_revision=revision.revision,contract=PRIVATE_MANIFEST_CONTRACT_VERSION,
                               memory_count=restored.audit.counts['whole_mind_memory_versions'])))
-    finally: case.doCleanups()
+    finally:
+        # This helper owns asyncio.run, not IsolatedAsyncioTestCase's runner.
+        # Calling doCleanups outside that runner can swallow cleanup failures.
+        case.c.close()
+        case.tmp.cleanup()
 
 
 if __name__=='__main__':asyncio.run(main(Path(sys.argv[1])))

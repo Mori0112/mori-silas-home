@@ -103,6 +103,15 @@ class DatabaseMigrationTests(unittest.TestCase):
                 "mind_memory_candidate_events",
                 "mind_memory_candidate_heads",
                 "mind_memory_uses",
+                "home_reply_acceptances",
+                "mind_reply_bindings",
+                "mind_formation_materials",
+                "mind_formation_work",
+                "mind_formation_pages",
+                "mind_formation_opportunities",
+                "mind_formation_coverage",
+                "mind_formation_results",
+                "mind_formation_uses",
             },
         )
         self.assertTrue(
@@ -151,6 +160,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                 (14, "subjective_commit"),
                 (15, "action_runtime"),
                 (16, "memory_core"),
+                (17, "memory_formation"),
             ],
         )
         self.assertEqual(
@@ -173,7 +183,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.addCleanup(connection.close)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0],
-            16,
+            17,
         )
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
@@ -635,7 +645,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             )
 
         self.assertEqual(exit_code, 0)
-        self.assertIn("version 0016", output.getvalue())
+        self.assertIn("version 0017", output.getvalue())
         self.assertTrue(self.database_path.exists())
 
 
