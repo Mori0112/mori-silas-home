@@ -4,7 +4,7 @@ App composition issues exact ephemeral read scopes. The immutable binding is a
 source identity/provenance record, never an assertion that the utterance is true.
 No public history endpoint or caller-supplied message ID grants this authority.
 """
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import json
 import uuid
 

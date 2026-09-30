@@ -2,6 +2,8 @@
 from contextlib import closing
 from dataclasses import replace
 import sqlite3
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 import uuid
@@ -146,7 +148,7 @@ class ReplySourceTests(unittest.IsolatedAsyncioTestCase):
         favorite = self.latest()
         repo = TurnRepository(self.c)
         next_turn = repo.begin(session_id=DEFAULT_SESSION_ID,client_turn_id=str(uuid.uuid4()),kind='regenerate',
-            request_hash='controlled-regeneration',mori_messages=(),regenerate_from_message_id=row['id'],
+            request_hash=reply_acceptance.digest('controlled-regeneration'),mori_messages=(),regenerate_from_message_id=row['id'],
             expected_message_version=favorite['version']).snapshot.turn
         result = repo.complete(next_turn.id,1,(ProviderMessage('text','new distinct acceptance',{}),))
         self.assertTrue(result.applied)
@@ -167,6 +169,42 @@ class ReplySourceTests(unittest.IsolatedAsyncioTestCase):
         MessageRepository(self.c).soft_delete(row['id'])
         with self.assertRaises(ValueError): reader.read(reader.scope,identity)
         self.assertEqual(ReplySourceRepository(self.c).audit_recovery_state(),1)
+
+    def test_real_process_exit_before_and_after_home_acceptance_commit(self):
+        worker = '''
+import os, sys
+from app.db.connection import connect_existing_database
+from app.db.message_authority import TurnRepository, ProviderMessage
+from app.db import reply_acceptance
+c = connect_existing_database(sys.argv[1])
+original = reply_acceptance.record_completion
+if sys.argv[3] == 'before_commit':
+    def stop(c, turn):
+        original(c, turn)
+        os._exit(71)
+    reply_acceptance.record_completion = stop
+TurnRepository(c).complete(sys.argv[2], 1, (ProviderMessage('text', 'actual child accepted reply', {}),))
+os._exit(72)
+'''
+        for phase in ('before_commit','after_commit'):
+            turn = TurnRepository(self.c).begin(session_id=DEFAULT_SESSION_ID,client_turn_id=str(uuid.uuid4()),
+                kind='submit',request_hash=reply_acceptance.digest(phase),mori_messages=(),
+                regenerate_from_message_id=None,expected_message_version=None).snapshot.turn
+            child = subprocess.run([sys.executable,'-B','-c',worker,str(self.path),turn.id,phase],
+                                   capture_output=True,timeout=30)
+            self.assertEqual(child.returncode, 71 if phase=='before_commit' else 72,child.stderr.decode())
+            with closing(connect_existing_database(self.path)) as restarted:
+                if phase=='before_commit':
+                    with self.assertRaises(ValueError): reply_acceptance.read_completion(restarted,turn.id)
+                    self.assertEqual(restarted.execute("SELECT COUNT(*) FROM messages WHERE turn_id=? AND role='silas'",
+                                                      (turn.id,)).fetchone()[0],0)
+                    TurnRepository(restarted).fail(turn.id,1,'G1_PROCESS_EXIT')
+                else:
+                    accepted, rows = reply_acceptance.read_completion(restarted,turn.id)
+                    self.assertEqual(len(rows),1)
+                    self.assertEqual(accepted['attempt'],1)
+                    self.assertFalse(TurnRepository(restarted).complete(turn.id,1,()).applied)
+            print('G1_REAL_PROCESS_EXIT=' + phase,flush=True)
 
     async def test_source_binding_conflict_guards_and_scope_cannot_upgrade_to_fact(self):
         row = await self.accepted()
