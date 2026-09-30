@@ -197,6 +197,9 @@ class MemoryRepository:
         manifest = DependencyRepository(self.connection).get(pin)
         require(all(p['index']<len(source.inputs) for p in op['premises']), 'Unknown accepted Memory premise')
         expected_inputs = tuple(DependencyInput(source.inputs[p['index']].pin,EvidenceUsePurpose(p['role'])) for p in op['premises'])
+        if formation:
+            from .formation_continuation import captured_inputs
+            expected_inputs=captured_inputs(source,commit['output'])
         require(manifest.inputs==expected_inputs and str(manifest.operation)==commit['id']
                 and str(manifest.capture_event)==protocol.identity(scene.encode(),'capture')
                 and manifest.configuration==state['configuration'], 'Memory manifest/output mismatch')
@@ -204,7 +207,7 @@ class MemoryRepository:
             selected = {p['index'] for p in op['premises']}
             excluded = op['excluded']
             require(selected | set(excluded) == set(range(len(source.inputs)))
-                    and manifest.excluded == tuple(source.inputs[n] for n in excluded)
+                    and not manifest.excluded
                     and manifest.profile == 'whole-mind-formation-dependency-v1'
                     and manifest.interpretation == interpretation(commit['output']),
                     'Incomplete actual formation input/disposition')

@@ -201,9 +201,8 @@ def configure_memory_proposal(coordinator):
     c=coordinator
     source=InputManifest.decode(c.execution.repo.snapshot(c.execution.permit.scene)['manifest'])
     effect=c.output['effects'][0]
-    selected={p['index'] for p in effect['premises']}
-    require(selected | set(effect['excluded']) == set(range(len(source.inputs))), 'Every actual formation input needs explicit disposition')
-    inputs=tuple(DependencyInput(source.inputs[p['index']].pin,EvidenceUsePurpose(p['role'])) for p in effect['premises'])
+    from .formation_continuation import captured_inputs
+    inputs=captured_inputs(source,c.output)
     c.candidate=None
     owner='memory-candidate' if effect['operation']=='defer' else 'memory'
     if owner=='memory-candidate':
@@ -213,7 +212,7 @@ def configure_memory_proposal(coordinator):
     c.pin=OwnerPin(owner,uuid.UUID(memory.identity(c.scene,'candidate' if owner=='memory-candidate' else 'memory')),1,
                    memory.CANDIDATE if owner=='memory-candidate' else memory.CONTRACT,c.execution.access.subject)
     c.manifest=InputManifest(c.operation,c.pin,inputs,uuid.UUID(memory.identity(c.scene,'capture')),c.execution.access.configuration,
-        excluded=tuple(source.inputs[n] for n in effect['excluded']),profile=FORMATION_DEPENDENCY,
+        profile=FORMATION_DEPENDENCY,
         interpretation=c.output['recognition']['interpretation'])
 
 

@@ -166,6 +166,9 @@ class MemoryCoordinator:
         source = InputManifest.decode(snapshot['manifest'])
         require(all(i['index'] < len(source.inputs) for i in effect['premises']), 'Unadmitted Memory premise')
         inputs = tuple(DependencyInput(source.inputs[i['index']].pin,EvidenceUsePurpose(i['role'])) for i in effect['premises'])
+        if self.output_protocol.COMMIT=='formation-continuation-commit-v1':
+            from .formation_continuation import captured_inputs
+            inputs=captured_inputs(source,self.output)
         previous, excluded = None, ()
         self.candidate = None
         if op in ('adopt','retire-deferred','revise'):

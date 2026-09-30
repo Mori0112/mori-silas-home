@@ -26,6 +26,31 @@ def interpretation(output):
     return output['interpretation'] if output['contract']==OUTPUT else output['recognition']['interpretation']
 
 
+def captured_inputs(source, output):
+    """Retain all current material actually exposed, not just chosen content.
+
+    The accepted output keeps explicit selection/roles. Its initial `excluded`
+    is a content disposition, not a dependency waiver. Continuation `excluded`
+    still names old revision premises; historical review targets are not in
+    source.inputs and are not implicitly made current by this function.
+    """
+    from .dependency import DependencyInput, FORMATION_DEPENDENCY
+    from .source_lineage import EvidenceUsePurpose
+    require(source.profile==FORMATION_DEPENDENCY, 'Missing formation input profile')
+    effect=output['effects'][0]
+    selected={p['index'] for p in effect['premises']}
+    require(selected <= set(range(len(source.inputs))), 'Unadmitted formation selection')
+    for p in effect['premises']:
+        # A content declaration cannot relabel an occurrence as factual support.
+        DependencyInput(source.inputs[p['index']].pin,EvidenceUsePurpose(p['role']))
+    if output['contract'] != OUTPUT:
+        require(selected | set(effect['excluded']) == set(range(len(source.inputs))),
+                'Every actual formation input needs explicit disposition')
+    require(source.interpretation!='expression-only' or interpretation(output)=='expression-only',
+            'Formation input scope cannot upgrade to semantic content')
+    return source.inputs
+
+
 def output_protocol(contract):
     if contract==COMMIT:
         import sys
