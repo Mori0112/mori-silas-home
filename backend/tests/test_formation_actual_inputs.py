@@ -206,6 +206,7 @@ class CompleteFormationInputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expression_owner_in_continuation_cannot_upgrade_when_unselected(self):
         app=self.app(fixture.PacketResponder('no_proposal'))
+        tick=[1000];self.budget.clock=lambda:tick[0]
         self.formation.work_authority=lambda c,w:True
         self.formation.review_authority=lambda c,o:True
         self.formation.memory.continuation_authority=lambda c,r:True
@@ -217,6 +218,10 @@ class CompleteFormationInputTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ingress.run(page['opportunity'])['phase'],'accepted')
             old,pin=self.saved()
             self.responder.interpretation='semantic-content'
+            # Two background calls cannot reserve two output maxima in one
+            # existing window. Advance trusted test time, retaining the same
+            # root and all consumption; no cap increase or input trimming.
+            tick[0]+=1001
             a=EvidenceVersionPin.of(self.evidence('fact A'));calls=self.adapter.calls
             with self.assertRaisesRegex(ValueError,'input scope cannot upgrade'):
                 ingress.continue_target(MemoryContinuation(pin.subject,pin,'revise',(a,pin)))
