@@ -14,7 +14,7 @@ from types import MappingProxyType
 
 from ..db.connection import immediate_transaction
 from .dependency import (DependencyDecision, DependencyError, DependencyOwner, GateLimits,
-                         InputManifest, OwnerHeader, OwnerPin, ROLE_IMPACT)
+                         InputManifest, OwnerHeader, OwnerPin, ROLE_IMPACT, ReplyExpressionPin, FORMATION_DEPENDENCY)
 from .dependency_repository import DependencyRepository
 from .raw_evidence import RawEvidenceError
 from .raw_evidence_repository import RawEvidenceRepository
@@ -38,6 +38,7 @@ class _Traversal:
         self.seen = {}
         self.stack = set()
         self.roots = {}
+        self.anchors = {}
         self.synchronize = True
         self.historical = False
 
@@ -46,6 +47,7 @@ class _Traversal:
         self.seen.clear()
         self.stack.clear()
         self.roots.clear()
+        self.anchors.clear()
         self.synchronize, self.historical = synchronize, historical
 
     def spend(self, amount=1):
@@ -113,11 +115,23 @@ class _Traversal:
             if prior != pin:
                 raise _Denied("conflicting_root_versions")
             height = 0
+        elif type(pin) is ReplyExpressionPin:
+            from .formation_lineage import walk_expression
+            try:
+                height = walk_expression(self, item, depth)
+            except DependencyError:
+                raise
+            except (ValueError, TypeError, KeyError) as error:
+                raise _Denied('expression_unverifiable_or_restricted') from error
         else:
             if pin.subject != self.subject:
                 raise _Denied("subject_mismatch")
             self.stack.add(pin)
             m = self.gate.repository.get(pin)
+            self.gate.require_profile(m)
+            if (m.profile == FORMATION_DEPENDENCY and m.interpretation == 'expression-only'
+                    and item.role.value != 'causal_history'):
+                raise _Denied('expression_result_cannot_upgrade_to_fact')
             if not self.historical:
                 self.gate.require_header(m, current=True)
                 if self.gate.repository.is_restricted(m):
@@ -131,7 +145,7 @@ class _Traversal:
 class DependencyGate:
     def __init__(self, connection: sqlite3.Connection, *,
                  owners: dict[str, DependencyOwner] | None = None, limits: GateLimits | None = None,
-                 cause_gate=None):
+                 cause_gate=None, formation=False, reply_authority=None):
         self.connection = connection
         self.owners = MappingProxyType(dict(owners or {}))
         self.limits = limits or GateLimits()
@@ -140,6 +154,12 @@ class DependencyGate:
         # Trusted server composition only. A declaring owner fails closed if
         # this port is absent; ordinary operations need no cause receipt.
         self.cause_gate = cause_gate
+        self.formation = formation is True
+        self.reply_authority = reply_authority
+
+    def require_profile(self, manifest):
+        if manifest.profile == FORMATION_DEPENDENCY and not self.formation:
+            raise _Denied('formation_profile_not_installed')
 
     def owner(self, pin):
         owner = self.owners.get(pin.owner)
@@ -148,6 +168,7 @@ class DependencyGate:
         return owner
 
     def require_header(self, m, *, current):
+        self.require_profile(m)
         h = self.owner(m.target).read(self.connection, m.target)
         if (type(h) is not OwnerHeader or h.pin != m.target or h.manifest_digest != m.digest
                 or type(h.current) is not bool or (current and not h.current)):
@@ -189,6 +210,7 @@ class DependencyGate:
         the premise's validity. Confirmed A1 changes still commit their own
         complete restrictions, even if a later edge cannot be checked.
         """
+        self.require_profile(m)
         traversal = traversal or _Traversal(self, m.target.subject, now)
         traversal.stack.add(m.target)
         for n, item in enumerate(m.inputs):
@@ -259,6 +281,11 @@ class DependencyGate:
                             if item.pin.subject != m.target.subject:
                                 raise _Denied("subject_mismatch")
                             self.require_header(self.repository.get(item.pin), current=False)
+                        elif type(item.pin) is ReplyExpressionPin:
+                            from .reply_source import ReplySourceRepository
+                            if item.pin.subject != m.target.subject:
+                                raise _Denied('subject_mismatch')
+                            ReplySourceRepository(self.connection).read(str(item.pin.identity),item.pin.subject)
                         else:
                             record = self.evidence.get_by_id(item.pin.evidence_id)
                             actual = EvidenceVersionPin.of(record)

@@ -26,7 +26,8 @@ def preflight(gate, manifest, traversal):
     traversal.stack.add(manifest.target)
     for item in manifest.inputs:
         traversal.walk(item, 1)
-    if not traversal.roots:
+    if not traversal.roots and not (gate.formation and manifest.profile == 'whole-mind-formation-dependency-v1'
+            and manifest.interpretation == 'expression-only' and traversal.anchors):
         raise CauseError("No independently verifiable roots.")
 
 
@@ -36,8 +37,8 @@ def purpose_roots(traversal, roots, purpose):
 
 
 class CauseAdmission:
-    def __init__(self, connection, *, owners=None, authority=None, limits=None):
-        self.gate = DependencyGate(connection, owners=owners, limits=limits)
+    def __init__(self, connection, *, owners=None, authority=None, limits=None, formation=False, reply_authority=None):
+        self.gate = DependencyGate(connection, owners=owners, limits=limits,formation=formation,reply_authority=reply_authority)
         self.connection = connection
         self.repository = CauseRepository(connection)
         self.authority = authority
@@ -80,10 +81,15 @@ class CauseAdmission:
                         return CauseResult(True, "historical_replay_not_use_authority", receipt)
                     manifest = self.gate.repository.get(request.target)
                     self.gate.require_header(manifest, current=True)
+                    from .formation_lineage import FORMATION_CAUSE
+                    if ((request.profile == FORMATION_CAUSE) != (manifest.profile == 'whole-mind-formation-dependency-v1')):
+                        raise CauseError('Mismatched Cause/dependency profile.')
                     if manifest.digest != request.manifest_digest or self.gate.repository.is_restricted(manifest):
                         raise CauseError("Target manifest restricted/mismatch.")
                     preflight(self.gate, manifest, traversal)
                     roots = ordered_roots(traversal.roots.values())
+                    from .formation_lineage import ordered_anchors
+                    anchors = ordered_anchors(traversal.anchors.values())
                     if self.repository.revoked(request, roots):
                         raise CauseError("Root/scope revoked.")
                     latest = self.repository.latest(request.scope)
@@ -96,7 +102,9 @@ class CauseAdmission:
                 with self.gate._budget(traversal):
                     purpose_roots(traversal, roots, request.purpose)
                     with self.gate._atomic("cause_issue"):
-                        receipt = self.repository.append(request, manifest, roots, traversal.now)
+                        if ordered_anchors(traversal.anchors.values()) != anchors:
+                            raise CauseError('Expression anchors changed during admission.')
+                        receipt = self.repository.append(request, manifest, roots, traversal.now,anchors=anchors)
                 return CauseResult(True, "admitted_not_use_authority", receipt)
             except (DependencyError, RawEvidenceError, sqlite3.DatabaseError):
                 return CauseResult(False, "cause_unverifiable_or_restricted")
@@ -157,9 +165,15 @@ class CauseReceiptGate:
         preflight(gate, manifest, traversal)
         if ordered_roots(traversal.roots.values()) != receipt.roots:
             raise _Denied("incomplete_cause_roots")
+        from .formation_lineage import ordered_anchors
+        if ordered_anchors(traversal.anchors.values()) != receipt.anchors:
+            raise _Denied('incomplete_expression_anchors')
 
     def finish(self, gate, manifest, traversal, requirement):
         receipt = self.bound(gate, manifest, requirement)
         if ordered_roots(traversal.roots.values()) != receipt.roots:
             raise _Denied("changed_cause_roots")
+        from .formation_lineage import ordered_anchors
+        if ordered_anchors(traversal.anchors.values()) != receipt.anchors:
+            raise _Denied('changed_expression_anchors')
         purpose_roots(traversal, receipt.roots, requirement.purpose)

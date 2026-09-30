@@ -5,7 +5,7 @@ import json
 import uuid
 
 from .cause_receipt import (CauseError, CauseReceipt, CauseReceiptId, CauseRequest,
-    CauseRevocation, MAX_CAUSE_BYTES, RevocationKind, digest, uuid_value)
+    CauseRevocation, MAX_CAUSE_BYTES, RevocationKind, digest, uuid_value, CAUSE_CONTRACT)
 from .dependency import DependencyInput, GateLimits, canonical, decode_pin, pin_value
 from .source_lineage import EvidenceVersionPin, integer
 from .source_lineage_storage import evidence_read_snapshot
@@ -40,11 +40,24 @@ class CauseRepository:
             raise CauseError("Missing/unbounded receipt.")
         try:
             request = CauseRequest.decode(row["request_json"])
-            roots = tuple(decode_pin(v) for v in json.loads(row["roots_json"]))
-            if (not roots or len(roots) > GateLimits().nodes
+            projection = json.loads(row['roots_json'])
+            anchors = ()
+            if request.profile == CAUSE_CONTRACT:
+                roots = tuple(decode_pin(v) for v in projection)
+                if not roots or roots_json(roots) != row['roots_json']:
+                    raise CauseError('Incomplete/noncanonical legacy roots.')
+            else:
+                from .formation_lineage import profile_json, FORMATION_CAUSE
+                if type(projection) is not dict or set(projection) != {'contract','roots','anchors','interpretation'}:
+                    raise CauseError('Incomplete formation Cause projection.')
+                roots = tuple(decode_pin(v) for v in projection['roots'])
+                anchors = tuple(projection['anchors'])
+                if projection['contract'] != FORMATION_CAUSE or profile_json(roots,anchors,projection['interpretation']) != row['roots_json']:
+                    raise CauseError('Noncanonical formation Cause projection.')
+            if (len(roots) > GateLimits().nodes
                     or any(type(p) is not EvidenceVersionPin for p in roots)
                     or roots != ordered_roots(roots) or len({p.evidence_id for p in roots}) != len(roots)
-                    or roots_json(roots) != row["roots_json"]):
+                    ):
                 raise CauseError("Incomplete/noncanonical roots.")
             integer(row["sequence"], 1)
             integer(row["issued_at_ms"])
@@ -64,8 +77,15 @@ class CauseRepository:
             manifest = DependencyRepository(self.connection).get(request.target)
             if manifest.digest != request.manifest_digest or str(manifest.operation) != row["manifest_id"]:
                 raise CauseError("Receipt manifest binding mismatch.")
+            if request.profile != CAUSE_CONTRACT:
+                from .formation_lineage import validate_projection
+                if projection['interpretation'] != manifest.interpretation:
+                    raise CauseError('Changed Cause interpretation.')
+                validate_projection(request,roots,anchors,manifest)
+            elif manifest.profile != 'whole-mind-dependency-v1':
+                raise CauseError('Legacy receipt cannot certify a formation profile.')
             return CauseReceipt(identity, request, uuid_value(row["manifest_id"]), roots,
-                                row["sequence"], row["issued_at_ms"])
+                                row["sequence"], row["issued_at_ms"],anchors)
         except (TypeError, ValueError, KeyError, RecursionError) as error:
             raise CauseError("Corrupt receipt.") from error
 
@@ -73,7 +93,7 @@ class CauseRepository:
     def get(self, identity):
         """Historical owner readback; no current-use permission is inferred."""
         from .dependency_gate import DependencyGate, _Traversal
-        gate = DependencyGate(self.connection, limits=_HISTORICAL_LIMITS)
+        gate = DependencyGate(self.connection, limits=_HISTORICAL_LIMITS, formation=True)
         traversal = _Traversal(gate, None, 0)
         with gate._budget(traversal):
             receipt = self.bound(identity)
@@ -85,13 +105,16 @@ class CauseRepository:
                 traversal.walk(item, 1)
             if ordered_roots(traversal.roots.values()) != receipt.roots:
                 raise CauseError("Receipt roots do not cover actual inputs.")
+            from .formation_lineage import ordered_anchors
+            if ordered_anchors(traversal.anchors.values()) != receipt.anchors:
+                raise CauseError('Receipt expression anchors do not cover actual inputs.')
         return receipt
 
     def latest(self, scope):
         return self.connection.execute("SELECT id,sequence FROM mind_cause_receipts WHERE scope_key=? ORDER BY sequence DESC LIMIT 1",
                                        (scope.key,)).fetchone()
 
-    def append(self, request, manifest, roots, now):
+    def append(self, request, manifest, roots, now, *, anchors=()):
         if not self.connection.in_transaction:
             raise CauseError("Cause Admission transaction required.")
         latest = self.latest(request.scope)
@@ -99,6 +122,12 @@ class CauseRepository:
             raise CauseError("Stale prior receipt; explicit re-admission lineage required.")
         identity = CauseReceiptId(uuid.uuid4())
         encoded_roots = roots_json(ordered_roots(roots))
+        if request.profile != CAUSE_CONTRACT:
+            from .formation_lineage import profile_json, validate_projection
+            validate_projection(request,roots,anchors,manifest)
+            encoded_roots = profile_json(ordered_roots(roots),anchors,manifest.interpretation)
+        elif anchors:
+            raise CauseError('Legacy Cause cannot inherit expression anchors.')
         if len(encoded_roots.encode()) > MAX_CAUSE_BYTES:
             raise CauseError("Root projection too large.")
         self.connection.execute("INSERT INTO mind_cause_receipts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",

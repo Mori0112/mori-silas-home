@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 
 from .dependency import (DependencyError, InputManifest, MAX_INPUTS, MAX_MANIFEST_BYTES,
-                         OwnerPin, ROLE_IMPACT, canonical, pin_value, source_key)
+                         OwnerPin, ReplyExpressionPin, ROLE_IMPACT, canonical, pin_value, source_key)
 from .source_lineage_storage import evidence_read_snapshot
 
 
@@ -150,6 +150,11 @@ class DependencyRepository:
                     self.get(i.pin)  # Historical exact binding, not current eligibility.
                     if i.pin.subject != m.target.subject:
                         raise DependencyError("Cross-subject dependency.")
+                elif type(i.pin) is ReplyExpressionPin:
+                    from .reply_source import ReplySourceRepository
+                    if i.pin.subject != m.target.subject:
+                        raise DependencyError('Cross-subject expression.')
+                    ReplySourceRepository(self.connection).read(str(i.pin.identity),i.pin.subject)
                 else:
                     record = RawEvidenceRepository(self.connection).get_by_id(i.pin.evidence_id)
                     actual = EvidenceVersionPin.of(record)

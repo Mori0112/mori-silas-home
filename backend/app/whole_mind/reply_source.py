@@ -75,9 +75,25 @@ def _producer(connection, subject, acceptance):
     require(state is not None and snapshot is not None and state['status'] == 'completed'
             and state['home_turn'] == acceptance['turn'] and state['home_attempt'] == acceptance['attempt']
             and state['subject'] == subject.to_database(), 'Incomplete producing Scene acceptance')
-    from .scene_recovery import inspect_effects
-    report = inspect_effects(connection, identity)
-    require(report.stage == 'completed' and not report.blockers, 'Producing owner readback unavailable')
+    # Do not install a nested progress handler here: callers' finite traversal
+    # work budget must continue covering all owner reads on this connection.
+    from .dependency import InputManifest
+    from .dependency_repository import DependencyRepository
+    from .budget import issued
+    from .budget_repository import BudgetRepository
+    manifest = InputManifest.decode(snapshot['manifest'])
+    require(DependencyRepository(connection).get(manifest.target) == manifest, 'Missing producing input manifest')
+    reservation = BudgetRepository(connection).read(issued('reservation',[snapshot['chain'],str(state['home_attempt'])]))
+    require(reservation is not None and reservation['state'] == 'settled'
+            and reservation['subject'] == subject.to_database(), 'Missing producing consumption record')
+    if state['capability'] == 'controlled-memory-v1':
+        from .memory_repository import MemoryRepository
+        MemoryRepository(connection).commit_for_scene(identity)
+    elif state['capability'] in ('controlled-subjective-v1','controlled-action-v1'):
+        from .subjective_commit import DecisionRepository
+        DecisionRepository(connection).commit_for_scene(identity)
+    else:
+        require(state['capability'] == 'controlled-provider-v1', 'Producing capability reader is not installed')
     commit = connection.execute('SELECT id,digest FROM mind_subjective_commits WHERE scene_id=?',
                                 (identity.encode(),)).fetchone()
     return dict(status='complete', scene=identity.encode(), snapshot=state['sealed'],
@@ -205,3 +221,14 @@ Each call rechecks it; a stored binding itself never authorizes another read.
             require(scope.purpose != 'semantic-reuse', 'Semantic reuse requires composed final gate')
             return dict(message_value(source), accepted_version=1, source_binding=identity,
                         use='expression-occurrence-only', producer_status=value['producer']['status'])
+
+    def permits_pin(self, connection, pin):
+        """Final transaction port; this is a read grant, not an allowed snapshot."""
+        from .dependency import ReplyExpressionPin
+        require(connection is self.connection and connection.in_transaction, 'Final source transaction required')
+        self._authority(self.scope)
+        require(type(pin) is ReplyExpressionPin and pin.subject == self.scope.subject
+                and str(pin.identity) in {binding_id(self.scope.subject,r.message) for r in self.scope.references},
+                'Unissued expression pin')
+        require((pin.use == 'semantic-reuse') == (self.scope.purpose == 'semantic-reuse'), 'Changed expression use')
+        return True

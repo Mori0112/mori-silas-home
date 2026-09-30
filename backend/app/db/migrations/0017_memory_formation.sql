@@ -93,3 +93,21 @@ CREATE TRIGGER mind_reply_bindings_no_update BEFORE UPDATE ON mind_reply_binding
 BEGIN SELECT RAISE(ABORT,'Immutable reply binding'); END;
 CREATE TRIGGER mind_reply_bindings_no_delete BEFORE DELETE ON mind_reply_bindings
 BEGIN SELECT RAISE(ABORT,'Immutable reply binding'); END;
+
+-- Neutral source coverage only. Bodies remain with their canonical owners.
+CREATE TABLE mind_formation_materials (
+ id TEXT NOT NULL,
+ version INTEGER NOT NULL CHECK(typeof(version)='integer' AND version=1),
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ manifest_id TEXT NOT NULL UNIQUE REFERENCES mind_dependency_manifests(operation_id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=65536),
+ digest TEXT NOT NULL CHECK(length(digest)=64),
+ PRIMARY KEY(id,version)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_materials_no_replace BEFORE INSERT ON mind_formation_materials
+WHEN EXISTS(SELECT 1 FROM mind_formation_materials WHERE (id=NEW.id AND version=NEW.version) OR manifest_id=NEW.manifest_id)
+BEGIN SELECT RAISE(ABORT,'Immutable material coverage'); END;
+CREATE TRIGGER mind_formation_materials_no_update BEFORE UPDATE ON mind_formation_materials
+BEGIN SELECT RAISE(ABORT,'Immutable material coverage'); END;
+CREATE TRIGGER mind_formation_materials_no_delete BEFORE DELETE ON mind_formation_materials
+BEGIN SELECT RAISE(ABORT,'Immutable material coverage'); END;
