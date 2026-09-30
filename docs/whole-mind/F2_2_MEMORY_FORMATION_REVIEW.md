@@ -1,8 +1,8 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
-Status: **B1/B2 implemented locally; targeted verification and limited prereview
-recheck passed; frozen backend run and precise import-gap supplement recorded
-below; pending external final review; NOT APPROVED**.
+Status: **B1/B2 implemented locally; external R1 reproduced and narrowly repaired;
+R1 targeted 27/27 and adjacent 148/148 passed; one limited read-only recheck found
+no new finding; pending external R1 final review; NOT APPROVED**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No subsequent package, push, PR or merge is authorized.
 
@@ -498,3 +498,135 @@ approval is still required and the split test evidence is explicitly disclosed.
 F2-2 remains **NOT APPROVED / pending external final review**; production durable
 Active **BLOCKED**, Stage 2D **INCOMPLETE**, D-1C **deferred to Move-in Gate**.
 No push, PR, merge, production enablement or later package is authorized/performed.
+
+## External final review R1 — supplemental handoff (2026-09-30)
+
+The earlier prereview closure was not external approval. External review opened
+one P2, F2-2-R1: initial content selection was incorrectly also a dependency
+waiver for actual exposed input. This section records its real reproduction and
+repair, not a claim that the original delivery was defect-free.
+
+### Exact input, original state and red evidence
+
+- R1 ZIP SHA-256: `bbcbfc67b4218d7fa9d6a19e23545e439488228158a27c97c3eb44773f3bb02f`;
+  all 19 manifest members' lengths/hashes verified before use.
+- `00_R1_限定修补授权.md`: 8453 bytes,
+  `3981dd11cf9d9c2c6f3b4686aea4ea94f18682ead1e116f30d3f0a08d199436f`.
+- Original clean reviewed HEAD `194a9fe56e15c48aba0ef8b1de02132ce45a5b3d`,
+  tree `65c407e7e0aebcdb0971a62ba9937cb0da69f59b`; same original F2-2 branch,
+  worktree and main/base `b0515019ef35b39a75c2bb951e852107f942a39e`.
+  Remote main was read back at that base, no reset/stash/rebase/new worktree.
+- Original final ZIP is unchanged: 1204126 bytes,
+  `558229a18764571b5107c5108350a0aaa8ac1613fa07a252a2fa68f3cb5f0174`.
+- Reviewer test copied byte-for-byte outside Git: 7026 bytes,
+  `35939795f16d981edb4de1c2b019e64d13ab51d15ca0233a75b812d82090fd8b`.
+  This file was not part of the reviewed HEAD. The log explicitly identifies
+  the external file, hash, command, clean HEAD, UTC and final unchanged state.
+- `r1-reviewed-head-red.log`, 12:45:56.9555867–12:46:00.1936396 UTC:
+  **3 run / 1 pass / 2 FAIL**, 1.591s, exit 1. Partial-content defer/adopt while
+  both inputs qualify passed. After the first Scene completed, B withdrawal did
+  not stop later candidate adoption; likewise excluding occurrence-only R did
+  not stop semantic-content acceptance. Both failures were `ValueError not
+  raised`, not imports, budget errors or malformed fixture payloads. These are
+  actual migrated temporary Home/Scene/Budget/Memory/Dependency/Cause paths;
+  the package's isolated parameter-routing probe was not used as Home proof.
+
+### Narrow change and the actual consumer closure
+
+| Changed file | R1 behavior / unchanged boundary |
+|---|---|
+| `formation_continuation.py` | `captured_inputs` retains the exact sealed current `source.inputs`, including original roles and pinned versions; validates declared selection and refuses expression-only -> semantic-content. Historical target is not an input merely because it is the review target. |
+| `formation_runtime.py` | create/defer uses the complete current input tuple. Initial output `premises/excluded` remains in the accepted output as content disposition; it is not copied to dependency `excluded` to remove an actual input. |
+| `memory_runtime.py` | Only the named formation continuation uses the same complete capture. Ordinary F2-1 Memory protocol is unchanged. Revision still binds same owner/version `previous` and exact old excluded premises; retire still consumes current authorized disposition inputs, not invalid candidate content. |
+| `memory_repository.py` | Formation Commit readback reconstructs complete expected inputs and interpretation from the sealed Scene and accepted output, independently checks the manifest and empty initial dependency exclusion; the existing revision history check remains. This is reached by current_input, may_use, operation/use readback, Formation result linkage and strict recovery. |
+| `test_formation_actual_inputs.py` | Seven real Home witnesses: original 3 plus Memory current-use/rebuild, continuation's own omitted material, continuation profile ceiling, invalid candidate retire and real encrypted historical restoration. |
+
+No new source/owner/grant, migration, table, field, protocol dispatcher or
+background service was introduced. The complete input tuple is already bounded
+by the existing Scene/material/current-source admission and final wire binding.
+The original Dependency owner creates/checks edges for every manifest input;
+direct source restriction, recursive current gate, Cause root/anchor derivation
+and continuation source-scope closure therefore reach previously unselected B.
+These shared engines were not modified or replaced by cached allowed results.
+Content remains exactly the freely chosen fragment, not all input text.
+
+Original input roles are retained rather than weakened by selected-role claims.
+Silas occurrence remains an anchor, not a new external Evidence root; existing
+root deduplication and unknown-producer rules are unchanged. Formation output
+cannot promote a frozen expression-only scope even by choosing only another
+source, including when that scope comes through an existing Memory/Candidate.
+Necessary same-transaction scope, source, Scene fence, Cause and Budget checks
+remain in the actual accepting and final-use paths. Independent reply failure
+isolation is unchanged and cannot manufacture a storage-success confirmation.
+
+For legitimate revision, only the new Scene's actual current input is captured.
+Old A/B can remain historical `previous/excluded` while valid C produces v2 of
+the same MemoryId; old content/restrictions and origin Budget root remain. An
+invalid deferred candidate may still be retired with a current authorized C,
+without adopting that candidate as a fact or restoring its source. The tests
+independently read the new manifest, original history, Cause roots, projections,
+actual provider call counts and restored Home owners.
+
+Pre-fix unpublished F2-2 records with incomplete captured input are not silently
+rewritten/backfilled or declared independent by the stricter reader; they fail
+closed if supplied to the new strict Commit audit. Original test/evidence files
+remain intact. This does not change the accepted F2-1 protocol or erase history,
+and is not a migration of a production Home. Correct new histories remain
+recoverable even after their source becomes currently restricted.
+
+### Versioned validation, failures preserved, limited review
+
+Same supported Python 3.12.14 / SQLite 3.53.1, fixed dependency paths and local
+age tool as the original delivery; temporary file Home only. No dependency
+installation, real model/account/private database or environment repair.
+Raw commands and environment paths are retained in `run-r1.ps1` and each log.
+
+| Commit / log | Actual outcome |
+|---|---|
+| `a14b59b465495eead96a5b8f939b4b15cc34df39`, `r1-first-fix.log` | Runtime repair + tests; **24 run / 20 pass / 4 ERROR**. Original R1 three passed, but four new cases queried nonexistent SQL column `accepted_at_ms` instead of reading the actual record schema. Test error, not R1 red. |
+| `de927d08e4e970cec91a5d4bef7fefa1aa3c3ccf`, `r1-fixture-confirmed.log` | Test-query-only repair; **24 run / 23 pass / 1 FAIL**. Background continuation's existing window budget rejected before the intended profile boundary. This was not accepted as a correct profile negative. |
+| `111fa462ca94714acb5a6f20f36041c087c24998`, `r1-targeted-confirmed.log` | Only deterministic trusted test-clock scheduling changed; **27/27**, 16.478s, 12:52:12.7102179–12:52:30.5320149 UTC. Includes 7 repository R1 cases, 3 unchanged external repeated controls and 17 neighboring cases; not 27 distinct new tests. Real restricted-candidate encrypted restore included. |
+| Same `111fa462…`, `r1-adjacent-regression.log` | **148/148**, 643.987s, 12:53:19.8941293–13:04:05.4591776 UTC. Formation lineage/prereview/process/recovery/migration, reply source, legacy Memory, Dependency/Cause including CR-R1, and actual read/composition/R1-byte-scope regression. No skips. |
+
+Both successful runs began and ended at the same clean `111fa462…` checkpoint.
+Runtime was last changed at `a14b59b…`; later pre-test commits changed only the
+new test. The last test uses the existing trusted window transition, advancing
+test time by 1001ms before a second background call. All caps, payload/source
+metadata, root/child chain identities and previous debits remain; there was no
+budget increase, refund or input trimming to make the profile test pass.
+The exact expected profile refusal and one real dispatch are asserted.
+
+One limited read-only review by Mencius
+`01a0f1cd-0e22-7dd0-b553-02e7e670fc13` reviewed the R1 delta at `111fa462…` and
+direct consumers. **No new finding**; complete current capture, source/profile
+restriction, valid historical revision/retire, unchanged legacy protocol and
+test authority/budget boundaries confirmed. It read the 27/27 log, ran no tests
+and wrote nothing. Full report is `R1_LIMITED_REVIEW.md` in the supplement; this
+is not external final approval or a new broad architecture audit.
+
+### Impact assessment and stop
+
+No full-backend rerun: the four runtime edits are confined to the new formation
+capture/Commit-readback branches. Shared Dependency/Cause traversal, legacy
+protocol interpretation, migrations/schema/recovery layout, cross-capability
+dispatcher, public Home schema and frontend are unchanged. The 148-case direct
+regression includes original nonempty migration/rollback, maximum shapes,
+cross-page and pinned v9/v10 actual age restoration, plus real process faults.
+0017 remains SHA-256
+`681e0efba6c365bb3b03ca539e57256170e37f0d5e6a7bc22b4d71dd3c8f0433`;
+0001–0016 and all six F0 contracts remain unchanged. No full-suite claim is made
+for the new version. Prior 793 pass/9 loader errors and separate 176/176 at
+`0a9b617…`, and original 35/35 at `a85efce…`, retain their original attribution.
+
+After these tests, only PROJECT_STATUS.md and this record are updated. The
+supplement records the actual final HEAD/tree/clean status, exact R1 increment
+and full base cumulative patch, per-tested-SHA differences, raw red/green logs,
+input/test hashes, limited review and manifest. Patch application is checked
+from both reviewed HEAD and original base in isolated indexes; final trees
+must equal the handoff HEAD. ZIP member size/hash checks are required. No real
+workspace index, original logs or prior ZIP is overwritten.
+
+**R1 repaired locally / pending external review; F2-2 NOT APPROVED.** Production
+durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.
+Local evidence commits only: no push, PR, merge, production enablement or later
+F2/F3/F5 work. Stop here for external review.

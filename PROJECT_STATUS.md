@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-30
-> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 Memory Formation / Recognition B1/B2 已本地实现；定向验证及预审限定复核通过，冻结全量与精确补验结果见下文，待外部终审，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 外部终审 R1 已在原工位真实复现并限定修补，27/27 定向及 148/148 相邻回归通过，一次只读限定复核无新增 finding；仍待外部复核，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-2。
 
 ## 现在在哪
+
+2026-09-30 F2-2-R1 补充交回：已审 `194a9fe56e15c48aba0ef8b1de02132ce45a5b3d` 上原外部三项真实 Home 用例为 1 正对照通过、2 负例 FAIL，确认未选正文的实际输入被遗漏于后续依赖及用途检查。仅修 formation 的完整输入捕获和严格读回，正文部分选择独立保留，历史 previous/excluded 修订及 retire 权限不变。运行修补 `a14b59b465495eead96a5b8f939b4b15cc34df39`，测试夹具收敛后冻结 `111fa462ca94714acb5a6f20f36041c087c24998`：**27/27**（含 3 个外部重复对照，不当成额外独立用例）与 **148/148** 相邻回归，含真实加密恢复、进程退出、CR-R1。一次限定只读复核无新增 finding。未改 SQL/迁移、恢复布局、共享 Dependency/Cause 遍历、旧协议或预算；依据实际影响未重跑全后端，原 793 pass/9 loader errors 与 176/176 均保留其旧版本归属。首轮新增夹具字段错误、下一轮提前遇到既有后台窗口预算的失败日志亦保留，不冒充 R1 红测；未提高额度、删除输入或跳过检查。之后仅本文件与唯一审查记录更新，交回增量及累计 patch/原始日志/哈希，仍 NOT APPROVED；无 push/PR/merge 或生产启用。
 
 2026-09-30 F2-2 本地交回：G3 非空旧库升级/回滚及原约束、G1/G2 全部通过后完成 B1/B2。一次只读预审的 1 P1 + 1 P2 经真实红测、窄修及同一代理限定复核关闭；最后运行修补 `a85efce2f28ec6995680398975b8ee0ab1c4fb8c` 定向 **35/35**。冻结 `0a9b6176984e8349c8203f1cb45616928179d1c9` 完整后端为 **802 run / 793 pass / 9 import ERROR**，不是全绿：提权执行上下文未能加载既有 cryptography/b2sdk 子模块。相同 SHA、解释器和依赖路径在普通受支持上下文可实际导入；仅对九个未加载模块补验 **176/176**，未安装或更换依赖，未重跑全量。两轮起止 SHA/clean 均不变，不拼成一次“969/969”。其后只本文件与唯一审查记录收口；旧失败日志及各版本证据完整保留。仍 NOT APPROVED / 待外部终审；未 push/PR/merge、未启用生产、未开始后续包。下条“尚待冻结”为当时历史状态。
 
