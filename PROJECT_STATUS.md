@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-30
-> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 Memory Formation / Recognition B1/B2 已在独立工位本地实现，定向验证及预审修补已记录，待限定复核、冻结全量及外部终审，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 Memory Formation / Recognition B1/B2 已在独立工位本地实现，定向验证及预审限定复核通过，待冻结全量及外部终审，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。

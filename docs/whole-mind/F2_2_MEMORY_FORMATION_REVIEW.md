@@ -1,7 +1,7 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
-Status: **B1/B2 implemented locally; targeted verification and prereview fixes recorded;
-limited recheck / frozen backend verification pending; NOT APPROVED**.
+Status: **B1/B2 implemented locally; targeted verification and limited prereview
+recheck passed; frozen backend verification pending; NOT APPROVED**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No subsequent package, push, PR or merge is authorized.
 
@@ -397,6 +397,29 @@ check. That remaining path was fixed, not removed from the test.
 clean start/end; includes source/lineage/actual routes/current-use regressions.
 The same reviewer is performing a limited two-finding recheck; no second broad
 review or additional agent. Full backend has not yet run at this record version.
+
+The first limited recheck closed P1 but retained the same P2's intermediate
+capture path: binding first observed v1; later accepted work captures v2; another
+favorite change produces current v3. `85b820442eaac65ed705ff76d01f1496457038e4`,
+`prereview-p2-intermediate-red.log`: **1 run / 1 ERROR**, reproduced that path.
+The narrow fix at `a85efce2f28ec6995680398975b8ee0ab1c4fb8c` additionally accepts
+an exact already-captured reference proven by the current issued work's accepted
+page (or its exact opportunity page). This is a bounded point read, not a global
+search, blanket old-version rule or new persistent authority. A different newly
+invented work carrying that unproven intermediate version remains denied before
+work insertion. Source/current-purpose checks still apply. No SQL, Budget,
+contract, pin, material identity or coverage changes.
+`prereview-p2-intermediate-confirmed.log`: **35/35**, 28.328s,
+10:32:28–10:32:59 UTC, identical clean start/end SHA. It includes the intermediate
+capture witness and all earlier prereview/source/lineage/entry negatives.
+
+The same reviewer completed the limited recheck at `a85efce2f28ec6995680398975b8ee0ab1c4fb8c`:
+**P1 and P2 both closed**, no direct permission/source regression found in the
+narrow fixes. It read the 35/35 raw log and unchanged clean ending, did not run
+tests or write files. This closes those findings only, not external acceptance.
+Original report and both limited rechecks are retained in the external packet's
+`independent-review.md`. The next operation is the single authorized frozen
+full backend regression; no frontend/public schema change requires a frontend run.
 
 ## W1–W10 witness map and limits
 
