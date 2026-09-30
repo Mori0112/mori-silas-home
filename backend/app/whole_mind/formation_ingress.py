@@ -47,6 +47,7 @@ class FormationIngress:
                 'Malformed finite processing request')
         with closing(connect_existing_database(self.app.state.database_path)) as c:
             scene=self.app.state.whole_mind_scene
+            require(self.current(c),'Formation processing deployment blocked')
             require(SubjectIdentityRepository(c).resolve_silas().id==request.subject,'Foreign formation Subject')
             authority=scene.formation.work_authority if scene and scene.formation else None
             def approved():
@@ -62,13 +63,15 @@ class FormationIngress:
                 from .source_lineage import EvidenceVersionPin
                 from .raw_evidence_repository import RawEvidenceRepository
                 from ..db.reply_acceptance import read_completion
-                for p in request.sources:
-                    if type(p) is EvidenceVersionPin:
-                        record=RawEvidenceRepository(c).get_by_id(p.evidence_id)
-                        require(record.subject_id==request.subject and EvidenceVersionPin.of(record)==p,'Foreign/stale work Evidence')
-                    else:
-                        _,rows=read_completion(c,p.turn)
-                        require(any(r['id']==p.message and r['version']==p.version for r in rows),'Forged work reply')
+                from .formation_input import bounded_source_read
+                with bounded_source_read(c):
+                    for p in request.sources:
+                        if type(p) is EvidenceVersionPin:
+                            record=RawEvidenceRepository(c).get_by_id(p.evidence_id)
+                            require(record.subject_id==request.subject and EvidenceVersionPin.of(record)==p,'Foreign/stale work Evidence')
+                        else:
+                            _,rows=read_completion(c,p.turn)
+                            require(any(r['id']==p.message and r['version']==p.version for r in rows),'Forged work reply')
                 repository=FormationWorkRepository(c)
                 work=repository.accept(request,scene.budget.policy.configuration,scene.clock())
                 scene.phase_hook('formation_work_registered')

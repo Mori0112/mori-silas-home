@@ -119,6 +119,9 @@ class FormationExecution(SceneExecution):
     def validate_sources(self,snapshot):
         require(self.source_grant is not None and self.composition.formation.permits_sources(self,self.source_grant),
                 'Formation current read scope lost')
+        from .formation_input import batch_coverage
+        require(canonical(batch_coverage(self.connection,[s['slice'] for s in snapshot['packet']['sources']]))
+                ==canonical(snapshot['packet']['batch_coverage']),'Changed accepted formation batch')
         for source in snapshot['packet']['sources']:
             value=source['slice']; pin=decode_pin(source['source'])
             if type(pin) is EvidenceVersionPin:

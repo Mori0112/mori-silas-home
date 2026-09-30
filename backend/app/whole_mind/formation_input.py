@@ -1,5 +1,7 @@
 """Real bounded verbatim builder and closed formation Snapshot/read boundary."""
 from dataclasses import dataclass
+from contextlib import contextmanager
+import sqlite3
 import uuid
 
 from ..db.connection import immediate_transaction
@@ -56,8 +58,28 @@ def source_member(connection, pin):
         content=message.content,metadata=message.metadata,created_at_ms=message.created_at_ms,evidence=pin_value(pin))
 
 
-def build(execution, grant):
-    """No model. Stable source ordering and verbatim slices, never an experience summary."""
+@contextmanager
+def bounded_source_read(connection):
+    # Independent engineering allowance for source/header replay, not spending.
+    # Do not wrap DependencyGate: it installs its own finite traversal budget.
+    ticks=0
+    def progress():
+        nonlocal ticks
+        ticks+=1
+        return int(ticks>25000)
+    connection.set_progress_handler(progress,100)
+    try:
+        yield
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode==sqlite3.SQLITE_INTERRUPT:
+            from .scene_recovery import SceneReadbackLimitError
+            raise SceneReadbackLimitError('Formation source read engineering bound; page not advanced') from error
+        raise
+    finally:
+        connection.set_progress_handler(None,0)
+
+
+def _read_members(execution,grant):
     e = execution
     require(type(grant) is FormationSourceGrant and grant.subject == e.access.subject and grant.work == e.access.work
             and e.authority() and e.composition.formation.permits_sources(e,grant),'Formation source scope denied')
@@ -89,6 +111,30 @@ def build(execution, grant):
         members.append((value,item))
     require(len({v['id'] for v,_ in members})==len(members),'Duplicate source occurrence')
     members.sort(key=lambda pair:(pair[0]['created_at_ms'],pair[0]['id']))
+    return members,replies
+
+
+def batch_coverage(connection,members):
+    batches={}
+    for v in members:
+        row=connection.execute('SELECT turn_id,role FROM messages WHERE id=?',(v['id'],)).fetchone()
+        require(row is not None and row['role']==v['role'],'Missing accepted batch source')
+        key=(row['turn_id'],row['role'])
+        if key not in batches:
+            count=connection.execute('SELECT COUNT(*) FROM messages WHERE turn_id=? AND role=?',key).fetchone()[0]
+            require(1<=count<=16,'Unsupported accepted batch shape')
+            batches[key]=dict(turn=key[0],role=key[1],accepted_count=count,covered_ids=[],complete=False)
+        batches[key]['covered_ids'].append(v['id'])
+    for value in batches.values(): value['complete']=len(value['covered_ids'])==value['accepted_count']
+    return list(batches.values())
+
+
+def build(execution, grant):
+    """No model. Stable source ordering and verbatim slices, never a summary."""
+    e=execution
+    with bounded_source_read(e.connection):
+        members,replies=_read_members(e,grant)
+        batches=batch_coverage(e.connection,[v for v,_ in members])
     interpretation = 'expression-only' if replies else 'semantic-content'
     owner = FormationMaterialOwner(e.connection,subject=grant.subject,work=grant.work,configuration=e.access.configuration,
         inputs=tuple(i for _,i in members),interpretation=interpretation,clock=e.composition.clock,enabled=True,
@@ -106,6 +152,7 @@ def build(execution, grant):
     require(result.allowed,'Formation material inputs refused: '+result.reason)
     record = owner.repository.read(owner.pin)
     packet = dict(contract='formation-packet-v1',rule=protocol.RULE,material=pin_value(owner.pin),
+        batch_coverage=batches,
         material_digest=digest(record),sources=[dict(source=pin_value(i.pin),role=i.role.value,slice=v,
             extent=dict(start=0,end=len(v['content'])),time_quality='home-acceptance-time-not-experience-time') for v,i in members],
         grouping='source-order-not-experience-boundary',omissions=dict(recall='not_installed',external_link_content='not_fetched'),
@@ -129,7 +176,7 @@ def validate_snapshot(value,state):
     require(manifest.profile==FORMATION_DEPENDENCY and manifest.target==OwnerPin('scene',uuid.UUID(state['id']),1,CONTRACT,
             SubjectId.from_database(state['subject'])),'Foreign formation manifest')
     packet = value['packet']
-    keys(packet,'contract rule material material_digest sources grouping omissions meaning')
+    keys(packet,'contract rule material material_digest sources grouping omissions meaning batch_coverage')
     require(packet['contract']=='formation-packet-v1' and packet['rule']==protocol.RULE
             and packet['grouping']=='source-order-not-experience-boundary'
             and packet['meaning']=='neutral-material-not-a-subjective-summary'
@@ -160,6 +207,18 @@ def validate_snapshot(value,state):
                     and v['source_binding']==str(item.pin.identity) and v['use']=='expression-occurrence-only',
                     'Changed expression source use')
     require(positions==sorted(positions) and canonical(mori)==canonical(value['messages']), 'Changed actual source order')
+    require(type(packet['batch_coverage']) is list and 1<=len(packet['batch_coverage'])<=protocol.MAX_SOURCES,
+            'Missing accepted batch coverage')
+    covered=[]
+    for batch in packet['batch_coverage']:
+        keys(batch,'turn role accepted_count covered_ids complete')
+        require(str(uuid.UUID(batch['turn']))==batch['turn'] and batch['role'] in ('mori','silas')
+                and type(batch['accepted_count']) is int and 1<=batch['accepted_count']<=16
+                and type(batch['covered_ids']) is list and 1<=len(batch['covered_ids'])<=batch['accepted_count']
+                and type(batch['complete']) is bool and batch['complete']==(len(batch['covered_ids'])==batch['accepted_count']),
+                'Partial batch falsely declared complete')
+        covered.extend(batch['covered_ids'])
+    require(len(covered)==len(ids) and set(covered)==ids,'Incomplete/duplicate batch coverage')
     require(len(canonical(value).encode())<=MAX_SNAPSHOT_BYTES,'Unbounded formation Snapshot')
     return manifest
 
@@ -200,6 +259,8 @@ def audit_snapshot_sources(connection,snapshot):
     from ..db.reply_acceptance import message_value
     from .reply_source import ReplySourceRepository
     packet=snapshot['packet']
+    require(canonical(batch_coverage(connection,[s['slice'] for s in packet['sources']]))==canonical(packet['batch_coverage']),
+            'Changed accepted batch history')
     if snapshot['opportunity'] is not None:
         from .formation_work import FormationWorkRepository
         opportunity=FormationWorkRepository(connection).opportunity(snapshot['opportunity'])
