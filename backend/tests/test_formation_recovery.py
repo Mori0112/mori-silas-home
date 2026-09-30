@@ -1,8 +1,11 @@
 """Real migrated owners, maximum finite work, strict v10 and local age restore."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import uuid
 import unittest
 
@@ -28,6 +31,30 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
     body=fixture.FormationRuntimeTests.body
     send=fixture.FormationRuntimeTests.send
     work=fixture.FormationRuntimeTests.work
+
+    def test_pinned_v9_encrypted_restore_then_explicit_forward_migration(self):
+        old=Path(__file__).resolve().parents[2].parent/'f2-1-memory-core'
+        if not old.is_dir():self.skipTest('Pinned v9 checkout is not installed in this environment')
+        root=Path(self.tmp.name)
+        environment=dict(os.environ)
+        environment['PYTHONPATH']=os.pathsep.join((str(old/'backend'),str(old/'backend'/'tests'),environment.get('PYTHONPATH','')))
+        result=subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('formation_v9_support.py')),str(root)],
+            cwd=old,env=environment,capture_output=True,text=True,timeout=120)
+        self.assertEqual(result.returncode,0,result.stderr)
+        print('PINNED_V9_RESTORE='+result.stdout.strip())
+        target=root/'old-restored.sqlite3'
+        with closing(connect_existing_database(target)) as c:
+            before=[tuple(r) for r in c.execute('SELECT * FROM mind_subjective_commits')]
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],16)
+        from app.db.migrator import initialize_database
+        from app.whole_mind.budget_restore import read_restore_boundary
+        initialize_database(target)
+        self.assertIsNotNone(read_restore_boundary(target))
+        with closing(connect_existing_database(target)) as c:
+            self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM mind_subjective_commits')],before)
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],17)
+        _,revision=create_clean_test_checkout(root)
+        self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
 
     async def test_maximum_finite_work_real_encrypted_restore_and_strict_readback(self):
         app=self.app(fixture.PacketResponder('no_proposal'))

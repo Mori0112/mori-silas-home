@@ -42,8 +42,10 @@ class PacketResponder:
                 reply=[dict(role='silas',type='text',content='受控精确操作结果。',metadata={})],speech='ordinary',
                 reply_basis='operation' if operation=='retire-deferred' else 'memory',
                 effects=[dict(type='memory-operation-v1',operation=operation,target=target['identity'],expected=target['version'],
-                    content=None if operation=='retire-deferred' else request['owner_inputs'][0]['record']['content'],
-                    occurred_at_ms=None,premises=[dict(index=0,role='causal_history' if self.interpretation=='expression-only' else 'semantic_content')],excluded=[])])
+                    content=None if operation=='retire-deferred' else (request['owner_inputs'][0]['record']['content']
+                        if request['owner_inputs'] else request['messages'][0]['content']),
+                    occurred_at_ms=None,premises=[dict(index=0,role='causal_history' if self.interpretation=='expression-only' else 'semantic_content')],
+                    excluded=[0] if operation=='revise' else [])])
             raw=canonical(value).encode()
             if len(raw)>min(limit,self.max_output_bytes): raise ValueError('Controlled output too large')
             return raw

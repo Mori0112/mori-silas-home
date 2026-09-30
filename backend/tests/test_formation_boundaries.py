@@ -152,3 +152,23 @@ class FormationBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['phase'],'accepted')
         self.assertEqual(MemoryRepository(self.c).audit_recovery_state(),(0,0,1,2,1,2))
         SceneRepository(self.c).audit_recovery_state()
+
+    async def test_same_memory_rebuilt_on_b_is_not_permanently_poisoned(self):
+        app=self.app()
+        self.formation.memory.continuation_authority=lambda c,r:True
+        async with app.router.lifespan_context(app):
+            _,first=await self.send(app,self.body('A'))
+            self.assertEqual(first['data']['turn']['status'],'completed',first)
+            old=json.loads(self.c.execute('SELECT data_json FROM mind_memory_versions').fetchone()[0])
+            pin=MemoryRepository.pin(old)
+            self.responder.choice='no_proposal'
+            await self.send(app,self.body('B'))
+            self.withdraw_record(self.evidence('A'))
+            result=app.state.whole_mind_formation_ingress.continue_target(
+                MemoryContinuation(pin.subject,pin,'revise',(EvidenceVersionPin.of(self.evidence('B')),)))
+            self.assertEqual(result['phase'],'accepted')
+        self.assertEqual(MemoryRepository(self.c).record(pin),old)
+        from app.whole_mind.memory import MemoryId
+        head=MemoryRepository(self.c).head(MemoryId(pin.identity))
+        self.assertEqual((head['version'],head['content'],head['origin_chain']),(2,'B',old['origin_chain']))
+        self.assertEqual(MemoryRepository(self.c).audit_recovery_state(),(2,1,0,0,0,2))
