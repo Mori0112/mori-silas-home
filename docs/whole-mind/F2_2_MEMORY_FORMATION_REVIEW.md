@@ -1,7 +1,8 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
 Status: **B1/B2 implemented locally; targeted verification and limited prereview
-recheck passed; frozen backend verification pending; NOT APPROVED**.
+recheck passed; frozen backend run and precise import-gap supplement recorded
+below; pending external final review; NOT APPROVED**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No subsequent package, push, PR or merge is authorized.
 
@@ -444,3 +445,56 @@ The full backend is justified once by migration/recovery/common Scene/Commit/
 dispatcher changes; frontend and Home public schema are unchanged. Required
 runtime/SQL/test fixes after any full run must receive separately labelled new
 evidence, not a manufactured combined green total.
+
+## Final frozen verification and docs-only handoff (2026-09-30)
+
+This section supersedes earlier prospective statements about the full run,
+without rewriting their historical evidence. Both runs below used the same
+clean frozen SHA `0a9b6176984e8349c8203f1cb45616928179d1c9`, with identical
+start/end HEAD and empty start/end status. The last runtime/test repair remains
+`a85efce2f28ec6995680398975b8ee0ab1c4fb8c`; subsequent changes are only this
+record and PROJECT_STATUS.md. No SQL/runtime/tests changed during or after
+these runs. No frontend/public protocol change required a frontend run.
+
+| Evidence | Actual result and scope |
+|---|---|
+| `backend-frozen-full.log` | `python -B -m unittest discover -s tests -v`; 10:35:11.8518863–11:03:00.7486236 UTC; 1665.354s; **802 run / 793 pass / 9 loader ERROR**, exit 1, no skips. This full run is FAIL, not green. |
+| `runtime-import-diagnostic.log` | 11:04:36–37 UTC, same frozen SHA; actual imports failed in elevated execution context. Existing cryptography/b2sdk appeared as namespace packages with `__file__=None`; required child modules were not found. |
+| `backend-missing-modules-supported-context.log` | Only the exact nine unloaded modules below, ordinary supported execution context; 11:07:18.4868290–11:50:24.8759201 UTC; 2583.456s; **176/176**, exit 0, no skips. Same interpreter, dependency paths and frozen SHA; not another full discovery run. |
+
+The full-run loader errors were exactly `test_recovery_offsite_cli`,
+`test_recovery_offsite_contracts`, `test_recovery_offsite_discovery`,
+`test_recovery_offsite_handoff`, `test_recovery_offsite_producer`,
+`test_recovery_offsite_reconciliation`, `test_recovery_offsite_supervisor`,
+`test_recovery_offsite_transport`, and
+`test_recovery_offsite_transport_recovery`. Their missing imports were
+`cryptography.hazmat`, `cryptography.exceptions`, or `b2sdk.v3`, not failed
+application assertions. Ordinary-context actual imports of InvalidSignature,
+Ed25519PrivateKey and B2Api succeeded from the existing support site; observed
+versions were cryptography 50.0.1 and b2sdk 2.12.0. The evidence establishes an
+execution-context visibility difference, not a diagnosed global OS root cause.
+No dependency installation, upgrade/downgrade, credential repair or runtime
+change was used. The supplement is evidence for precisely the missing modules;
+it does not erase the original FAIL or establish a single final 969/969 run.
+
+The successful full-run cases include the applicable old BUD-R1, SCN-R1,
+CR-R1, F1-7/8/9 and Memory/Formation paths; the nine-module supplement covers
+the remaining offsite contract/transport/recovery fixtures. All use controlled
+temporary data and existing local tools, not private stores, real providers or
+a renewed D-1C/VM/USB/B2 exercise. Raw failed and successful logs remain separate.
+
+The delivery packet carries exact cumulative and per-tested-SHA patches,
+changed-file list/stat/history, original commands/logs, independent prereview
+and limited rechecks, governing input fingerprints, manifest and hashes.
+The export verifies the cumulative patch against the exact baseline using an
+isolated index and compares the result with final HEAD; it also verifies every
+ZIP member. The final metadata names the actual docs-only handoff HEAD rather
+than pretending that HEAD itself had a new full run. Old migrations 0001–0016
+and F0 remain byte-unchanged; no database, dependency tree, private key or .env
+belongs in the packet. Final local branch must be clean.
+
+No remaining P1/P2 from the single prereview is claimed open, but external
+approval is still required and the split test evidence is explicitly disclosed.
+F2-2 remains **NOT APPROVED / pending external final review**; production durable
+Active **BLOCKED**, Stage 2D **INCOMPLETE**, D-1C **deferred to Move-in Gate**.
+No push, PR, merge, production enablement or later package is authorized/performed.

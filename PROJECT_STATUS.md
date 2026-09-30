@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-30
-> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 Memory Formation / Recognition B1/B2 已在独立工位本地实现，定向验证及预审限定复核通过，待冻结全量及外部终审，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 Memory Formation / Recognition B1/B2 已本地实现；定向验证及预审限定复核通过，冻结全量与精确补验结果见下文，待外部终审，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-2。
 
 ## 现在在哪
+
+2026-09-30 F2-2 本地交回：G3 非空旧库升级/回滚及原约束、G1/G2 全部通过后完成 B1/B2。一次只读预审的 1 P1 + 1 P2 经真实红测、窄修及同一代理限定复核关闭；最后运行修补 `a85efce2f28ec6995680398975b8ee0ab1c4fb8c` 定向 **35/35**。冻结 `0a9b6176984e8349c8203f1cb45616928179d1c9` 完整后端为 **802 run / 793 pass / 9 import ERROR**，不是全绿：提权执行上下文未能加载既有 cryptography/b2sdk 子模块。相同 SHA、解释器和依赖路径在普通受支持上下文可实际导入；仅对九个未加载模块补验 **176/176**，未安装或更换依赖，未重跑全量。两轮起止 SHA/clean 均不变，不拼成一次“969/969”。其后只本文件与唯一审查记录收口；旧失败日志及各版本证据完整保留。仍 NOT APPROVED / 待外部终审；未 push/PR/merge、未启用生产、未开始后续包。下条“尚待冻结”为当时历史状态。
 
 2026-09-30 F2-2 本地验证中：原 G3 非空旧库迁移失败已保留；收到限定续工授权后，0017 配套重建原 Commit header / immediate child，G3 升级/回滚/原约束先通过，再完成 G1/G2 和原 B1/B2。两侧 Home 来源采用正式回复 authority/view，材料为真实有界中性原文组织，不是模型心理总结；自由认领沿原 Memory/Commit 与 Budget owner。v10 严格读回、真实退出、最大工作及本地加密恢复已定向验证。一次只读预审发现 1 P1 + 1 P2，真实红测后窄修，`d8463da77abe117970376161805161a8e0c2665a` 相关 **34/34**；完整后端尚待冻结执行，不引用旧 924/924。本包仍 NOT APPROVED，详见 [F2_2_MEMORY_FORMATION_REVIEW.md](docs/whole-mind/F2_2_MEMORY_FORMATION_REVIEW.md)。下方 F2-1“待合并”和历次“未批准”保留其历史版本归属，不覆盖上方当前状态。
 
