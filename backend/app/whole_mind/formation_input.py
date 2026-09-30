@@ -21,6 +21,11 @@ class FormationSourceGrant:
     subject: SubjectId
     work: str
     sources: tuple
+    configuration: str
+    purpose: str
+    issued_at: int
+    expires_at: int
+    capability: str = protocol.CAPABILITY
 
     def __post_init__(self):
         from .dependency import token
@@ -28,6 +33,17 @@ class FormationSourceGrant:
                 and 1 <= len(self.sources) <= protocol.MAX_SOURCES
                 and all(type(p) in (EvidenceVersionPin,ReplyReference) for p in self.sources),'Invalid formation source grant')
         token(self.work)
+        token(self.configuration)
+        require(self.capability==protocol.CAPABILITY and self.purpose in ('neutral-material','recognition','exact-memory-continuation')
+                and type(self.issued_at) is int and type(self.expires_at) is int
+                and 0<=self.issued_at<self.expires_at<=self.issued_at+MAX_READ_LIFETIME_MS,'Malformed formation read scope')
+
+    @classmethod
+    def for_execution(cls,execution,sources):
+        e=execution;now=e.composition.clock()
+        purpose=('exact-memory-continuation' if getattr(e,'target_continuation',False) else
+                 'recognition' if hasattr(e,'repo') else 'neutral-material')
+        return cls(e.access.subject,e.access.work,sources,e.access.configuration,purpose,now,now+MAX_READ_LIFETIME_MS)
 
 
 def source_member(connection, pin):

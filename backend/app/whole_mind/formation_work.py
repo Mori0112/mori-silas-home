@@ -35,7 +35,7 @@ class FormationWork:
 
     def __post_init__(self):
         require(type(self.subject) is SubjectId and type(self.sources) is tuple
-                and 1<=len(self.sources)<=protocol.MAX_WORK_SOURCES,'Unbounded work scope')
+                and 0<=len(self.sources)<=protocol.MAX_WORK_SOURCES,'Unbounded work scope')
         values=[source_value(p) for p in self.sources]
         require(len({canonical(p) for p in values})==len(values),'Duplicate work source')
 
@@ -118,6 +118,8 @@ class FormationWorkRepository:
         require(page is not None and page['material']==v['material']
                 and self.read(v['work'])['subject']==v['subject'] and v['reason']=='first-coverage'
                 and identity==str(uuid.uuid5(NAMESPACE,'first:'+canonical(v['material']))),'Foreign opportunity coverage')
+        material=FormationMaterialRepository(self.connection).read(decode_pin(v['material']))
+        require(not FormationCoverage(self.connection).new_sources(material),'Deleted first-offering coverage')
         return v
 
     def offer(self,work,page,now):
@@ -125,9 +127,13 @@ class FormationWorkRepository:
         identity=str(uuid.uuid5(NAMESPACE,'first:'+canonical(page['material'])))
         if self.connection.execute('SELECT 1 FROM mind_formation_opportunities WHERE id=?',(identity,)).fetchone():
             return self.opportunity(identity)
+        material=FormationMaterialRepository(self.connection).read(decode_pin(page['material']))
+        coverage=FormationCoverage(self.connection)
+        if not coverage.new_sources(material): return None
         v=dict(contract='formation-opportunity-v1',id=identity,subject=work['subject'],work=work['id'],cursor=page['cursor'],
                material=page['material'],reason='first-coverage',issued_at_ms=now)
         self.connection.execute('INSERT INTO mind_formation_opportunities VALUES(?,?,?,?)',(identity,v['subject'],canonical(v),digest(v)))
+        coverage.record(material,'opportunity',identity)
         return self.opportunity(identity)
 
     def audit_recovery_state(self):
@@ -137,3 +143,60 @@ class FormationWorkRepository:
         for row in self.connection.execute('SELECT id FROM mind_formation_opportunities ORDER BY id'):
             self.opportunity(row[0]);counts[2]+=1
         return tuple(counts)
+
+
+class FormationCoverage:
+    """First offered occurrence index; neither a truth rating nor forgetting."""
+    def __init__(self,connection): self.connection=connection
+
+    @staticmethod
+    def keys(material):
+        from .dependency import ReplyExpressionPin
+        values=[]
+        for item in material['sources']:
+            pin=decode_pin(item['pin'])
+            values.append(('evidence:'+pin.evidence_id.to_database()) if type(pin) is EvidenceVersionPin
+                          else 'expression:'+str(pin.identity) if type(pin) is ReplyExpressionPin else '')
+        require(all(values) and len(set(values))==len(values),'Unsupported occurrence coverage')
+        return values
+
+    def new_sources(self,material):
+        return [key for key in self.keys(material) if not self.connection.execute(
+            'SELECT 1 FROM mind_formation_coverage WHERE subject_id=? AND source_key=?',(material['subject'],key)).fetchone()]
+
+    def record(self,material,kind,reference):
+        require(self.connection.in_transaction and kind in ('home-result','opportunity'),'Coverage accepting transaction required')
+        for key in self.new_sources(material):
+            v=dict(contract='formation-first-offering-v1',subject=material['subject'],source=key,
+                   material=material['id'],version=1,kind=kind,reference=reference)
+            self.connection.execute('INSERT INTO mind_formation_coverage VALUES(?,?,?,?,?,?)',
+                (v['subject'],key,v['material'],1,canonical(v),digest(v)))
+
+    def audit_recovery_state(self):
+        from .dependency import OwnerPin
+        from .formation_material import CONTRACT
+        count=0
+        for row in self.connection.execute('SELECT * FROM mind_formation_coverage ORDER BY subject_id,source_key'):
+            v=decode(row['data_json'],4096)
+            require(set(v)=={'contract','subject','source','material','version','kind','reference'}
+                    and v['contract']=='formation-first-offering-v1' and v['subject']==row['subject_id']
+                    and v['source']==row['source_key'] and v['material']==row['material_id']
+                    and v['version']==row['material_version']==1 and digest(v)==row['digest'],'Corrupt first offering')
+            material=FormationMaterialRepository(self.connection).read(OwnerPin('formation-material',uuid.UUID(v['material']),1,
+                CONTRACT,SubjectId.from_database(v['subject'])))
+            require(material is not None and v['source'] in self.keys(material),'Foreign offering source')
+            if v['kind']=='opportunity':
+                reference=FormationWorkRepository(self.connection).opportunity(v['reference'])
+                require(reference['material']['identity']==v['material'],'Foreign first opportunity')
+            else:
+                require(v['kind']=='home-result','Unknown offering authority')
+                from .formation_repository import FormationRepository
+                from .scene import SceneId
+                from .scene_repository import SceneRepository
+                identity=SceneId(uuid.UUID(v['reference']))
+                require(FormationRepository(self.connection).result(identity) is not None
+                        and SceneRepository(self.connection).read(identity)['home_turn'] is not None
+                        and SceneRepository(self.connection).snapshot(identity)['packet']['material']['identity']==v['material'],
+                        'Missing accepted Home processing result')
+            count+=1
+        return count

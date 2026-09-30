@@ -65,7 +65,7 @@ def install_source_scope(execution,request):
     e.reply_reader=None
     if replies:
         refs=tuple({r.message:r for r in replies}.values())
-        grant=FormationSourceGrant(e.access.subject,e.access.work,refs)
+        grant=FormationSourceGrant.for_execution(e,refs)
         require(e.composition.formation.permits_sources(e,grant),'Unissued continuation ancestor source scope')
         now=e.composition.clock()
         scope=ReplyReadScope(e.access.subject,e.access.work,e.access.configuration,'historical-expression',refs,now,now+MAX_READ_LIFETIME_MS)

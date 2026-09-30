@@ -188,3 +188,21 @@ CREATE TRIGGER mind_formation_opportunities_no_update BEFORE UPDATE ON mind_form
 BEGIN SELECT RAISE(ABORT,'Immutable recognition opportunity'); END;
 CREATE TRIGGER mind_formation_opportunities_no_delete BEFORE DELETE ON mind_formation_opportunities
 BEGIN SELECT RAISE(ABORT,'Immutable recognition opportunity'); END;
+
+CREATE TABLE mind_formation_coverage (
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ source_key TEXT NOT NULL,
+ material_id TEXT NOT NULL,
+ material_version INTEGER NOT NULL CHECK(material_version=1),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=4096),
+ digest TEXT NOT NULL CHECK(length(digest)=64),
+ PRIMARY KEY(subject_id,source_key),
+ FOREIGN KEY(material_id,material_version) REFERENCES mind_formation_materials(id,version)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_coverage_no_replace BEFORE INSERT ON mind_formation_coverage
+WHEN EXISTS(SELECT 1 FROM mind_formation_coverage WHERE subject_id=NEW.subject_id AND source_key=NEW.source_key)
+BEGIN SELECT RAISE(ABORT,'Immutable first offering coverage'); END;
+CREATE TRIGGER mind_formation_coverage_no_update BEFORE UPDATE ON mind_formation_coverage
+BEGIN SELECT RAISE(ABORT,'Immutable first offering coverage'); END;
+CREATE TRIGGER mind_formation_coverage_no_delete BEFORE DELETE ON mind_formation_coverage
+BEGIN SELECT RAISE(ABORT,'Immutable first offering coverage'); END;

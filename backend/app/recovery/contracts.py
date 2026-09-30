@@ -79,6 +79,7 @@ RECOVERY_CLASS_NAMES = (
     "whole_mind_formation_work",
     "whole_mind_formation_pages",
     "whole_mind_formation_opportunities",
+    "whole_mind_formation_coverage",
     "whole_mind_formation_results",
     "whole_mind_formation_uses",
 )

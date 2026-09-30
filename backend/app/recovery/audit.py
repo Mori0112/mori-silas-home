@@ -79,12 +79,13 @@ def audit_database(
             from ..db.reply_acceptance import audit_recovery_state as audit_replies
             from ..whole_mind.reply_source import ReplySourceRepository
             from ..whole_mind.formation_material import FormationMaterialRepository
-            from ..whole_mind.formation_work import FormationWorkRepository
+            from ..whole_mind.formation_work import FormationWorkRepository, FormationCoverage
             from ..whole_mind.formation_repository import FormationRepository
             replies=audit_replies(connection)
             reply_bindings=ReplySourceRepository(connection).audit_recovery_state()
             materials=FormationMaterialRepository(connection).audit_recovery_state()
             formation_work=FormationWorkRepository(connection).audit_recovery_state()
+            formation_coverage=FormationCoverage(connection).audit_recovery_state()
             formation_results=FormationRepository(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
@@ -143,6 +144,7 @@ def audit_database(
         "whole_mind_formation_work": formation_work[0],
         "whole_mind_formation_pages": formation_work[1],
         "whole_mind_formation_opportunities": formation_work[2],
+        "whole_mind_formation_coverage": formation_coverage,
         "whole_mind_formation_results": formation_results[0],
         "whole_mind_formation_uses": formation_results[1],
     }

@@ -50,12 +50,16 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 sources.append(ReplyReference(*reply))
             work=FormationWork(subject,tuple(sources));self.assertEqual(len(work.sources),128)
             ingress=app.state.whole_mind_formation_ingress
+            small=ingress.process_page(FormationWork(subject,(sources[0],sources[1])))
+            self.responder.choice='decline';tick[0]+=1001
+            result=ingress.run(small['opportunity'])
+            self.assertEqual(result['result']['output']['recognition']['choice'],'decline')
             cursor=0;opportunities=[]
             while cursor is not None:
                 page=ingress.process_page(work,cursor=cursor)
                 opportunities.append(page['opportunity']);cursor=page['continuation']
             self.assertEqual(len(set(opportunities)),8)
-            self.assertEqual(self.adapter.calls,64,'Neutral processing must not invoke responder')
+            self.assertEqual(self.adapter.calls,65,'Neutral processing must not invoke responder')
             # Maximum engineering page may exceed the existing spend request
             # bound. Rejection is legal and must not strip sources to fit.
             self.responder.choice='decline'
@@ -63,13 +67,11 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
             from app.whole_mind.budget import BudgetError
             with self.assertRaisesRegex(BudgetError,'Aggregate request limit'):
                 ingress.run(opportunities[0])
-            self.assertEqual(self.adapter.calls,64)
-            small=ingress.process_page(FormationWork(subject,(sources[0],sources[1])))
-            tick[0]+=1001
-            result=ingress.run(small['opportunity'])
-            self.assertEqual(result['result']['output']['recognition']['choice'],'decline')
+            self.assertEqual(self.adapter.calls,65)
+            subset=ingress.process_page(FormationWork(subject,(sources[1],)))
+            self.assertIsNone(subset['opportunity'],'Window regrouping cannot issue new independent review')
         counts=FormationWorkRepository(self.c).audit_recovery_state()
-        self.assertEqual(counts,(2,9,9))
+        self.assertEqual(counts,(3,10,9))
         tools=configured_age_tools();self.assertIsNotNone(tools)
         root=Path(self.tmp.name);_,revision=create_clean_test_checkout(root)
         summary=audit_database(self.path,repository_revision=revision)
@@ -111,7 +113,7 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
             page=app.state.whole_mind_formation_ingress.process_page(self.work())
             app.state.whole_mind_formation_ingress.run(page['opportunity'])
         tables=('home_reply_acceptances','mind_reply_bindings','mind_formation_materials','mind_formation_work',
-                'mind_formation_pages','mind_formation_opportunities','mind_formation_results','mind_formation_uses')
+                'mind_formation_pages','mind_formation_opportunities','mind_formation_results','mind_formation_uses','mind_formation_coverage')
         for table in tables:
             for statement in (f'DELETE FROM {table}',f'INSERT OR REPLACE INTO {table} SELECT * FROM {table}',
                               f'UPDATE {table} SET data_json=data_json'):

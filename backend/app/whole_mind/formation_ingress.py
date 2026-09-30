@@ -52,6 +52,9 @@ class FormationIngress:
             def approved():
                 return self.current(c) and callable(authority) and authority(c,request) is True
             require(approved(),'Unissued formation work')
+            if not request.sources:
+                return dict(work=None,material=None,opportunity=None,continuation=None,
+                            phase='no_admitted_material',semantic_model_calls=0)
             with immediate_transaction(c):
                 require(approved(),'Work authority lost')
                 # Check every source's Subject before even recording work. Body
@@ -68,6 +71,7 @@ class FormationIngress:
                         require(any(r['id']==p.message and r['version']==p.version for r in rows),'Forged work reply')
                 repository=FormationWorkRepository(c)
                 work=repository.accept(request,scene.budget.policy.configuration,scene.clock())
+                scene.phase_hook('formation_work_registered')
                 pages,current=repository.pages(work['id'])
                 if cursor<current:
                     page=next((p for p in pages if p['cursor']==cursor),None)
@@ -77,13 +81,14 @@ class FormationIngress:
                     access=SimpleNamespace(subject=request.subject,work='formation-work:'+work['id'],
                                            configuration=scene.budget.policy.configuration)
                     context=_NeutralRead(c,scene,access,approved)
-                    grant=FormationSourceGrant(request.subject,access.work,request.sources[cursor:cursor+protocol.MAX_SOURCES])
+                    grant=FormationSourceGrant.for_execution(context,request.sources[cursor:cursor+protocol.MAX_SOURCES])
                     packet,_=build(context,grant)
                     page=repository.append_page(work,cursor,packet)
+                    scene.phase_hook('formation_page_written')
                 opportunity=repository.offer(work,page,scene.clock())
-                return dict(work=work['id'],material=page['material'],opportunity=opportunity['id'],
+                return dict(work=work['id'],material=page['material'],opportunity=opportunity['id'] if opportunity else None,
                             continuation=page['end'] if page['end']<len(request.sources) else None,
-                            phase='neutral_material_available',semantic_model_calls=0)
+                            phase='neutral_material_available' if opportunity else 'already_offered_coverage',semantic_model_calls=0)
 
     def run(self,opportunity_id):
         require(type(opportunity_id) is str and str(uuid.UUID(opportunity_id))==opportunity_id,'Typed opportunity reference required')
@@ -104,7 +109,7 @@ class FormationIngress:
             execution.opportunity=opportunity
             work=FormationWorkRepository(c).read(opportunity['work'])
             start=opportunity['cursor']
-            execution.source_grant=FormationSourceGrant(subject,key,tuple(source_read(s) for s in work['sources'][start:start+protocol.MAX_SOURCES]))
+            execution.source_grant=FormationSourceGrant.for_execution(execution,tuple(source_read(s) for s in work['sources'][start:start+protocol.MAX_SOURCES]))
             identity=scene_id(subject,access.entry,key)
             old=execution.repo.read(identity)
             assessment=None
@@ -125,6 +130,7 @@ class FormationIngress:
                     if result is None:
                         output=execution.generate()
                         _,result=accept_output(execution,output)
+                        scene.phase_hook('recognition_accepted')
                     else:
                         execution.restore_read_scope(execution.repo.snapshot(identity))
                     with immediate_transaction(c):

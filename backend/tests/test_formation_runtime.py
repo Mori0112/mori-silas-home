@@ -145,10 +145,10 @@ class FormationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         async with app.router.lifespan_context(app):
             await self.send(app,self.body('普通材料'))
             ingress=FormationIngress(app)
-            page=ingress.process_page(self.work(False))
+            page=ingress.process_page(self.work())
             self.responder.choice='decline'
             result=ingress.run(page['opportunity'])
-            again=ingress.process_page(self.work(False))
+            again=ingress.process_page(self.work())
             self.assertEqual(page['opportunity'],again['opportunity'])
             self.assertTrue(ingress.run(again['opportunity'])['replayed'])
         self.assertEqual(result['result']['operation_status'],'not_proposed')

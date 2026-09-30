@@ -83,7 +83,8 @@ class FormationComposition:
 
     def permits_sources(self,execution,grant):
         return (self.enabled is True and type(grant) is FormationSourceGrant and grant.subject==execution.access.subject
-                and grant.work==execution.access.work and execution.authority()
+                and grant.work==execution.access.work and grant.configuration==execution.access.configuration
+                and grant.issued_at<=execution.composition.clock()<grant.expires_at and execution.authority()
                 and self.source_authority(execution.connection,grant) is True)
 
 
@@ -105,7 +106,7 @@ class FormationExecution(SceneExecution):
             else:
                 _,row=ReplySourceRepository(self.connection).read(str(pin.identity),self.access.subject)
                 sources.append(ReplyReference(row['turn_id'],row['id'],row['version']))
-        self.source_grant=FormationSourceGrant(self.access.subject,self.access.work,tuple(sources))
+        self.source_grant=FormationSourceGrant.for_execution(self,tuple(sources))
         require(self.composition.formation.permits_sources(self,self.source_grant),'Current formation source scope denied')
         replies=tuple(p for p in sources if type(p) is ReplyReference)
         if replies:
@@ -154,7 +155,7 @@ class FormationExecution(SceneExecution):
                     pins.append(EvidenceVersionPin.of(record))
                 extra=self.composition.formation.home_sources(self.connection,self.access.subject,self.home.id)
                 require(type(extra) is tuple,'Typed supplementary source scope required')
-                self.source_grant=FormationSourceGrant(self.access.subject,self.access.work,tuple(pins)+extra)
+                self.source_grant=FormationSourceGrant.for_execution(self,tuple(pins)+extra)
             require(self.source_grant is not None,'Missing exact targetless source scope')
             with immediate_transaction(self.connection):
                 packet,inputs=build(self,self.source_grant)

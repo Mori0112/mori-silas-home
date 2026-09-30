@@ -191,8 +191,8 @@ class MemoryIngress:
                     return dict(scene=identity.encode(),commit=commit['id'],result=commit['result'],phase='accepted_history',replayed=True)
                 assessment = report.stage
             execution.claim(assessment)
-            execution.setup(request,target)
             try:
+                execution.setup(request,target)
                 with execution.pulse:
                     scene.phase_hook('claimed')
                     commit = repo.commit_for_scene(identity)

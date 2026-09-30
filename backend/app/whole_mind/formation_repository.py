@@ -53,6 +53,11 @@ class FormationRepository:
             require(value['operation_status'] == ('rejected' if value['output']['effects'] else 'not_proposed')
                     and value['output']['reply_basis']=='independent','Unaccepted operation cannot confirm success')
         if state['home_turn']:
+            from .formation_work import FormationCoverage
+            from .formation_material import FormationMaterialRepository
+            from .dependency import decode_pin
+            material=FormationMaterialRepository(self.connection).read(decode_pin(snapshot['packet']['material']))
+            require(not FormationCoverage(self.connection).new_sources(material),'Missing Home offering coverage')
             from .decision_scope import DecisionScopeRepository, required_scopes
             require(set(value['scope_pins']) == set(required_scopes(state['home_turn'])),'Missing accepted reply scope')
             for scope,generation in value['scope_pins'].items():
@@ -80,6 +85,12 @@ class FormationRepository:
             operation_status='accepted' if commit else 'rejected' if output['effects'] else 'not_proposed')
         self.connection.execute('INSERT INTO mind_formation_results VALUES(?,?,?,?,?)',
             (value['scene'],value['subject'],value['commit'],canonical(value),digest(value)))
+        if e.home:
+            from .formation_work import FormationCoverage
+            from .formation_material import FormationMaterialRepository
+            from .dependency import decode_pin
+            material=FormationMaterialRepository(self.connection).read(decode_pin(snapshot['packet']['material']))
+            FormationCoverage(self.connection).record(material,'home-result',value['scene'])
         return self.result(e.permit.scene)
 
     def record_use(self, execution, result, messages):
