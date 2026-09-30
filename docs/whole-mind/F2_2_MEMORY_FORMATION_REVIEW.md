@@ -1,10 +1,10 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
-Status: **B1/B2 implemented locally; external R1 reproduced and narrowly repaired;
-R1 targeted 27/27 and adjacent 148/148 passed; one limited read-only recheck found
-no new finding; pending external R1 final review; NOT APPROVED**.
+Status: **B1/B2 implementation passed external final review; F2-2-R1 FIXED / CLOSED;
+F2-2 APPROVED FOR PR CLOSEOUT, awaiting merge (not yet COMPLETE)**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
-Move-in Gate. No subsequent package, push, PR or merge is authorized.
+Move-in Gate. The authorized closeout allows pushing this branch and creating
+one PR; merge, production activation and any subsequent package are not authorized.
 
 Current status supersedes the dated initial G3 stop below; that failure and its
 evidence are preserved, not rewritten as a success. F2-1 is already merged by
@@ -630,3 +630,26 @@ workspace index, original logs or prior ZIP is overwritten.
 durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate.
 Local evidence commits only: no push, PR, merge, production enablement or later
 F2/F3/F5 work. Stop here for external review.
+
+## External final approval and PR closeout (2026-09-30)
+
+The external final review closed F2-2-R1 as **FIXED / CLOSED** and approved
+F2-2 for PR closeout. The reviewed handoff HEAD is
+`1307ffe2aaeaa8e66ce6e0feef35754bed9d55cc` (tree
+`3a433cb5a7c9aa825172c284379d5f88985d6b44`) on the original branch,
+based on `b0515019ef35b39a75c2bb951e852107f942a39e`. From the tested
+`111fa462ca94714acb5a6f20f36041c087c24998` to that handoff HEAD, only
+`PROJECT_STATUS.md` and this review record changed. This closeout changes only
+those two status documents; the eventual PR HEAD must be checked separately and
+must not be described as newly tested runtime.
+
+The R1 version-specific evidence remains 27/27 targeted (including three
+repeated external controls) and 148/148 adjacent regression at `111fa462…`,
+both exit 0 without skips; the latter includes encrypted restore. The original
+full-backend attempt at `0a9b617…` remains 793 pass / 9 loader import errors,
+exit 1, with separate 176/176 at the same SHA. R1 red tests and subsequent
+fixture-scheduling failures remain recorded above; no R1-post-fix full-backend
+result is claimed. External approval permits the docs-only push/PR, not merge or
+production Active. F1 and F2-1 remain complete; F2-2 awaits merge and F2 as a
+whole is not complete. Stage 2D remains INCOMPLETE and D-1C remains deferred
+to the Move-in Gate. No subsequent F2/F3/F5 package begins here.
