@@ -4,6 +4,7 @@ A candidate failure is an authorization stop point, not a green negative test.
 The rollback assertions retain evidence that no old history was damaged.
 """
 import asyncio
+from contextlib import closing
 import hashlib
 import shutil
 import sqlite3
@@ -221,7 +222,7 @@ class FormationMigrationTests(unittest.IsolatedAsyncioTestCase):
         raw = source.read_bytes()
         self.assertNotIn(b'\r', raw)
         checksum = hashlib.sha256(raw).hexdigest()
-        with sqlite3.connect(target) as c:
+        with closing(sqlite3.connect(target)) as c:
             self.assertEqual(c.execute('SELECT checksum FROM schema_migrations WHERE version=17').fetchone()[0], checksum)
         checkout = Path(self.tmp.name) / 'checkout'
         checkout.mkdir()
