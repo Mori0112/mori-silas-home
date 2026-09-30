@@ -1,6 +1,8 @@
 # F2-1 Memory Core implementation / review record
 
-Status: Stage B authorized, **NOT APPROVED / pending external review**.
+Current status: **APPROVED FOR PR CLOSEOUT / awaiting PR merge** (2026-09-30).
+External implementation review passed; F2-1 is not yet COMPLETE. Earlier pending
+review statements below retain their historical version attribution.
 F1 limited engineering COMPLETE; production durable Active BLOCKED;
 Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. No later F2 package.
 
@@ -267,3 +269,34 @@ copied. Stage A's versioned donor observations remain references, not new audits
 **F2-1 is NOT APPROVED / pending external final review.** F1 limited engineering
 COMPLETE; production durable Active BLOCKED; Stage 2D INCOMPLETE;
 D-1C deferred to Move-in Gate. Local commits only; no push/PR/merge or later F2.
+
+## External final review and docs-only PR closeout (2026-09-30)
+
+沈砚's supplied external review approves `a0121be2881bcf961343862d6d1fcec006dbe214`,
+tree `25f1f3f688bea1e729ceae944aad3ef01f3b5388`, for PR closeout. Both P2 fixes
+are accepted; no remaining blocker/high/medium was identified in that review.
+Review document SHA-256: `f8268ae5510a72ea2e966ad910443c7d4ce246319efc07ca53d82bc8c1f0e496`;
+PR authorization SHA-256: `62dc7572e4c3d98c6e8bbe739ae8574f4ff37d97b9dce7a7084fdaab7f836b34`.
+The original 602027-byte review ZIP hash remains
+`03537b776a8077ed1a74a6becfbb5d55e68f250c0a7a0ce018b616e16e0285e4`.
+
+Closeout re-read remote main at `06227f019c6e485409715b40a19f8f3327a26ff2`,
+confirmed the reviewed HEAD/tree, clean checkout, 43-file cumulative list,
+original ZIP/patch and 0016 hashes, and exact-base patch application record's
+tree against Git. Only PROJECT_STATUS.md and this record change after reviewed
+HEAD; runtime/SQL/migrations/tests/F0 and production gates remain unchanged.
+
+Evidence remains 33/33 at `1005325`, frozen 924/924 (no skips, 2586.155s) at
+`acd3634`, and fixture-only 4/4 at `716f0983`; no rerun or summed test count.
+Original red and stopped partial logs remain historical evidence. The external
+reviewer's 6/6 SQLite 3.46.1 synthetic SQL checks supplement, not replace, actual
+Home owner/migrator evidence on supported SQLite 3.53.1; the reviewer did not
+rerun Home's 924 or 4 tests. No tests are run for this docs-only closeout.
+
+This authorization permits pushing the existing branch and creating one PR,
+not merging or enabling auto-merge. Await Mori's explicit merge authorization.
+F1 limited engineering COMPLETE; F2-1 awaiting merge, not F2 COMPLETE; later F2
+packages NOT STARTED. Controlled Memory Core is not automatic memory generation,
+Recall/search, Current Context, real psychological/model validation, production
+presentation or Wake. Production durable Active BLOCKED; Stage 2D INCOMPLETE;
+D-1C deferred to Move-in Gate. Earlier NOT APPROVED records are preserved above.
