@@ -75,3 +75,13 @@ def read_completion(connection, turn_id):
                    or r['version'] < 1 or r['status'] not in ('sent', 'recalled') for r in rows)):
         raise ValueError('Home reply acceptance binding mismatch')
     return value, rows
+
+
+def audit_recovery_state(connection):
+    count=0
+    for row in connection.execute('SELECT turn_id FROM home_reply_acceptances ORDER BY turn_id'):
+        read_completion(connection,row[0])
+        count+=1
+    # Older pre-0017 Home completions legitimately lack this witness. They are
+    # unsupported as new sources, not backfilled from a final-text string.
+    return count

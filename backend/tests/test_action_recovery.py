@@ -80,7 +80,7 @@ class ActionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         manifest=PrivateRecoveryManifest.create(backup_id=str(uuid.uuid4()),created_at_ms=1,repository_revision=revision.revision,
             database_size_bytes=db.stat().st_size,database_sha256="a"*64,migrations=audited.migrations,recovery_counts=audited.counts)
         self.assertEqual(PrivateRecoveryManifest.parse(manifest.to_bytes()),manifest)
-        self.assertEqual(manifest.as_value()["contract_version"],"mori-silas-home-private-recovery-manifest-v9")
+        self.assertEqual(manifest.as_value()["contract_version"],"mori-silas-home-private-recovery-manifest-v10")
         old=manifest.as_value();old["contract_version"]="mori-silas-home-private-recovery-manifest-v7"
         with self.assertRaises(RecoveryContractError):PrivateRecoveryManifest.parse(canonical_json_bytes(old))
         for name in CLASSES:

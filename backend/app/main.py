@@ -158,6 +158,8 @@ def create_app(
     application.state.whole_mind_action_ingress = ActionIngress(application)
     from .whole_mind.memory_ingress import MemoryIngress
     application.state.whole_mind_memory_ingress = MemoryIngress(application)
+    from .whole_mind.formation_ingress import FormationIngress
+    application.state.whole_mind_formation_ingress = FormationIngress(application)
     application.state.whole_mind_scene_admitted = False
     application.state.whole_mind_scene_recovery_cursor = None
     application.state.whole_mind_durable_activation = durable_activation
