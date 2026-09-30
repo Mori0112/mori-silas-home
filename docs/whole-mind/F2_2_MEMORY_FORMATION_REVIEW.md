@@ -143,3 +143,25 @@ NULL turn, live-schema FK/view closure inspection, exact child schema/index/FK
 comparison, three fault points including the end of the migration, old owner
 audits, UPDATE/DELETE/REPLACE and immediate-FK/CHECK/rowid negatives, fresh/repeat/
 checksum and new-checkout LF. Results below will bind the actual tested commit.
+
+### G3 local verification, then G1
+
+`g3-coupled-rebuild-first.log` at `49ef8dbf4718d1eddfdd171f4e04e025c3b6dbb7`
+retains 4 run / 3 pass / 1 teardown error: the fresh-database checksum inspection
+used a SQLite context manager without closing the Windows file handle. All
+migration assertions passed; fixture cleanup was not silently ignored.
+`6f816629ef52274719fa027493eabc05a8439641` fixes only that fixture with `closing`.
+`g3-coupled-rebuild-confirmed.log` reports **4/4**, 2026-09-30 08:25:53–08:25:58 UTC.
+0017 SHA-256 at this gate is
+`35c484abfd38525c2f3bec73979591b9cfa0ce04c5255a8cbdd11d1d082e6274`.
+The original migration failure and both subsequent logs are retained separately.
+G3 is passed for this candidate, not overall F2-2 acceptance.
+
+G1 next adds a narrow accepted-expression view with exact issuer-held scope,
+Home-completion witness readback, producing Scene provenance (legacy input
+lineage remains unknown), current lifecycle checks and no duplicate reply body.
+Targeted tests cover actual completion/outer-commit visibility, an earlier
+accepted Memory without a reply, no-effect replies, replay, forged source rows,
+Subject/version scope, favorite/regenerate/recall and immutable conflict paths.
+This is the source gate checkpoint; final formation/recognition composition,
+G2 and v10 recovery remain unproved and are not presented as complete.
