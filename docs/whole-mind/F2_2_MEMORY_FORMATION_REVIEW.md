@@ -1,6 +1,6 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
-Status: **Stage B authorized; B1 technical gates NOT RUN; NOT APPROVED**.
+Status: **BLOCKED at B1/G3 compatibility gate; NOT APPROVED**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No subsequent package, push, PR or merge is authorized.
 
@@ -55,3 +55,67 @@ If this gate fails, the authorization requires stopping at that concrete issue.
 No existing migration, F0 contract, global connection policy, provider budget,
 frontend/public API or deployment configuration is changed. The new SQL is LF;
 its unpublished checksum will be recorded with each tested checkpoint.
+
+## G3 actual failure and required stop (2026-09-30)
+
+Tested checkpoint: `e967770946b941194a39d35d67e1b405bbbcc0bd`, clean before
+and after execution. Candidate 0017 raw SHA-256:
+`773c7bb6d2a004a2dad9bc492d21fea0a780687b5f7f0c1ac2cbd9083dec9516`.
+
+Command: existing supported interpreter,
+`-B -m unittest tests.test_formation_migration -v`.
+Raw command/environment/UTC headers and traceback: `g3-initial-migration.log`,
+2026-09-30T07:48:51.6325273Z through 07:48:54.8584411Z, exit 1.
+Result: **1 test, 1 ERROR**, not a passing negative test or package acceptance.
+
+The witness first ran four genuine Home/Scene/owner paths against a complete
+0016 temporary file database (migration discovery pinned to unchanged 0001–0016):
+Action, Decision-only, Memory create, Candidate defer. It independently checked
+Action delivered in the separate synthetic local inbox and original owner audits.
+At upgrade, the database contained 4 Commit, 2 Decision, 1 Action, 1 Memory,
+1 Candidate, 2 Memory-use, 4 Turn and 8 Message rows. No successful owner rows
+were fabricated with SQL. Neither private Home nor a real service was used.
+
+The candidate repeats the earlier canonical-header copy/drop/recreate approach.
+Its `DROP TABLE mind_subjective_commits` is incompatible with existing rows in
+`mind_memory_uses`: 0016 declares that table's `commit_id` FK immediate, unlike
+the deferred references from Decision/Memory payload/lifecycle tables. SQLite
+raises `FOREIGN KEY constraint failed` during the real migrator, before version
+0017 registration. This is a failure of **this new candidate**, not evidence that
+the already merged F2-1 runtime or its old migrations are defective.
+
+The exception path independently confirmed exact equality of **all old table
+rows**, complete sqlite schema and schema_migrations; `foreign_key_check` was
+empty and old Memory/Decision/Action owner audits still succeeded. The red log
+includes `G3_FAILURE_FULL_ROLLBACK_CONFIRMED`. This proves rollback, not that the
+forward upgrade works. No schema/data survived from the failed candidate.
+
+Per authorization sections 4/G3 and 6, implementation stops here. G1 has only
+an initial Home witness draft; source grants, actual reply profile and full G1
+checks remain incomplete. G2 is not implemented/tested. B1/B2 formation/review,
+v10 readback, encrypted restore, independent pre-review and frozen full backend
+are NOT RUN. No existing 924/924 or 4/4 evidence is attributed to F2-2.
+
+### Narrow continuation options, not executed
+
+Recommended next candidate: in 0017's same short migration transaction, preserve
+and rebuild the immediate child `mind_memory_uses` together with the canonical
+header, restoring its **identical** columns, FK, unique constraints and immutable
+triggers/indexes and byte-identical historical rows. It has no incoming declared
+FK in 0001–0016. Then repeat this exact nonempty-history gate, add injected late
+failure/full rollback and fresh/repeated/checksum/LF witnesses before any further
+runtime expansion. This costs a wider but finite migration proof; it does not
+require new product behavior, a second Commit registry or changing old SQL.
+It is a proposed direction, not a tested solution or permission to continue past
+the explicit stop condition.
+
+Do not disable foreign_keys, weaken the global connection policy, change old
+checksums, silently reinterpret memory-commit-v1, or create a parallel Commit
+registry. Broad constraint deferral is not used as a workaround. No F0 change is
+proposed. Await direction on continuing with the coupled forward rebuild.
+
+The post-test change is this status/evidence record only. The local blocking
+checkpoint packet contains cumulative patch/list/stat, exact Git state, this
+record, original raw red log and runner, plus hashes. It is **not** the promised
+completed implementation final-review package. Existing work remains preserved;
+no push/PR/merge/production activation or subsequent package has occurred.
