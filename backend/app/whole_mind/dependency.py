@@ -18,7 +18,8 @@ from .source_lineage import EvidenceUsePurpose, EvidenceVersionPin, integer
 DEPENDENCY_CONTRACT = "whole-mind-dependency-v1"
 FORMATION_DEPENDENCY = "whole-mind-formation-dependency-v1"
 FORMATION_TARGETS = {('scene', 'home-scene-v1'), ('formation-material', 'formation-material-v1'),
-                     ('memory', 'memory-experience-v1'), ('memory-candidate', 'memory-deferred-candidate-v1')}
+                     ('memory', 'memory-experience-v1'), ('memory-candidate', 'memory-deferred-candidate-v1'),
+                     ('memory-disposition','memory-candidate-disposition-v1')}
 MAX_INPUTS = 32
 MAX_MANIFEST_BYTES = 65536
 

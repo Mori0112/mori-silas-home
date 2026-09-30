@@ -112,12 +112,14 @@ class MemoryRepository:
             # separately checks Scene/Budget/manifest/Cause acceptance history.
             header = self.connection.execute('SELECT * FROM mind_subjective_commits WHERE id=?',(value['commit'],)).fetchone()
             commit = self.value(header,131072)
-            require(commit['contract']==protocol.COMMIT and header['decision_id'] is None
+            from .formation_continuation import output_protocol as resolve_protocol
+            lifecycle_protocol=resolve_protocol(commit['contract'])
+            require(header['decision_id'] is None
                     and commit['decision'] is None and commit['scene']==header['scene_id']==value['scene']
                     and commit['subject']==header['subject_id']==value['subject']
                     and commit['id']==value['commit'] and type(commit['accepted_at_ms']) is int
                     and commit['accepted_at_ms']==value['accepted_at_ms'], 'Candidate event/Commit binding mismatch')
-            protocol.validate_output(commit['output'])
+            lifecycle_protocol.validate_output(commit['output'])
             require(len(commit['output']['effects'])==1, 'Candidate event has no accepted operation')
             op = commit['output']['effects'][0]
             expected_op = 'defer' if n==1 else 'retire-deferred' if retired else 'adopt'
@@ -158,10 +160,10 @@ class MemoryRepository:
                                                 (commit_id,)).fetchone() is None, 'Orphan Memory operation')
             return None
         commit = self.value(row, 131072)
-        output_protocol = protocol
-        formation = commit.get('contract') == 'formation-memory-commit-v1'
-        if formation:
-            from . import formation as output_protocol
+        from .formation_continuation import output_protocol as resolve_protocol, interpretation
+        output_protocol=resolve_protocol(commit.get('contract'))
+        formation=output_protocol is not protocol
+        formation_new=commit.get('contract')=='formation-memory-commit-v1'
         require(set(commit) == {'contract','id','scene','subject','attempt','fence','snapshot','chain','reservation',
                 'decision','output','scope_pins','manifest','cause','cause_version','result','accepted_at_ms'}
                 and commit['contract'] == output_protocol.COMMIT and row['decision_id'] is None and commit['decision'] is None
@@ -198,14 +200,17 @@ class MemoryRepository:
         require(manifest.inputs==expected_inputs and str(manifest.operation)==commit['id']
                 and str(manifest.capture_event)==protocol.identity(scene.encode(),'capture')
                 and manifest.configuration==state['configuration'], 'Memory manifest/output mismatch')
-        if formation:
+        if formation_new:
             selected = {p['index'] for p in op['premises']}
             excluded = op['excluded']
             require(selected | set(excluded) == set(range(len(source.inputs)))
                     and manifest.excluded == tuple(source.inputs[n] for n in excluded)
                     and manifest.profile == 'whole-mind-formation-dependency-v1'
-                    and manifest.interpretation == commit['output']['recognition']['interpretation'],
+                    and manifest.interpretation == interpretation(commit['output']),
                     'Incomplete actual formation input/disposition')
+        if formation:
+            require(manifest.profile=='whole-mind-formation-dependency-v1'
+                    and manifest.interpretation==interpretation(commit['output']),'Changed formation use interpretation')
         if op['operation']=='revise':
             previous = OwnerPin('memory',uuid.UUID(op['target']),op['expected'],protocol.CONTRACT,pin.subject)
             old_inputs = DependencyRepository(self.connection).get(previous).inputs
@@ -215,7 +220,7 @@ class MemoryRepository:
         else:
             kind = 'candidate' if op['operation']=='defer' else 'terminal' if op['operation']=='retire-deferred' else 'memory'
             require(str(pin.identity)==protocol.identity(scene.encode(),kind) and pin.version==1
-                    and manifest.previous is None and (formation or not manifest.excluded), 'Unexpected new Memory identity/history')
+                    and manifest.previous is None and (formation_new or not manifest.excluded), 'Unexpected new Memory identity/history')
         if op['operation'] in ('adopt','revise','retire-deferred'):
             review = snapshot.get('review')
             require(review is not None and review['identity']==op['target'] and review['version']==op['expected']

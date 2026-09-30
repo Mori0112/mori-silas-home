@@ -35,6 +35,18 @@ class PacketResponder:
     def respond(self,wire,limit):
         body=json.loads(wire)
         self.requests.append(body)
+        if body['kind']=='memory_continuation':
+            from app.whole_mind import formation_continuation
+            request=body['memory_input'];target=request['review'];operation=request['operation']
+            value=dict(contract=formation_continuation.OUTPUT,interpretation=self.interpretation,
+                reply=[dict(role='silas',type='text',content='受控精确操作结果。',metadata={})],speech='ordinary',
+                reply_basis='operation' if operation=='retire-deferred' else 'memory',
+                effects=[dict(type='memory-operation-v1',operation=operation,target=target['identity'],expected=target['version'],
+                    content=None if operation=='retire-deferred' else request['owner_inputs'][0]['record']['content'],
+                    occurred_at_ms=None,premises=[dict(index=0,role='causal_history' if self.interpretation=='expression-only' else 'semantic_content')],excluded=[])])
+            raw=canonical(value).encode()
+            if len(raw)>min(limit,self.max_output_bytes): raise ValueError('Controlled output too large')
+            return raw
         inputs=body['formation_input']['sources']
         reply=[] if body['kind']=='formation_review' else [dict(role='silas',type='text',content='收到这次材料。',metadata={})]
         value=dict(contract=formation.OUTPUT,reply=reply,effects=[],reply_basis='independent',speech='ordinary',
@@ -169,3 +181,24 @@ class FormationRuntimeTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(Exception): FormationIngress(app).process_page(self.work())
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_formation_work').fetchone()[0],0)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_formation_materials').fetchone()[0],before)
+
+    async def test_deferred_candidate_exact_adoption_preserves_original_budget_root(self):
+        app=self.app(PacketResponder('defer'))
+        self.formation.memory.continuation_authority=lambda c,r:True
+        async with app.router.lifespan_context(app):
+            _,reply=await self.send(app,self.body('普通经历允许直接延后。'))
+            self.assertEqual(reply['data']['turn']['status'],'completed',reply)
+            row=self.c.execute('SELECT data_json FROM mind_memory_candidates').fetchone()
+            candidate=json.loads(row[0]);pin=MemoryRepository.pin(candidate)
+            from app.whole_mind.memory_input import MemoryContinuation
+            request=MemoryContinuation(pin.subject,pin,'adopt',(pin,))
+            result=FormationIngress(app).continue_target(request)
+            replay=FormationIngress(app).continue_target(request)
+            self.assertEqual(result['phase'],'accepted')
+            self.assertTrue(replay['replayed'])
+        self.assertEqual(self.adapter.calls,2)
+        chains=[json.loads(r[0]) for r in self.c.execute("SELECT data_json FROM mind_budget_heads WHERE json_extract(data_json,'$.kind')='chain'")]
+        self.assertEqual(len(chains),2)
+        self.assertEqual({v['root'] for v in chains},{candidate['origin_chain']})
+        self.assertEqual(MemoryRepository(self.c).audit_recovery_state(),(1,1,1,2,1,2))
+        SceneRepository(self.c).audit_recovery_state()

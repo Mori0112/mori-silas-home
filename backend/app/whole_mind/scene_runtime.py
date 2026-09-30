@@ -209,7 +209,7 @@ class _SceneDependencyOwner:
         if self.candidate and self.candidate.get('contract') == 'formation-scene-input-v1':
             e.validate_sources(self.candidate)
             return InputManifest.decode(self.candidate['manifest'])
-        if self.candidate and self.candidate.get('contract') == 'memory-scene-input-v1':
+        if self.candidate and self.candidate.get('contract') in ('memory-scene-input-v1','formation-memory-review-v1'):
             from .memory_runtime import MemoryCoordinator
             from .dependency import decode_pin
             for item in self.candidate['owner_inputs']:

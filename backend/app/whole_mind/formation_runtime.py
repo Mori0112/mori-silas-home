@@ -37,9 +37,13 @@ class FormationAdapter:
         from .budget_dispatch import FrozenRequest
         from .budget import UNIT, canonical as wire_canonical
         from .scene import decode
-        require(type(context) is protocol.FormationMaterial and self.responder.max_output_bytes<=policy.output_limit,
+        from .memory_input import MemoryMaterial
+        require((type(context) is protocol.FormationMaterial and kind in ('submit','formation_review')
+                 or type(context) is MemoryMaterial and kind=='memory_continuation')
+                and self.responder.max_output_bytes<=policy.output_limit,
                 'Responder cannot enforce approved output bound')
-        return FrozenRequest(wire_canonical(dict(formation_input=decode(context.value),kind=kind,tools=[],
+        field='memory_input' if type(context) is MemoryMaterial else 'formation_input'
+        return FrozenRequest(wire_canonical(dict(**{field:decode(context.value)},kind=kind,tools=[],
             output_limit=policy.output_limit,configuration=policy.configuration,capability=self.capability,unit=UNIT)).encode())
 
     def validate(self,request,policy):

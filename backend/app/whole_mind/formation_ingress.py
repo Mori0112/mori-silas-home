@@ -37,6 +37,11 @@ class FormationIngress:
         return (MemoryIngress.current(self,connection) and self.app.state.whole_mind_scene.formation is not None
                 and self.app.state.whole_mind_scene.formation.enabled is True)
 
+    def continue_target(self,request):
+        # The original exact target/version issuer and parent/child path remain
+        # authoritative. This is not the targetless opportunity authority.
+        return MemoryIngress.run(self,request)
+
     def process_page(self,request,*,cursor=0):
         require(type(request) is FormationWork and type(cursor) is int and 0<=cursor<protocol.MAX_WORK_SOURCES,
                 'Malformed finite processing request')

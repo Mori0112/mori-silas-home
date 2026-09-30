@@ -105,8 +105,9 @@ class MemoryDependencyOwner:
         if self.c.saved is None:
             return None
         purpose = EvidenceUsePurpose.SEMANTIC_CONTENT
-        if self.c.saved['contract'] == 'formation-memory-commit-v1':
-            if self.c.saved['output']['recognition']['interpretation'] == 'expression-only':
+        if self.c.saved['contract'] in ('formation-memory-commit-v1','formation-continuation-commit-v1'):
+            from .formation_continuation import interpretation
+            if interpretation(self.c.saved['output']) == 'expression-only':
                 purpose = EvidenceUsePurpose.CAUSAL_HISTORY
         return CauseUseRequirement(CauseReceiptId.parse(self.c.saved['cause']), self.c.saved['cause_version'],purpose)
 
@@ -131,7 +132,11 @@ class MemoryCoordinator:
         self.output_protocol = protocol
         if execution.access.capability == 'controlled-formation-v1':
             from . import formation
-            self.output_protocol = formation
+            if getattr(execution,'target_continuation',False):
+                from . import formation_continuation
+                self.output_protocol=formation_continuation
+            else:
+                self.output_protocol = formation
             self.gate = DependencyGate(self.connection,owners=self.owners,cause_gate=CauseReceiptGate(),
                                        formation=True,reply_authority=execution.reply_authority)
 
@@ -151,7 +156,7 @@ class MemoryCoordinator:
         return True
 
     def _proposal(self):
-        if self.output_protocol is not protocol:
+        if self.output_protocol.COMMIT == 'formation-memory-commit-v1':
             from .formation_runtime import configure_memory_proposal
             return configure_memory_proposal(self)
         e = self.execution
@@ -200,6 +205,9 @@ class MemoryCoordinator:
                                 previous.version+1 if previous else 1,protocol.CONTRACT,e.access.subject)
         self.manifest = InputManifest(self.operation,self.pin,inputs,uuid.UUID(protocol.identity(self.scene,'capture')),
                                       e.access.configuration,previous,excluded)
+        if self.output_protocol.COMMIT=='formation-continuation-commit-v1':
+            from dataclasses import replace
+            self.manifest=replace(self.manifest,profile='whole-mind-formation-dependency-v1',interpretation=self.output['interpretation'])
 
     def accept(self, output):
         self.output = self.output_protocol.validate_output(output)
@@ -315,9 +323,10 @@ class MemoryCoordinator:
 
 
 def accept_output(execution, output):
-    output = protocol.validate_output(output)
+    coordinator=MemoryCoordinator(execution)
+    output = coordinator.output_protocol.validate_output(output)
     try:
-        commit = MemoryCoordinator(execution).accept(output)
+        commit = coordinator.accept(output)
     except (SceneError, DependencyError):
         if output['reply_basis'] != 'independent':
             raise

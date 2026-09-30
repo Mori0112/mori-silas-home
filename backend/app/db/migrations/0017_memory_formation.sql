@@ -29,7 +29,14 @@ CREATE TABLE mind_subjective_commits (
     AND json_extract(data_json,'$.output.contract')='controlled-formation-output-v1'
     AND json_array_length(data_json,'$.output.effects')=1
     AND json_extract(data_json,'$.output.effects[0].type')='formation-memory-operation-v1'
-    AND json_extract(data_json,'$.output.effects[0].operation') IN ('create','defer')),
+    AND json_extract(data_json,'$.output.effects[0].operation') IN ('create','defer'))
+   OR
+   (json_extract(data_json,'$.contract')='formation-continuation-commit-v1' AND decision_id IS NULL
+    AND json_type(data_json,'$.decision')='null'
+    AND json_extract(data_json,'$.output.contract')='controlled-formation-continuation-output-v1'
+    AND json_array_length(data_json,'$.output.effects')=1
+    AND json_extract(data_json,'$.output.effects[0].type')='memory-operation-v1'
+    AND json_extract(data_json,'$.output.effects[0].operation') IN ('adopt','revise','retire-deferred')),
    0))
 ) WITHOUT ROWID;
 INSERT INTO mind_subjective_commits(id,scene_id,subject_id,decision_id,data_json,digest)

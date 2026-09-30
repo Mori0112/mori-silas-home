@@ -195,9 +195,10 @@ class MeteredDispatcher:
                     and (binding.issuer == "home-turn-v1" or (c.adapter.capability == 'controlled-memory-v1'
                         and binding.issuer == 'controlled-scene-v1' and callable(binding.parent_chain))
                         or (c.adapter.capability == 'controlled-formation-v1' and binding.issuer == 'controlled-scene-v1'
-                            and binding.kind == 'formation_review' and binding.work.startswith('formation-review:'))),
+                            and ((binding.kind == 'formation_review' and binding.work.startswith('formation-review:'))
+                                 or (binding.kind=='memory_continuation' and callable(binding.parent_chain))))),
                     "Subjective output requires Scene composition")
-        require(binding.parent_chain is None or (c.adapter.capability=='controlled-memory-v1'
+        require(binding.parent_chain is None or (c.adapter.capability in ('controlled-memory-v1','controlled-formation-v1')
                 and binding.issuer=='controlled-scene-v1' and callable(binding.parent_chain)), 'Unapproved budget parent binding')
         subject = SubjectIdentityRepository(self.connection).resolve_silas().id
         require(binding.subject == subject and type(binding.namespace) is uuid.UUID, "Foreign dispatch binding")

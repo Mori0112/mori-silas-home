@@ -116,7 +116,7 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
                    (committed["id" if name=="subjective_commit" else "decision"],)) if committed else ()
             observations.append(EffectReadback(name,"subjective-readback-v1",state["id"],True,
                 "present" if committed else "verified_absent",ref))
-    if formation_capability:
+    if formation_capability and (snapshot is None or snapshot['contract']=='formation-scene-input-v1'):
         from .formation_repository import FormationRepository
         processing_owner = FormationRepository(connection)
         processing = processing_owner.result(identity)
@@ -163,7 +163,7 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
             from .formation_input import audit_snapshot_sources
             references = audit_snapshot_sources(connection,snapshot)
             observations.append(EffectReadback('formation_material','formation-material-v1',state['id'],True,'present',references))
-        if snapshot['contract']=='memory-scene-input-v1':
+        if snapshot['contract'] in ('memory-scene-input-v1','formation-memory-review-v1'):
             from .memory_repository import MemoryRepository
             from .memory_ingress import review_value
             from .dependency import OwnerPin
