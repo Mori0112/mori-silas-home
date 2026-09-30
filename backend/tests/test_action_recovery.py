@@ -64,7 +64,7 @@ class ActionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         for path in MIGRATIONS_DIR.glob("*.sql"):
             if int(path.name[:4])<=14:shutil.copy2(path,old/path.name)
         db=root/"upgrade.sqlite3";self.assertEqual(initialize_database(db,migrations_dir=old).current_version,14)
-        self.assertEqual(upgrade_database(db).applied_versions,(15,));self.assertEqual(upgrade_database(db).applied_versions,())
+        self.assertEqual(upgrade_database(db).applied_versions,(15,16));self.assertEqual(upgrade_database(db).applied_versions,())
         source=MIGRATIONS_DIR/"0015_action_runtime.sql";repo=Path(__file__).resolve().parents[2]
         blob=subprocess.run(["git","-C",str(repo),"show","HEAD:backend/app/db/migrations/0015_action_runtime.sql"],capture_output=True,check=True).stdout
         self.assertEqual(source.read_bytes(),blob);self.assertNotIn(b"\r",blob)
@@ -80,7 +80,7 @@ class ActionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         manifest=PrivateRecoveryManifest.create(backup_id=str(uuid.uuid4()),created_at_ms=1,repository_revision=revision.revision,
             database_size_bytes=db.stat().st_size,database_sha256="a"*64,migrations=audited.migrations,recovery_counts=audited.counts)
         self.assertEqual(PrivateRecoveryManifest.parse(manifest.to_bytes()),manifest)
-        self.assertEqual(manifest.as_value()["contract_version"],"mori-silas-home-private-recovery-manifest-v8")
+        self.assertEqual(manifest.as_value()["contract_version"],"mori-silas-home-private-recovery-manifest-v9")
         old=manifest.as_value();old["contract_version"]="mori-silas-home-private-recovery-manifest-v7"
         with self.assertRaises(RecoveryContractError):PrivateRecoveryManifest.parse(canonical_json_bytes(old))
         for name in CLASSES:

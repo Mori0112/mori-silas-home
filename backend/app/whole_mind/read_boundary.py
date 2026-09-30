@@ -148,7 +148,7 @@ class AcceptedSourceReader:
                 and body.get("capability") == self.permission.capability, "Adapter changed accepted material")
         scope = body.get("scene", {})
         expected_keys = {"scene", "attempt", "fence", "snapshot", "configuration"}
-        if e.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
+        if e.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1"):
             expected_keys.add("scope_pins")
             require(canonical(scope.get("scope_pins")) == canonical(e.subjective_pins), "Changed current scope binding")
         require(set(scope) == expected_keys and scope.get("configuration") == self.permission.configuration,

@@ -28,10 +28,16 @@ def prepare(execution):
 
 
 def accepted(execution):
+    if execution.access.capability == 'controlled-memory-v1':
+        from .memory_repository import MemoryRepository
+        return MemoryRepository(execution.connection).commit_for_scene(execution.permit.scene)
     return DecisionRepository(execution.connection).commit_for_scene(execution.permit.scene)
 
 
 def accept_output(execution, output):
+    if execution.access.capability == 'controlled-memory-v1':
+        from .memory_runtime import accept_output as accept_memory
+        return accept_memory(execution, output)
     output = validate_output(output)
     commit = SubjectiveCoordinator(execution).accept(output)
     require(output["reply_basis"] != "decision" or commit is not None,
@@ -40,6 +46,9 @@ def accept_output(execution, output):
 
 
 def complete(execution, home, output, commit, messages):
+    if execution.access.capability == 'controlled-memory-v1':
+        from .memory_runtime import complete as complete_memory
+        return complete_memory(execution, home, output, commit, messages)
     coordinator = SubjectiveCoordinator(execution)
     with immediate_transaction(execution.connection):
         def guard(connection, row, operation):

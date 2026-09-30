@@ -91,17 +91,27 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1"),"Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1"),"Unknown recovery capability")
     action_capability = state["capability"] == "controlled-action-v1"
-    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1")
+    memory_capability = state['capability'] == 'controlled-memory-v1'
+    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1","controlled-memory-v1")
     committed = None
     delivery = None
     if subjective:
         from .subjective_commit import DecisionRepository
-        committed = DecisionRepository(connection).commit_for_scene(identity)
+        if memory_capability:
+            from .memory_repository import MemoryRepository
+            committed = MemoryRepository(connection).commit_for_scene(identity)
+        else:
+            committed = DecisionRepository(connection).commit_for_scene(identity)
+        if memory_capability and committed and state['status']=='completed' and committed['output']['reply_basis']!='independent':
+            from .memory_repository import MemoryRepository
+            MemoryRepository(connection).read_use(connection.execute('SELECT * FROM mind_memory_uses WHERE scene_id=?',
+                                                                    (state['id'],)).fetchone())
         # Mandatory real readers come from this capability, never caller omission.
-        for name in ("subjective_commit", "decision"):
-            ref = (committed["id" if name=="subjective_commit" else "decision"],) if committed else ()
+        for name in (("subjective_commit", "memory_operation") if memory_capability else ("subjective_commit", "decision")):
+            ref = ((committed['result']['identity'],) if name=='memory_operation' else
+                   (committed["id" if name=="subjective_commit" else "decision"],)) if committed else ()
             observations.append(EffectReadback(name,"subjective-readback-v1",state["id"],True,
                 "present" if committed else "verified_absent",ref))
     # This exact capability has no domain/effect writer, enforced at claim and
@@ -136,6 +146,24 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     if snapshot:
         m = InputManifest.decode(snapshot["manifest"])
         require(DependencyRepository(connection).get(m.target) == m, "Missing/changed Scene dependency manifest")
+        if snapshot['contract']=='memory-scene-input-v1':
+            from .memory_repository import MemoryRepository
+            from .memory_ingress import review_value
+            from .dependency import OwnerPin
+            from .identity import SubjectId
+            from . import memory as memory_protocol
+            import uuid
+            memory_repository = MemoryRepository(connection)
+            for item in snapshot['owner_inputs']:
+                value = memory_repository.record(decode_pin(item['pin']))
+                from .scene import canonical
+                require(value is not None and canonical(value)==canonical(item['record']), 'Changed accepted Memory input history')
+            review = snapshot['review']
+            contract = memory_protocol.CONTRACT if review['owner']=='memory' else memory_protocol.CANDIDATE
+            target = memory_repository.record(OwnerPin(review['owner'],uuid.UUID(review['identity']),review['version'],
+                                                      contract,SubjectId.from_database(state['subject'])))
+            require(target is not None and review_value(target)==review and snapshot['parent_chain']==target['origin_chain'],
+                    'Unknown Memory historical review target')
         for message in snapshot["messages"]:
             budget.evidence(decode_pin(message["evidence"]).evidence_id)
         for message in snapshot["messages"]:

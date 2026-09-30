@@ -26,7 +26,7 @@ from .scene_repository import SceneAccess, SceneRepository
 
 
 class SceneComposition:
-    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None):
+    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None):
         require(type(lease_ms) is int and type(heartbeat_ms) is int
                 and 10 <= lease_ms <= 300000 and 1 <= heartbeat_ms <= lease_ms // 3, "Invalid Scene liveness policy")
         self.enabled, self.lease_ms, self.heartbeat_ms = enabled, lease_ms, heartbeat_ms
@@ -34,6 +34,7 @@ class SceneComposition:
         self.phase_hook = phase_hook or (lambda phase: None)
         self.budget = self.path = None
         self.action = action
+        self.memory = memory
 
     def startup(self, connection, budget):
         require(self.enabled is True and budget.enabled is True and budget.epoch is not None, "Scene startup not admitted")
@@ -41,6 +42,9 @@ class SceneComposition:
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
         self.capability = budget.adapter.capability
+        if self.capability == 'controlled-memory-v1':
+            require(self.memory is not None and self.memory.enabled is True,
+                    'Memory capability requires its owner composition and readers')
         if self.capability == "controlled-action-v1":
             require(self.action is not None, "Action capability requires its delivery composition and readers")
             self.action.validate_binding(budget)
@@ -197,6 +201,12 @@ class _SceneDependencyOwner:
         e = self.execution
         require(connection is e.connection, "Foreign Scene capture connection")
         e.repo.check(e.access,e.permit)
+        if self.candidate and self.candidate.get('contract') == 'memory-scene-input-v1':
+            from .memory_runtime import MemoryCoordinator
+            from .dependency import decode_pin
+            for item in self.candidate['owner_inputs']:
+                require(MemoryCoordinator(e).current_input(decode_pin(item['pin'])),
+                        'Memory input Cause/current-use authority refused before seal')
         if self.candidate:
             for member in self.candidate["messages"]:
                 current=connection.execute("SELECT * FROM messages WHERE id=?",(member["id"],)).fetchone()
@@ -269,6 +279,10 @@ class SceneExecution:
         require(self.connection.in_transaction, "Scene final check needs accepting transaction")
         if not self.authority():
             return False
+        if self.access.capability == 'controlled-memory-v1':
+            memory = self.composition.memory
+            if memory is None or not memory.permits(self, 'generate', None):
+                return False
         if action in ("admit","cancel"):
             return True
         self.repo.check(self.access,self.permit,sealed=True)
@@ -285,7 +299,7 @@ class SceneExecution:
         old = self.repo.snapshot(self.permit.scene)
         if old is not None:
             require(old["chain"] == chain["id"], "Scene budget chain changed")
-            if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
+            if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1"):
                 from .subjective_runtime import prepare
                 prepare(self)
             return self.read_material()
@@ -311,7 +325,7 @@ class SceneExecution:
         decision = self.gate.capture_and_commit("scene",self.owner.operation)
         require(decision.allowed, "Scene input not accepted: " + decision.reason)
         self.composition.phase_hook("sealed")
-        if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1"):
+        if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1"):
             from .subjective_runtime import prepare
             prepare(self)
         return self.read_material()
@@ -333,7 +347,7 @@ class SceneExecution:
             request_scope=lambda: dict(scene=self.permit.scene.encode(),
                 attempt=self.permit.attempt.encode(),fence=self.permit.fence,
                 snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration,
-                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1") else {})))
+                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1") else {})))
         return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
 
     def suspend(self, reason):
@@ -377,7 +391,7 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
-                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1")
+                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1")
                 output = commit = None
                 if subjective:
                     from . import subjective_runtime

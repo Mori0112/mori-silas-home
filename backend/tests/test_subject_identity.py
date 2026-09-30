@@ -240,7 +240,7 @@ class SubjectIdentityMigrationTests(unittest.TestCase):
 
         result = upgrade_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
+        self.assertEqual(result.applied_versions, (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         after = {

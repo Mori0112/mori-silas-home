@@ -114,7 +114,7 @@ class SubjectiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
             if int(path.name[:4])<=13:shutil.copy2(path,old/path.name)
         target=root/"upgrade.sqlite3"
         self.assertEqual(initialize_database(target,migrations_dir=old).current_version,13)
-        self.assertEqual(upgrade_database(target).applied_versions,(14,15))
+        self.assertEqual(upgrade_database(target).applied_versions,(14,15,16))
         self.assertEqual(upgrade_database(target).applied_versions,())
         source=MIGRATIONS_DIR/"0014_subjective_commit.sql";repo=Path(__file__).resolve().parents[2]
         blob=subprocess.run(["git","-C",str(repo),"show","HEAD:backend/app/db/migrations/0014_subjective_commit.sql"],
