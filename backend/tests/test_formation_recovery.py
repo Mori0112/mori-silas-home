@@ -39,8 +39,12 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         environment=dict(os.environ)
         environment['PYTHONPATH']=os.pathsep.join((str(old/'backend'),str(old/'backend'/'tests'),environment.get('PYTHONPATH','')))
         result=subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('formation_v9_support.py')),str(root)],
-            cwd=old,env=environment,capture_output=True,text=True,timeout=120)
+            cwd=old,env=environment,capture_output=True,text=True,encoding='utf-8',timeout=120)
         self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn('Traceback',result.stderr)
+        evidence=json.loads(result.stdout)
+        self.assertEqual(evidence['contract'],'mori-silas-home-private-recovery-manifest-v9')
+        self.assertEqual(evidence['memory_count'],1)
         print('PINNED_V9_RESTORE='+result.stdout.strip())
         target=root/'old-restored.sqlite3'
         with closing(connect_existing_database(target)) as c:

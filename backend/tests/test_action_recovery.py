@@ -64,7 +64,7 @@ class ActionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         for path in MIGRATIONS_DIR.glob("*.sql"):
             if int(path.name[:4])<=14:shutil.copy2(path,old/path.name)
         db=root/"upgrade.sqlite3";self.assertEqual(initialize_database(db,migrations_dir=old).current_version,14)
-        self.assertEqual(upgrade_database(db).applied_versions,(15,16));self.assertEqual(upgrade_database(db).applied_versions,())
+        self.assertEqual(upgrade_database(db).applied_versions,(15,16,17));self.assertEqual(upgrade_database(db).applied_versions,())
         source=MIGRATIONS_DIR/"0015_action_runtime.sql";repo=Path(__file__).resolve().parents[2]
         blob=subprocess.run(["git","-C",str(repo),"show","HEAD:backend/app/db/migrations/0015_action_runtime.sql"],capture_output=True,check=True).stdout
         self.assertEqual(source.read_bytes(),blob);self.assertNotIn(b"\r",blob)

@@ -56,7 +56,7 @@ def assert_no_replace_loss(test, connection, original):
     test.assertEqual(connection.execute("PRAGMA ignore_check_constraints").fetchone()[0], 0)
     test.assertEqual(connection.execute("PRAGMA recursive_triggers").fetchone()[0], 0,
                      "Actual runtime differs from the review witness; report it, do not change global configuration")
-    test.assertEqual(connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 16)
+    test.assertEqual(connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 17)
     before = capture(connection)
     schema = [tuple(row) for row in connection.execute("SELECT type,name,sql FROM sqlite_schema ORDER BY type,name")]
     row = candidate_row(connection, original)
