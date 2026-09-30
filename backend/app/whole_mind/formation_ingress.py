@@ -62,7 +62,7 @@ class FormationIngress:
                 # reads remain bounded by the actual page and exact read scope.
                 from .source_lineage import EvidenceVersionPin
                 from .raw_evidence_repository import RawEvidenceRepository
-                from ..db.reply_acceptance import read_completion
+                from .reply_source import ReplySourceRepository
                 from .formation_input import bounded_source_read
                 with bounded_source_read(c):
                     for p in request.sources:
@@ -70,8 +70,7 @@ class FormationIngress:
                             record=RawEvidenceRepository(c).get_by_id(p.evidence_id)
                             require(record.subject_id==request.subject and EvidenceVersionPin.of(record)==p,'Foreign/stale work Evidence')
                         else:
-                            _,rows=read_completion(c,p.turn)
-                            require(any(r['id']==p.message and r['version']==p.version for r in rows),'Forged work reply')
+                            ReplySourceRepository(c).reference(request.subject,p)
                 repository=FormationWorkRepository(c)
                 work=repository.accept(request,scene.budget.policy.configuration,scene.clock())
                 scene.phase_hook('formation_work_registered')

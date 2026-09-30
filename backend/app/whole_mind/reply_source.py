@@ -108,6 +108,21 @@ class ReplySourceRepository:
         self.connection = connection
 
     @evidence_read_snapshot
+    def reference(self, subject, ref):
+        """Validate current or previously captured version, without granting use."""
+        require(type(ref) is ReplyReference and type(subject) is SubjectId
+                and SubjectIdentityRepository(self.connection).resolve_silas().id==subject,'Foreign reply Subject/reference')
+        acceptance,batch=read_completion(self.connection,ref.turn)
+        source=next((r for r in batch if r['id']==ref.message),None)
+        require(source is not None,'Unaccepted reply identity')
+        identity=binding_id(subject,ref.message)
+        existing=self.connection.execute('SELECT id FROM mind_reply_bindings WHERE id=?',(identity,)).fetchone()
+        value=self.read(identity,subject)[0] if existing else None
+        supported=(source['version'],value['observed_version']) if value else (source['version'],)
+        require(ref.version in supported,'Unaccepted/changed reply version')
+        return acceptance,source,value
+
+    @evidence_read_snapshot
     def read(self, identity, subject):
         """Exact historical audit, not a public content read or current-use grant."""
         require(type(subject) is SubjectId
@@ -189,22 +204,11 @@ Each call rechecks it; a stored binding itself never authorizes another read.
             # Validate the whole batch before any capture; a forged later member
             # cannot cause partial binding writes or domain effects.
             for ref in scope.references:
-                acceptance, batch = read_completion(self.connection, ref.turn)
-                source = next((r for r in batch if r['id'] == ref.message), None)
-                require(source is not None, 'Unaccepted reply identity')
+                acceptance,source,value = self.repository.reference(scope.subject,ref)
                 self._lifecycle(source, scope.purpose)
                 identity = binding_id(scope.subject, ref.message)
-                existing = self.connection.execute('SELECT id FROM mind_reply_bindings WHERE id=?', (identity,)).fetchone()
-                if existing:
-                    value, _ = self.repository.read(identity, scope.subject)
-                    # A prior capture is an exact occurrence witness, not a
-                    # promise that Home's mutable lifecycle version never moves.
-                    # Only that proven version or the currently verified row is
-                    # accepted; arbitrary intermediate/future versions remain denied.
-                    require(ref.version in (value['observed_version'],source['version']),
-                            'Unaccepted/changed reply version')
-                else:
-                    require(source['version'] == ref.version, 'Unaccepted/changed reply version')
+                existing = value is not None
+                if not existing:
                     value = dict(contract=CONTRACT, id=identity, subject=scope.subject.to_database(), turn=ref.turn,
                         message=ref.message, accepted_version=1, observed_version=ref.version, acceptance=digest(acceptance),
                         producer=_producer(self.connection, scope.subject, acceptance),
@@ -222,9 +226,9 @@ Each call rechecks it; a stored binding itself never authorizes another read.
         with immediate_transaction(self.connection):
             self._authority(scope)
             require(identity in {binding_id(scope.subject,r.message) for r in scope.references}, 'Reply outside exact grant')
-            value, source = self.repository.read(identity, scope.subject)
-            ref = next(r for r in scope.references if r.message == value['message'])
-            require(ref.turn == value['turn'] and ref.version <= source['version'], 'Changed exact source reference')
+            ref = next(r for r in scope.references if binding_id(scope.subject,r.message)==identity)
+            _,source,value = self.repository.reference(scope.subject,ref)
+            require(value is not None and ref.turn==value['turn'],'Changed exact source reference')
             self._lifecycle(source, scope.purpose)
             # Semantic reuse requires the additional final Dependency/Cause
             # profile. This source view alone never certifies sentence content.

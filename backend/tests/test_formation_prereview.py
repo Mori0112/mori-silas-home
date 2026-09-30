@@ -88,3 +88,25 @@ class FormationPrereviewTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_regenerate_after_material_preserves_historical_expression_opportunity(self):
         await self._lifecycle_before_recognition('regenerate')
+
+    async def test_captured_occurrence_does_not_authorize_forged_version_or_recalled_content(self):
+        from app.whole_mind.reply_source import ReplyReference
+        from app.whole_mind.formation_work import FormationWork
+        app=self.app(fixture.PacketResponder('no_proposal'))
+        self.formation.work_authority=lambda c,w:True
+        self.formation.review_authority=lambda c,o:True
+        async with app.router.lifespan_context(app):
+            await self.send(app,self.body())
+            ingress=app.state.whole_mind_formation_ingress
+            work=self.work();page=ingress.process_page(work)
+            ref=work.sources[-1]
+            before=self.c.execute('SELECT COUNT(*) FROM mind_formation_work').fetchone()[0]
+            with self.assertRaisesRegex(ValueError,'reply version'):
+                ingress.process_page(FormationWork(work.subject,(ReplyReference(ref.turn,ref.message,999),)))
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_formation_work').fetchone()[0],before)
+            MessageRepository(self.c).recall_for_session(DEFAULT_SESSION_ID,ref.message,expected_version=ref.version)
+            self.responder.choice='create'
+            with self.assertRaisesRegex(ValueError,'Recalled reply'):
+                ingress.run(page['opportunity'])
+            self.assertEqual(self.adapter.calls,1)
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],0)
