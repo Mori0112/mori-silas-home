@@ -78,6 +78,24 @@ class FormationMaterialOwner:
 
     def capture(self, connection, operation):
         require(connection is self.connection and operation == self.operation and self.permitted(),'Material capture denied')
+        from .dependency import ReplyExpressionPin
+        from .source_lineage import EvidenceVersionPin
+        from .raw_evidence_repository import RawEvidenceRepository
+        # Complete identity validation before any first edge may synchronize A1.
+        for item in self.manifest.inputs:
+            if type(item.pin) is EvidenceVersionPin:
+                record = RawEvidenceRepository(connection).get_by_id(item.pin.evidence_id)
+                require(record.subject_id == self.pin.subject, 'Foreign material Evidence')
+                actual = EvidenceVersionPin.of(record)
+                from dataclasses import replace
+                require(replace(item.pin,validity_version=actual.validity_version,lineage_version=actual.lineage_version)==actual
+                        and item.pin.validity_version <= actual.validity_version
+                        and item.pin.lineage_version <= actual.lineage_version,'Forged material Evidence binding')
+            else:
+                require(item.pin.subject == self.pin.subject,'Foreign material source')
+                if type(item.pin) is ReplyExpressionPin:
+                    require(callable(self.gate.reply_authority) and self.gate.reply_authority(connection,item.pin) is True,
+                            'Unissued material expression read')
         return self.manifest
 
     def read(self, connection, pin):
