@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-30
-> 当前施工：F1-9 已经 PR #39 合入 main `06227f019c6e485409715b40a19f8f3327a26ff2`，F1 有限工程 COMPLETE。F2-1 Memory Core 已获外部实现终审批准，APPROVED FOR PR CLOSEOUT / 待 PR 合并，尚不记为 COMPLETE。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2 后续包未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 实现终审通过，APPROVED FOR PR CLOSEOUT、等待合并（尚非 COMPLETE）；F2-2-R1 FIXED / CLOSED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,17 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-1。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-2。
 
 ## 现在在哪
+
+2026-09-30 F2-2 外部终审：原工位交回 HEAD `1307ffe2aaeaa8e66ce6e0feef35754bed9d55cc` 获准纯文档 PR 收尾；R1 FIXED / CLOSED，F2-2 APPROVED FOR PR CLOSEOUT、待合并，不代表 F2 整体完成或生产可用。R1 修补后证据仍只属于已测代码/测试 `111fa462ca94714acb5a6f20f36041c087c24998`：27/27 定向（含 3 个外部重复对照）及 148/148 相邻回归；R1 后未重跑完整后端。原 `0a9b6176984e8349c8203f1cb45616928179d1c9` 的 793 pass / 9 loader import errors 与同 SHA 单独 176/176 维持原归属，不能合成一次全绿。原 G3 阻点、预审 finding、R1 红测和夹具收敛失败均保留在下方历史与审查记录；本轮仅状态文档收尾，不修改代码或测试、不启用 production Active，PR 合并须 Mori 再授权。
+
+2026-09-30 F2-2-R1 补充交回：已审 `194a9fe56e15c48aba0ef8b1de02132ce45a5b3d` 上原外部三项真实 Home 用例为 1 正对照通过、2 负例 FAIL，确认未选正文的实际输入被遗漏于后续依赖及用途检查。仅修 formation 的完整输入捕获和严格读回，正文部分选择独立保留，历史 previous/excluded 修订及 retire 权限不变。运行修补 `a14b59b465495eead96a5b8f939b4b15cc34df39`，测试夹具收敛后冻结 `111fa462ca94714acb5a6f20f36041c087c24998`：**27/27**（含 3 个外部重复对照，不当成额外独立用例）与 **148/148** 相邻回归，含真实加密恢复、进程退出、CR-R1。一次限定只读复核无新增 finding。未改 SQL/迁移、恢复布局、共享 Dependency/Cause 遍历、旧协议或预算；依据实际影响未重跑全后端，原 793 pass/9 loader errors 与 176/176 均保留其旧版本归属。首轮新增夹具字段错误、下一轮提前遇到既有后台窗口预算的失败日志亦保留，不冒充 R1 红测；未提高额度、删除输入或跳过检查。之后仅本文件与唯一审查记录更新，交回增量及累计 patch/原始日志/哈希，仍 NOT APPROVED；无 push/PR/merge 或生产启用。
+
+2026-09-30 F2-2 本地交回：G3 非空旧库升级/回滚及原约束、G1/G2 全部通过后完成 B1/B2。一次只读预审的 1 P1 + 1 P2 经真实红测、窄修及同一代理限定复核关闭；最后运行修补 `a85efce2f28ec6995680398975b8ee0ab1c4fb8c` 定向 **35/35**。冻结 `0a9b6176984e8349c8203f1cb45616928179d1c9` 完整后端为 **802 run / 793 pass / 9 import ERROR**，不是全绿：提权执行上下文未能加载既有 cryptography/b2sdk 子模块。相同 SHA、解释器和依赖路径在普通受支持上下文可实际导入；仅对九个未加载模块补验 **176/176**，未安装或更换依赖，未重跑全量。两轮起止 SHA/clean 均不变，不拼成一次“969/969”。其后只本文件与唯一审查记录收口；旧失败日志及各版本证据完整保留。仍 NOT APPROVED / 待外部终审；未 push/PR/merge、未启用生产、未开始后续包。下条“尚待冻结”为当时历史状态。
+
+2026-09-30 F2-2 本地验证中：原 G3 非空旧库迁移失败已保留；收到限定续工授权后，0017 配套重建原 Commit header / immediate child，G3 升级/回滚/原约束先通过，再完成 G1/G2 和原 B1/B2。两侧 Home 来源采用正式回复 authority/view，材料为真实有界中性原文组织，不是模型心理总结；自由认领沿原 Memory/Commit 与 Budget owner。v10 严格读回、真实退出、最大工作及本地加密恢复已定向验证。一次只读预审发现 1 P1 + 1 P2，真实红测后窄修，`d8463da77abe117970376161805161a8e0c2665a` 相关 **34/34**；完整后端尚待冻结执行，不引用旧 924/924。本包仍 NOT APPROVED，详见 [F2_2_MEMORY_FORMATION_REVIEW.md](docs/whole-mind/F2_2_MEMORY_FORMATION_REVIEW.md)。下方 F2-1“待合并”和历次“未批准”保留其历史版本归属，不覆盖上方当前状态。
 
 2026-09-30 F2-1 外部终审通过：沈砚批准已审 `a0121be2881bcf961343862d6d1fcec006dbe214` / tree `25f1f3f688bea1e729ceae944aad3ef01f3b5388`，两项 P2 已关闭，无剩余阻断本次 PR 收尾的 blocker/high/medium。本轮只更新两份状态文档、推送现有分支并创建 PR；合并须 Mori 后续明确授权。924/924 仍只属于 `acd3634`，随后 fixture-only 4/4 属于 `716f0983`；不重跑或冒称新 HEAD 全量通过。下条“未批准/未推送”保留为当时交回历史，不覆盖本条现行状态。
 
@@ -73,7 +81,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前停止点：F2-1 Memory Core APPROVED FOR PR CLOSEOUT / 待 PR 合并。只允许本轮两份状态文档收尾、推送现有分支与创建 PR；不自动合并、不启用生产、不开始后续 F2 包。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
+当前停止点：F2-2 实现终审通过，APPROVED FOR PR CLOSEOUT；只允许推送现有分支并创建指向 main 的 PR，合并须 Mori 再授权。不启用生产、不开始后续包。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
@@ -334,7 +342,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 图片、视频和自定义背景仍以 Data URL 保存，容易触及浏览器存储上限。
 - HTTP API 尚未暴露旧数据导入或附件接口；会话、消息、turn、动作、搜索和同步设置 API 已通过统一 Repository 接入前端。
 - authoritative SQLite data 与未来 Whole Mind 正式 durable state 的自动加密异地备份、真实 restore drill 尚未实现；附件尚未启用，不要求为了 2D 先实现，将来正式启用后必须纳入一致恢复点。
-- Whole Mind F0 与 F1 有限工程范围已完成并合入上述固定 main；F2-1 Memory Core 已获外部实现终审批准，待 PR 合并，尚非 COMPLETE。production Active 仍被 Move-in Gate 阻断；Stage 2D INCOMPLETE，D-1C 延后。在 Move-in Gate 通过前不得承载不可丢失的正式长期 durable subjective state 或正式私人数据。
+- Whole Mind F0 与 F1 有限工程范围已完成，F2-1 已合入固定 main；F2-2 外部终审通过、待 PR 合并，合并前不标 COMPLETE。production Active 仍被 Move-in Gate 阻断；Stage 2D INCOMPLETE，D-1C 延后。在 Move-in Gate 通过前不得承载不可丢失的正式长期 durable subjective state 或正式私人数据。
 - 没有真实身份认证、真实模型、长期记忆、主动消息、推送或语音。
 - 没有 CI、脱敏结构化日志和面向用户的正式错误提示；本地受支持 Uvicorn 启动方式已关闭访问日志，未来代理与部署仍需保证不记录含搜索词的查询字符串。
 - 当前版本不能公开部署，也不能承载正式私人聊天数据。

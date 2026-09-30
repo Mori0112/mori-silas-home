@@ -25,8 +25,11 @@ class MemoryMaterial:
 
 
 def validate_snapshot(value, state):
+    selected_protocol=protocol
+    if value.get('contract')=='formation-memory-review-v1':
+        from . import formation_continuation as selected_protocol
     keys(value, 'contract scene subject chain manifest messages declarations configuration capability recovery escalation owner_inputs review parent_chain operation')
-    require(value['contract']==protocol.SNAPSHOT and state['capability']==value['capability']==protocol.CAPABILITY
+    require(value['contract']==selected_protocol.SNAPSHOT and state['capability']==value['capability']==selected_protocol.CAPABILITY
             and value['scene']==state['id'] and value['subject']==state['subject']
             and value['configuration']==state['configuration'] and state['home_turn'] is None,
             'Foreign Memory input snapshot')
@@ -50,7 +53,8 @@ def validate_snapshot(value, state):
     for owner,item in zip(owners,m.inputs[len(messages):]):
         keys(owner,'pin record')
         require(type(item.pin) is OwnerPin and item.pin.owner in ('memory','memory-candidate')
-                and canonical(owner['pin'])==canonical(pin_value(item.pin)) and item.role.value=='semantic_content'
+                and canonical(owner['pin'])==canonical(pin_value(item.pin))
+                and item.role.value in (('semantic_content','causal_history') if selected_protocol is not protocol else ('semantic_content',))
                 and owner['record']['subject']==state['subject'], 'Foreign owner input')
     review = value['review']
     keys(review,'owner identity version record_digest manifest')
@@ -87,7 +91,7 @@ class MemoryInputReader:
         self.execution = execution
         require(execution.authority(), 'Memory read issuer lost authorship')
         snapshot = execution.repo.snapshot(execution.permit.scene)
-        require(snapshot['contract']==protocol.SNAPSHOT, 'Wrong read grant contract')
+        require(snapshot['contract']==('formation-memory-review-v1' if getattr(execution,'target_continuation',False) else protocol.SNAPSHOT), 'Wrong read grant contract')
         self.snapshot = canonical(snapshot)
         now = execution.composition.clock()
         self.permission = MemoryReadPermission(execution.access.subject.to_database(),execution.permit.scene.encode(),
@@ -117,7 +121,7 @@ class MemoryInputReader:
         from .budget import decode as decode_wire
         body = decode_wire(request.wire.decode(),1048576)
         require(set(body)=={'memory_input','kind','tools','output_limit','configuration','capability','unit','scene'}
-                and body['kind']=='memory_continuation' and body['capability']==protocol.CAPABILITY
+                and body['kind']=='memory_continuation' and body['capability']==e.access.capability
                 and body['configuration']==self.permission.configuration
                 and canonical(body['memory_input'])==actual.value, 'Adapter changed exact Memory material')
         expected = dict(scene=self.permission.scene,attempt=self.permission.attempt,fence=self.permission.fence,

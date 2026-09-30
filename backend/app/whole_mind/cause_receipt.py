@@ -95,6 +95,7 @@ class CauseRequest:
     authorization_event: uuid.UUID
     configuration: str
     previous: CauseReceiptId | None = None
+    profile: str = CAUSE_CONTRACT
 
     def __post_init__(self):
         if (type(self.operation) is not uuid.UUID or type(self.authorization_event) is not uuid.UUID
@@ -105,13 +106,15 @@ class CauseRequest:
         if self.previous is not None and type(self.previous) is not CauseReceiptId:
             raise TypeError("Typed prior receipt required.")
         token(self.configuration)
+        if self.profile not in (CAUSE_CONTRACT,'whole-mind-formation-cause-v1'):
+            raise CauseError('Unsupported Cause profile.')
 
     @property
     def scope(self):
         return CauseScope.of(self.target, self.purpose)
 
     def encode(self):
-        return canonical(dict(contract=CAUSE_CONTRACT, operation=str(self.operation),
+        return canonical(dict(contract=self.profile, operation=str(self.operation),
             target=pin_value(self.target), manifest_digest=self.manifest_digest,
             purpose=self.purpose.value, authorization_event=str(self.authorization_event),
             configuration=self.configuration, previous=str(self.previous) if self.previous else None))
@@ -124,7 +127,7 @@ class CauseRequest:
             v = json.loads(raw)
             result = cls(uuid_value(v["operation"]), decode_pin(v["target"]), v["manifest_digest"],
                          EvidenceUsePurpose(v["purpose"]), uuid_value(v["authorization_event"]),
-                         v["configuration"], CauseReceiptId.parse(v["previous"]) if v["previous"] else None)
+                         v["configuration"], CauseReceiptId.parse(v["previous"]) if v["previous"] else None,v['contract'])
             if result.encode() != raw:
                 raise CauseError("Noncanonical or unsupported request.")
             return result
@@ -210,6 +213,7 @@ class CauseReceipt:
     roots: tuple[EvidenceVersionPin, ...]
     sequence: int
     issued_at_ms: int
+    anchors: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)

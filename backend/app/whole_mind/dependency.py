@@ -16,6 +16,10 @@ from .raw_evidence import (EvidenceSourceKind, EvidenceSourceOwner,
 from .source_lineage import EvidenceUsePurpose, EvidenceVersionPin, integer
 
 DEPENDENCY_CONTRACT = "whole-mind-dependency-v1"
+FORMATION_DEPENDENCY = "whole-mind-formation-dependency-v1"
+FORMATION_TARGETS = {('scene', 'home-scene-v1'), ('formation-material', 'formation-material-v1'),
+                     ('memory', 'memory-experience-v1'), ('memory-candidate', 'memory-deferred-candidate-v1'),
+                     ('memory-disposition','memory-candidate-disposition-v1')}
 MAX_INPUTS = 32
 MAX_MANIFEST_BYTES = 65536
 
@@ -69,18 +73,41 @@ class OwnerPin:
 
 
 @dataclass(frozen=True)
+class ReplyExpressionPin:
+    """Accepted expression identity; not an independent Evidence root."""
+    identity: uuid.UUID
+    subject: SubjectId
+    use: str
+    version: int = 1
+    contract: str = 'home-accepted-expression-v1'
+
+    def __post_init__(self):
+        if type(self.identity) is not uuid.UUID or type(self.subject) is not SubjectId:
+            raise TypeError('Typed accepted-expression identity required.')
+        if (type(self.version) is not int or self.version != 1 or self.contract != 'home-accepted-expression-v1'
+                or self.use not in ('expression-occurrence', 'semantic-reuse')):
+            raise DependencyError('Unknown expression version/use.')
+
+
+@dataclass(frozen=True)
 class DependencyInput:
-    pin: EvidenceVersionPin | OwnerPin
+    pin: EvidenceVersionPin | OwnerPin | ReplyExpressionPin
     role: EvidenceUsePurpose
 
     def __post_init__(self):
-        if type(self.pin) not in (EvidenceVersionPin, OwnerPin):
+        if type(self.pin) not in (EvidenceVersionPin, OwnerPin, ReplyExpressionPin):
             raise TypeError("A typed, version-pinned direct dependency is required.")
         if type(self.role) is not EvidenceUsePurpose:
             raise TypeError("One of the five dependency roles is required.")
+        if (type(self.pin) is ReplyExpressionPin and self.pin.use == 'expression-occurrence'
+                and self.role is not EvidenceUsePurpose.CAUSAL_HISTORY):
+            raise DependencyError('Occurrence anchor cannot be relabelled as factual/semantic support.')
 
 
 def pin_value(pin):
+    if type(pin) is ReplyExpressionPin:
+        return dict(kind='accepted_expression',identity=str(pin.identity),subject=pin.subject.to_database(),
+                    version=pin.version,contract=pin.contract,use=pin.use)
     if type(pin) is OwnerPin:
         return dict(kind="owner", owner=pin.owner, identity=str(pin.identity),
                     version=pin.version, contract=pin.contract, subject=pin.subject.to_database())
@@ -94,6 +121,9 @@ def pin_value(pin):
 
 
 def decode_pin(v):
+    if v['kind'] == 'accepted_expression':
+        return ReplyExpressionPin(uuid.UUID(v['identity']),SubjectId.from_database(v['subject']),
+                                  v['use'],v['version'],v['contract'])
     if v["kind"] == "owner":
         return OwnerPin(v["owner"], uuid.UUID(v["identity"]), v["version"],
                         v["contract"], SubjectId.from_database(v["subject"]))
@@ -117,6 +147,8 @@ def source_key(pin):
     """Index keys only; full pin must always be validated too."""
     if type(pin) is EvidenceVersionPin:
         return "raw_evidence", pin.evidence_id.to_database(), pin.validity_version, pin.lineage_version
+    if type(pin) is ReplyExpressionPin:
+        return 'home-accepted-expression', str(pin.identity), pin.version, 0
     return pin.owner, str(pin.identity), pin.version, 0
 
 
@@ -129,6 +161,8 @@ class InputManifest:
     configuration: str
     previous: OwnerPin | None = None
     excluded: tuple[DependencyInput, ...] = ()
+    profile: str = DEPENDENCY_CONTRACT
+    interpretation: str | None = None
 
     def __post_init__(self):
         if type(self.operation) is not uuid.UUID or type(self.capture_event) is not uuid.UUID:
@@ -143,12 +177,24 @@ class InputManifest:
                 raise DependencyError("Malformed or duplicate input capture.")
         if not self.inputs:
             raise DependencyError("Empty capture is not proof of independence.")
+        if self.profile == DEPENDENCY_CONTRACT:
+            if self.interpretation is not None or any(type(i.pin) is ReplyExpressionPin for i in (*self.inputs,*self.excluded)):
+                raise DependencyError('Legacy dependency profile cannot adopt expression sources.')
+        elif self.profile == FORMATION_DEPENDENCY:
+            if ((self.target.owner,self.target.contract) not in FORMATION_TARGETS
+                    or self.interpretation not in ('expression-only','semantic-content')):
+                raise DependencyError('Unsupported formation dependency target/use.')
+            if self.interpretation == 'semantic-content' and any(type(i.pin) is ReplyExpressionPin
+                    and i.pin.use == 'expression-occurrence' for i in self.inputs):
+                raise DependencyError('Expression occurrence is not semantic proof.')
+        else:
+            raise DependencyError('Unknown dependency profile.')
         if self.previous is not None:
             if (type(self.previous) is not OwnerPin
                     or self.previous != OwnerPin(self.target.owner, self.target.identity,
                         self.target.version - 1, self.target.contract, self.target.subject)):
                 raise DependencyError("Revalidation must advance the same owner's version.")
-        elif self.excluded or self.target.version != 1:
+        elif (self.excluded and self.profile != FORMATION_DEPENDENCY) or self.target.version != 1:
             raise DependencyError("A later version requires explicit prior-version disposition.")
         if set(self.inputs) & set(self.excluded):
             raise DependencyError("A premise cannot be accepted and excluded.")
@@ -156,11 +202,14 @@ class InputManifest:
             raise DependencyError("Manifest exceeds byte bound.")
 
     def encode(self):
-        return canonical(dict(contract=DEPENDENCY_CONTRACT, operation=str(self.operation),
+        value = dict(contract=self.profile, operation=str(self.operation),
             target=pin_value(self.target), inputs=[input_value(i) for i in self.inputs],
             capture_event=str(self.capture_event), configuration=self.configuration,
             previous=pin_value(self.previous) if self.previous else None,
-            excluded=[input_value(i) for i in self.excluded]))
+            excluded=[input_value(i) for i in self.excluded])
+        if self.profile == FORMATION_DEPENDENCY:
+            value['interpretation'] = self.interpretation
+        return canonical(value)
 
     @property
     def digest(self):
@@ -175,7 +224,7 @@ class InputManifest:
             m = cls(uuid.UUID(v["operation"]), decode_pin(v["target"]),
                     tuple(decode_input(i) for i in v["inputs"]), uuid.UUID(v["capture_event"]),
                     v["configuration"], decode_pin(v["previous"]) if v["previous"] else None,
-                    tuple(decode_input(i) for i in v["excluded"]))
+                    tuple(decode_input(i) for i in v["excluded"]),v['contract'],v.get('interpretation'))
             if m.encode() != raw:
                 raise DependencyError("Noncanonical/unsupported manifest contract.")
             return m

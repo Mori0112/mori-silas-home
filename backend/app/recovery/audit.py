@@ -76,6 +76,17 @@ def audit_database(
             actions = audit_actions(connection)
             from ..whole_mind.memory_repository import MemoryRepository
             memories = MemoryRepository(connection).audit_recovery_state()
+            from ..db.reply_acceptance import audit_recovery_state as audit_replies
+            from ..whole_mind.reply_source import ReplySourceRepository
+            from ..whole_mind.formation_material import FormationMaterialRepository
+            from ..whole_mind.formation_work import FormationWorkRepository, FormationCoverage
+            from ..whole_mind.formation_repository import FormationRepository
+            replies=audit_replies(connection)
+            reply_bindings=ReplySourceRepository(connection).audit_recovery_state()
+            materials=FormationMaterialRepository(connection).audit_recovery_state()
+            formation_work=FormationWorkRepository(connection).audit_recovery_state()
+            formation_coverage=FormationCoverage(connection).audit_recovery_state()
+            formation_results=FormationRepository(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -127,6 +138,15 @@ def audit_database(
         "whole_mind_memory_candidate_events": memories[3],
         "whole_mind_memory_candidate_heads": memories[4],
         "whole_mind_memory_uses": memories[5],
+        "home_reply_acceptances": replies,
+        "whole_mind_reply_bindings": reply_bindings,
+        "whole_mind_formation_materials": materials,
+        "whole_mind_formation_work": formation_work[0],
+        "whole_mind_formation_pages": formation_work[1],
+        "whole_mind_formation_opportunities": formation_work[2],
+        "whole_mind_formation_coverage": formation_coverage,
+        "whole_mind_formation_results": formation_results[0],
+        "whole_mind_formation_uses": formation_results[1],
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

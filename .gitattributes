@@ -7,3 +7,4 @@ backend/app/db/migrations/0013_scene_runtime.sql text eol=lf
 backend/app/db/migrations/0014_subjective_commit.sql text eol=lf
 backend/app/db/migrations/0015_action_runtime.sql text eol=lf
 backend/app/db/migrations/0016_memory_core.sql text eol=lf
+backend/app/db/migrations/0017_memory_formation.sql text eol=lf

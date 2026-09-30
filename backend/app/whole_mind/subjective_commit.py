@@ -143,7 +143,7 @@ class DecisionRepository:
                     (scene.encode(),)).fetchone() is None, "Orphan Decision")
             return None
         row, v = result
-        if v.get('contract') == 'memory-commit-v1':
+        if v.get('contract') in ('memory-commit-v1','formation-memory-commit-v1','formation-continuation-commit-v1'):
             from .memory_repository import MemoryRepository
             return MemoryRepository(self.connection).commit_for_scene(scene)
         require(set(v) == {"contract", "id", "scene", "subject", "attempt", "fence", "snapshot", "chain",
@@ -229,7 +229,7 @@ class DecisionRepository:
         for row in self.connection.execute("SELECT scene_id FROM mind_subjective_commits ORDER BY id"):
             commit = self.commit_for_scene(SceneId(uuid.UUID(row[0])))
             require(commit["subject"] == subject, "Foreign committed Subject")
-            memory_commits += int(commit['contract'] == 'memory-commit-v1')
+            memory_commits += int(commit['contract'] in ('memory-commit-v1','formation-memory-commit-v1','formation-continuation-commit-v1'))
             for scope, generation in commit["scope_pins"].items():
                 old = self.connection.execute("SELECT * FROM mind_decision_scope_events WHERE subject_id=? AND scope=? AND generation=?",
                     (subject, scope, generation)).fetchone()

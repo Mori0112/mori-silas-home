@@ -28,6 +28,9 @@ def prepare(execution):
 
 
 def accepted(execution):
+    if execution.access.capability == 'controlled-formation-v1':
+        from .formation_runtime import accepted as accepted_formation
+        return accepted_formation(execution)
     if execution.access.capability == 'controlled-memory-v1':
         from .memory_repository import MemoryRepository
         return MemoryRepository(execution.connection).commit_for_scene(execution.permit.scene)
@@ -35,6 +38,9 @@ def accepted(execution):
 
 
 def accept_output(execution, output):
+    if execution.access.capability == 'controlled-formation-v1':
+        from .formation_runtime import accept_output as accept_formation
+        return accept_formation(execution,output)
     if execution.access.capability == 'controlled-memory-v1':
         from .memory_runtime import accept_output as accept_memory
         return accept_memory(execution, output)
@@ -46,6 +52,9 @@ def accept_output(execution, output):
 
 
 def complete(execution, home, output, commit, messages):
+    if execution.access.capability == 'controlled-formation-v1':
+        from .formation_runtime import complete as complete_formation
+        return complete_formation(execution,home,output,commit,messages)
     if execution.access.capability == 'controlled-memory-v1':
         from .memory_runtime import complete as complete_memory
         return complete_memory(execution, home, output, commit, messages)

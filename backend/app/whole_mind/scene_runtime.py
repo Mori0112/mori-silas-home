@@ -26,7 +26,7 @@ from .scene_repository import SceneAccess, SceneRepository
 
 
 class SceneComposition:
-    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None):
+    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None):
         require(type(lease_ms) is int and type(heartbeat_ms) is int
                 and 10 <= lease_ms <= 300000 and 1 <= heartbeat_ms <= lease_ms // 3, "Invalid Scene liveness policy")
         self.enabled, self.lease_ms, self.heartbeat_ms = enabled, lease_ms, heartbeat_ms
@@ -35,6 +35,7 @@ class SceneComposition:
         self.budget = self.path = None
         self.action = action
         self.memory = memory
+        self.formation = formation
 
     def startup(self, connection, budget):
         require(self.enabled is True and budget.enabled is True and budget.epoch is not None, "Scene startup not admitted")
@@ -42,6 +43,10 @@ class SceneComposition:
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
         self.capability = budget.adapter.capability
+        if self.capability == 'controlled-formation-v1':
+            require(self.formation is not None and self.formation.enabled is True,'Formation owner/readers not installed')
+            require(self.memory is None or self.memory is self.formation.memory,'Foreign formation Memory composition')
+            self.memory = self.formation.memory
         if self.capability == 'controlled-memory-v1':
             require(self.memory is not None and self.memory.enabled is True,
                     'Memory capability requires its owner composition and readers')
@@ -201,7 +206,10 @@ class _SceneDependencyOwner:
         e = self.execution
         require(connection is e.connection, "Foreign Scene capture connection")
         e.repo.check(e.access,e.permit)
-        if self.candidate and self.candidate.get('contract') == 'memory-scene-input-v1':
+        if self.candidate and self.candidate.get('contract') == 'formation-scene-input-v1':
+            e.validate_sources(self.candidate)
+            return InputManifest.decode(self.candidate['manifest'])
+        if self.candidate and self.candidate.get('contract') in ('memory-scene-input-v1','formation-memory-review-v1'):
             from .memory_runtime import MemoryCoordinator
             from .dependency import decode_pin
             for item in self.candidate['owner_inputs']:
@@ -347,7 +355,7 @@ class SceneExecution:
             request_scope=lambda: dict(scene=self.permit.scene.encode(),
                 attempt=self.permit.attempt.encode(),fence=self.permit.fence,
                 snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration,
-                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1") else {})))
+                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1") else {})))
         return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
 
     def suspend(self, reason):
@@ -372,11 +380,18 @@ class HomeSceneRuntime:
             self.composition.budget.epoch,str(uuid.uuid4()),
             lambda c:self.composition.enabled is True and self.ingress_guard(c),turn.id,turn.attempt_no,True,turn.attempt_no>1)
 
+    def execution(self, turn):
+        implementation = SceneExecution
+        if self.composition.capability == 'controlled-formation-v1':
+            from .formation_runtime import FormationExecution
+            implementation = FormationExecution
+        return implementation(self.connection,self.composition,self.dispatcher,self.access(turn),home=turn)
+
     def run(self, begin, *, created, pre_provider_gate):
         from ..turn_service import TurnOperationResult, _normalize_provider_output
         turn = begin.snapshot.turn
         home = TurnRepository(self.connection)
-        execution = self.preclaimed or SceneExecution(self.connection,self.composition,self.dispatcher,self.access(turn),home=turn)
+        execution = self.preclaimed or self.execution(turn)
         try:
             if execution.permit is not None:
                 execution.pulse.__enter__()
@@ -391,7 +406,7 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
-                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1")
+                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1")
                 output = commit = None
                 if subjective:
                     from . import subjective_runtime
@@ -483,7 +498,7 @@ class HomeSceneRuntime:
     def claim_retry(self, begin):
         require(self.connection.in_transaction,"Home/Scene retry requires one accepting transaction")
         turn=begin.snapshot.turn
-        execution=SceneExecution(self.connection,self.composition,self.dispatcher,self.access(turn),home=turn)
+        execution=self.execution(turn)
         identity=scene_id(execution.access.subject,"chat",turn.id)
         assessment=self.inspect(turn,explicit_retry=True) if execution.repo.read(identity) else None
         execution.claim(assessment)

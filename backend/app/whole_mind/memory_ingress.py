@@ -30,12 +30,22 @@ def review_value(record):
 
 
 class MemoryExecution(SceneExecution):
+    target_continuation=False
+
     def setup(self, request, target):
         self.request, self.target = request, target
+        if self.target_continuation:
+            from .formation_continuation import install_source_scope
+            install_source_scope(self,request)
         coordinator = MemoryCoordinator(self)
-        self.gate = DependencyGate(self.connection,owners={'scene':self.owner,**coordinator.owners},cause_gate=CauseReceiptGate())
+        self.gate = DependencyGate(self.connection,owners={'scene':self.owner,**coordinator.owners},cause_gate=CauseReceiptGate(),
+                                   formation=self.target_continuation,reply_authority=self.reply_authority if self.target_continuation else None)
+
+    def reply_authority(self,connection,pin):
+        return self.target_continuation and self.reply_reader is not None and self.reply_reader.permits_pin(connection,pin)
 
     def accepting(self, action):
+        if self.target_continuation and not self.composition.memory.permits(self,'generate',None): return False
         if not super().accepting(action):
             return False
         if action in ('admit','cancel'):
@@ -77,12 +87,23 @@ class MemoryExecution(SceneExecution):
                 value = MemoryRepository(self.connection).record(pin)
                 require(value is not None, 'Missing exact owner input')
                 owners.append(dict(pin=pin_value(pin),record=value))
-                inputs.append(DependencyInput(pin,EvidenceUsePurpose.SEMANTIC_CONTENT))
+                role=EvidenceUsePurpose.SEMANTIC_CONTENT
+                if self.target_continuation:
+                    from .dependency_repository import DependencyRepository
+                    if DependencyRepository(self.connection).get(pin).interpretation=='expression-only':
+                        role=EvidenceUsePurpose.CAUSAL_HISTORY
+                inputs.append(DependencyInput(pin,role))
         manifest = InputManifest(self.owner.operation,self.pin,tuple(inputs),uuid.uuid4(),self.access.configuration)
-        self.owner.candidate = dict(contract=protocol.SNAPSHOT,scene=self.permit.scene.encode(),subject=self.access.subject.to_database(),
+        selected_protocol=protocol
+        if self.target_continuation:
+            from . import formation_continuation as selected_protocol
+            from dataclasses import replace
+            manifest=replace(manifest,profile='whole-mind-formation-dependency-v1',interpretation=(
+                'expression-only' if any(i.role is EvidenceUsePurpose.CAUSAL_HISTORY for i in inputs) else 'semantic-content'))
+        self.owner.candidate = dict(contract=selected_protocol.SNAPSHOT,scene=self.permit.scene.encode(),subject=self.access.subject.to_database(),
             chain=chain['id'],manifest=manifest.encode(),messages=frozen,owner_inputs=owners,review=review_value(self.target),
             parent_chain=self.target['origin_chain'],operation=self.request.operation,configuration=self.access.configuration,
-            capability=protocol.CAPABILITY,recovery='same-scene-owner-readback-v1',escalation='original-chain-explicit-authority-only',
+            capability=selected_protocol.CAPABILITY,recovery='same-scene-owner-readback-v1',escalation='original-chain-explicit-authority-only',
             declarations=dict(required=['accepted_sources','exact_review_target'],optional={'recall':'not_installed'},
                 authority_critical=['current_scene','current_sources','current_memory_scope','budget']))
         result = self.gate.capture_and_commit('scene',self.owner.operation)
@@ -106,6 +127,7 @@ class MemoryExecution(SceneExecution):
 
 
 class MemoryIngress:
+    capability = protocol.CAPABILITY
     def __init__(self, app):
         self.app = app
 
@@ -113,7 +135,7 @@ class MemoryIngress:
         s = self.app.state
         scene = s.whole_mind_scene
         if (scene is None or scene.memory is None or scene.enabled is not True or scene.memory.enabled is not True
-                or not s.whole_mind_scene_admitted or not s.whole_mind_budget_admitted or scene.capability!=protocol.CAPABILITY
+                or not s.whole_mind_scene_admitted or not s.whole_mind_budget_admitted or scene.capability!=self.capability
                 or s.whole_mind_runtime_gate.decide(CHAT_TYPED_INGRESS_GATE).mode is not WholeMindMode.ACTIVE
                 or s.whole_mind_durable_activation.state is not DurableActivationState.READY):
             return False
@@ -145,9 +167,10 @@ class MemoryIngress:
             require(target is not None, 'Missing continuation history target')
             key = 'memory:'+request.target.owner+':'+str(request.target.identity)+':'+str(request.target.version)+':'+request.operation
             access = SceneAccess(request.subject,'controlled_nonchat',key,'controlled-scene:'+key,scene.budget.policy.configuration,
-                                 protocol.CAPABILITY,scene.budget.epoch,str(uuid.uuid4()),approved,enabled=True)
+                                 self.capability,scene.budget.epoch,str(uuid.uuid4()),approved,enabled=True)
             dispatcher = scene.budget.bind(connection,execution_guard=lambda:approved(connection))
             execution = MemoryExecution(connection,scene,dispatcher,access)
+            execution.target_continuation=self.capability=='controlled-formation-v1'
             identity = scene_id(request.subject,access.entry,key)
             old = execution.repo.read(identity)
             assessment = None
@@ -168,8 +191,8 @@ class MemoryIngress:
                     return dict(scene=identity.encode(),commit=commit['id'],result=commit['result'],phase='accepted_history',replayed=True)
                 assessment = report.stage
             execution.claim(assessment)
-            execution.setup(request,target)
             try:
+                execution.setup(request,target)
                 with execution.pulse:
                     scene.phase_hook('claimed')
                     commit = repo.commit_for_scene(identity)

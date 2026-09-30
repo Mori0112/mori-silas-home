@@ -650,6 +650,8 @@ class TurnRepository:
             refreshed = self._row_by_id(turn_id)
             if refreshed is None:
                 raise RuntimeError("Completed turn disappeared.")
+            from .reply_acceptance import record_completion
+            record_completion(self.connection, refreshed)
         return TurnTransitionResult(
             self._snapshot_from_row(refreshed),
             applied=True,
