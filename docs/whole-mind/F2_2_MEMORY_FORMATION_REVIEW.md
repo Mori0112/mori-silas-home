@@ -1,8 +1,13 @@
 # F2-2 Memory Formation / Recognition — implementation record
 
-Status: **B1/G3 limited repair authorized; verification pending; NOT APPROVED**.
+Status: **B1/B2 implemented locally; targeted verification and prereview fixes recorded;
+limited recheck / frozen backend verification pending; NOT APPROVED**.
 Production durable Active BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to
 Move-in Gate. No subsequent package, push, PR or merge is authorized.
+
+Current status supersedes the dated initial G3 stop below; that failure and its
+evidence are preserved, not rewritten as a success. F2-1 is already merged by
+PR #40 at the fixed base. No claim of production eligibility or model quality.
 
 ## Exact inputs and protected baseline
 
@@ -192,3 +197,227 @@ changing legacy v1 exclusion semantics. Zero effects get a processing receipt, n
 an empty Commit. Old versions retain their exact meaning. New results/uses and
 the eventual finite processing-work/opportunity records still require v10 audit,
 entry/recovery coverage and independent pre-review before package completion.
+
+## B1/B2 implemented shape and authority boundaries
+
+### Actual formation, not a prefilled candidate
+
+`formation_ingress.FormationIngress.process_page` is an app-owned, synchronous,
+finite neutral entry installed on `app.state.whole_mind_formation_ingress`.
+The runtime issuer must approve Subject/work and exact source grants; ordinary
+request JSON cannot choose its own authority. No scheduler, daemon, Wake or
+public candidate API was installed. Empty authorized work returns no material,
+opportunity or Scene. Off/Shadow/durable-blocked checks precede Subject/source
+owner reads; ordinary Off Home completion may record Home's acceptance witness,
+not Mind formation content or a new Off carve-out.
+
+`formation_input.build` reads actual admitted Mori Evidence and accepted Silas
+reply slices, then orders verbatim material by Home timestamp and message ID.
+It records exact source, range, role, acceptance batch coverage and omissions.
+The packet explicitly says source order is not an experience boundary; no
+semantic grouping, first-person psychological summary, ranking or Recall.
+Same-millisecond order is the existing Home `(created_at_ms,id)` order, not an
+invented subjective chronology. A partial accepted batch remains marked partial.
+Link URL text is supported; fetching external linked content is not installed.
+
+The controlled responder receives the actual frozen request; tests derive the
+accepted text from the selected input slice. Its configured choices prove the
+protocol and freedom to select/decline, not autonomous meaning recognition or
+good-memory selection by a real model. No model was connected and no donor code
+or dependency was imported. UTF-8 input/output and invocation accounting retain
+the existing controlled byte unit, not real token/price/billing calibration.
+
+### Accepted replies and non-reinforcing provenance
+
+`db.reply_acceptance` is a Home-owned final-batch witness, atomically written
+inside the existing `TurnRepository.complete`. It contains message identities,
+accepted body digests and final Turn/attempt/protocol, not a duplicate body store.
+Provider output, a Memory Commit without Home completion, pending/failed turns,
+or arbitrary Silas rows are not accepted reply sources.
+
+`reply_source` overlays that authority with Subject-scoped immutable bindings
+and ephemeral exact read scopes (work/config/purpose/references/time/capability).
+The authoritative body remains Home Message/Turn. Producing Scene snapshot,
+manifest, optional Commit and settled consumption are independently read back.
+Legacy Home's unknown producing input is explicitly unknown, never reconstructed
+from the latest context. Pre-0017 replies without a Home acceptance witness are
+not backfilled or silently promoted; supporting those historical sources would
+need a separately approved evidence basis.
+
+The closed `whole-mind-formation-dependency-v1` / formation Cause profile accepts
+an expression occurrence as `causal_history`, not new independent truth. Known
+producer roots are inherited/deduplicated; A -> reply -> Material -> Memory does
+not manufacture a second A. Unknown producer has an occurrence anchor only and
+can support the narrow expression-only profile. Semantic reuse must pass the
+composed current Dependency/Cause gate and cannot be obtained by changing role,
+profile or calling the old gate. No generic `allow_empty_roots`, synthetic Raw
+Evidence, silent repoint or change to the five old dependency roles.
+
+Favorite changes do not mint a new expression. Regenerated old replies can remain
+exact historical occurrences; they are not current expressions. Recall/user-delete
+blocks new content use while historical owner audit retains known provenance.
+This does not settle future privacy-deletion product policy or promise permanent
+retention. Bindings/pins/work/coverage are not rewritten by lifecycle changes.
+
+### Two real routes, one canonical Memory/Commit system
+
+| Route / boundary | Actual authority and sink | Result meaning |
+|---|---|---|
+| Home create/retry | Existing A2/Scene composition chooses `FormationExecution`; seal actual batch/packet, final Budget dispatcher, original Memory coordinator | One controlled call can produce reply plus zero/one create/defer; original Home completion owns final replies. |
+| Neutral work -> opportunity -> `FormationIngress.run` | Current work/source/review issuers; canonical Subject Scene claim; named `formation-review:` work; same owner/gates/dispatcher | Silent targetless create/defer/not_now/decline/no_proposal; no fake turn, target, Candidate retirement or Decision. |
+| `continue_target` | Original exact candidate/Memory/version continuation authority, not review authority | New closed formation-continuation protocol retains original same-capability parent/root and Scene/work on retry; adopt/revise/retire only. |
+| Effect acceptance | Short existing transaction, full actual manifest plus adopted/excluded premises, current source/fence/scope/Cause/Budget; Memory owner savepoint | Effect, original canonical Commit and processing result accepted atomically. Optional rejected proposal may preserve a genuinely independent reply, never storage-success confirmation. |
+| Final use / reply / finish | Recheck in actual final transaction; original Home acceptance, Memory use and processing use, Scene completion | Accepted effect before crash is read back and only remaining steps continue; no new generation or fake hidden subjective state. |
+
+New closed names: `controlled-formation-v1`, `controlled-formation-output-v1`,
+`formation-memory-commit-v1`, `formation-scene-input-v1`,
+`formation-processing-result-v1`; exact-target continuation uses
+`controlled-formation-continuation-output-v1`,
+`formation-continuation-commit-v1`, `formation-memory-review-v1`.
+Old Memory/Decision/Action output and Commit protocols retain their original
+shape and meaning. No second Commit registry, arbitrary owner plugin or universal
+coordinator. No grant of domain-write/Action retry authority from a Budget balance.
+
+Zero effects produce only a processing result/use, not an empty Commit. The
+receipt distinguishes accepted/rejected/not-proposed and preserves the actual
+output. `reply_basis=memory`/`operation` remains tied to accepted effect. A valid
+new interpretation can use B, explicitly exclude invalid A and retain the same
+Memory ID, old version/restriction history. Retiring an invalid-source deferred
+candidate uses current disposition authority/input B, not endorsement of A.
+
+### Finite progress, stable opportunities, supported bounds
+
+The nine new tables are Home acceptance witnesses; reply bindings; materials;
+finite work; work pages; opportunities; first-offering coverage; processing
+results; processing uses. All are immutable WITHOUT ROWID records with INSERT
+conflict, UPDATE/DELETE/REPLACE protections. Original current projections remain
+their own owners. No copied complete chat-body database.
+
+- One finite work: 0..128 exact admitted source references; actual page: up to 16
+  sources, at most eight nonempty pages. Zero work writes nothing. Stable work
+  identity derives from Subject and exact references, not caller work name/time.
+- Material identity derives from exact pins/roles/interpretation, not config
+  generation or work name. First-offering coverage keys original occurrence,
+  not mutable message version, grouping/window or config. Replays return original
+  page/opportunity/result; a subset/window cannot refresh review or pending slots.
+- A new actual source occurrence can justify new material; same text alone is
+  not identity. not_now/decline do not mark source/Memory permanently invalid.
+  The separate subject-requested re-review producer is **not installed**, as
+  allowed by plan §3.3. Caller reason strings/ticks/backlog do not mint requests.
+- Material/work payload <=64 KiB, reply binding/use <=16 KiB, result <=128 KiB,
+  page/opportunity/coverage <=4 KiB; original Snapshot/Memory payload/output and
+  spending ceilings remain unchanged. Size rejection does not strip sources.
+- Source/header engineering reads have a separate finite SQLite VM work guard;
+  Dependency keeps its own GateLimits/traversal budget. These are not spending
+  credits and are not conflated with paid dispatch. Work/audit iterate bounded
+  pages/records; current grant lifetime <=5 min from trusted runtime clock.
+- Maximum 128-source work is witnessed with 64 genuine temporary Home exchanges
+  and actual owners. A maximum engineering page may exceed the unchanged final
+  request spending ceiling: its recognition is rejected with zero calls, not
+  advertised as spend-authorized merely because audit can read it. The genuine
+  small opportunity completes and coverage survives real encrypted restore.
+
+### Recovery and migration compatibility
+
+0017 remains unpublished and includes the explicitly approved coupled rebuild
+of the original Commit header and immediate child `mind_memory_uses`. All old
+rows, IDs, JSON/digests, nullable nonchat turn and child FK/unique/check/guards
+survive exactly; no PRAGMA foreign-key bypass, broad connection policy change or
+old SQL/checksum edit. Three migration fault points roll schema/history/version
+registration back as one transaction. New SQL stays LF. Current raw 0017 hash:
+`681e0efba6c365bb3b03ca539e57256170e37f0d5e6a7bc22b4d71dd3c8f0433`.
+Intermediate unpublished hashes also remain in their commits and logs: after
+first silent path `5b10533737d2bdd4102f671b37144cd55a720f3f87ef75041bb27eedb041debf`;
+after same-capability continuation `9aecdf23825406e7622d8ea6a6b509925fcd3b3c61cd65def50768abd84ace1e`.
+
+Private manifest/recovery set is explicitly v10, 49 authority classes (old 40 +
+nine new). All new records have actual strict inventory/schema attestation and
+owner audits. Scene recovery requires processing/material/reply readers for the
+new capability; accepted zero-effect results are known stages, not missing
+effects or a fake Subjective Commit. Missing/corrupt required sources, partial
+history and unknown contracts are not absence. Audit validates historical
+acceptance, not whether all past roots remain currently usable.
+
+Same-database restart resumes the original Scene/input/work/root with legal new
+fence. Prior unknown handoff is not resent/refunded. Old backup restore retains
+quarantine. A real v9 backup/restore under the preserved clean F2-1 runtime
+`191cc67998d89fc93c64d4d5ad13de1b621ec798` is then explicitly upgraded with the
+real current migrator; old Commit bytes and quarantine remain. v10 does not
+default-fill/accept a v9 manifest. No VM/USB/B2/D-1C reenactment.
+
+## Targeted evidence since G1/G2/G3
+
+Each named raw log includes actual command, supported interpreter/PYTHONPATH,
+UTC start/end, tested full SHA, exit status and unchanged clean ending state.
+Counts below overlap and must **not** be summed into a full-suite claim.
+
+| Checkpoint | Log / outcome |
+|---|---|
+| `6aaf4ad4e84dcafff67d4bd854a697d39767578e` | `b1-home-formation-first.log`: 2/2. |
+| `017eda7e2d62cb3293810c3b186daf186784bd42` | `b1-silent-recognition-first.log`: 10/10, actual silent path plus G3. |
+| `a21d95b3721c0979cf8108d099abb6d7bdca5666` | `b1-target-continuation-first.log`: 15/15, new and old exact-target paths. |
+| `192ec6fa89c11bfe987704cd585d536dc8a6990e` | `b2-formation-recovery-first.log`: 2/2, actual v10 age restore. |
+| `ac203a17bbb7f1aeb05bf6f1e8c85cbeedddac0e` | `b2-process-coverage-first.log`: 12/12, real process exits, 128-source work and encrypted restore. |
+| `728f8c2d78cf02b954ad1a54578d31b5feb08912` | `b2-boundaries-first.log`: 29/29, permission/wire/current-use/batch coverage. |
+| `2c7ff8f564b4e2e2b063d1ee82c272fc75788e81` | `b2-restore-and-revision-convergence.log`: unittest 18/18, **not clean evidence**: GBK stderr decoding hid a pinned-helper cleanup traceback. |
+| `b2acd3b4efa53c45c1538bd3a6236bd770fe9cf4` | `b2-legacy-migration-recovery-convergence.log`: 106 run / 102 pass / 4 FAIL. UTF-8 capture exposed old helper cleanup; three still-stale 0016 table/count/CLI fixtures. |
+| `09885546635a0bb190fd2e7af114170ec7ccce49` | `b2-v9-fixture-confirmed.log`: 19/19; explicit helper connection cleanup and current schema assertions, actual pinned v9 restore + forward upgrade. Runtime unchanged. |
+
+The helper originally called IsolatedAsyncioTestCase cleanup outside its runner;
+its captured error did not change subprocess exit. It now closes the owned
+connection/temp fixture explicitly. Parent checks UTF-8 stderr for Traceback
+and parses the reported v9 contract/count instead of trusting returncode alone.
+All unsuccessful logs remain separate; no original evidence was overwritten.
+
+## One independent prereview and limited findings
+
+Read-only Mencius agent `01a0f1cd-0e22-7dd0-b553-02e7e670fc13` examined the
+base-to-`b2acd3b4efa53c45c1538bd3a6236bd770fe9cf4` implementation/SQL/tests.
+It reported 1 P1 + 1 P2, initially static findings, not alleged runtime proof:
+
+1. P1: optional reply metadata is normalized by Home but raw output compared by
+   Formation use audit; legal acceptance could not restore. Fix normalizes only
+   expected comparison using the existing Home function, preserving raw output
+   and digest. Real Home -> owner audit -> age restore witness added.
+2. P2: favorite/regenerate changes mutable row version after material capture,
+   stranding original opportunity. Fix distinguishes current row vs exact prior
+   captured version at the source owner, shared by capture/read/work preflight.
+   It rechecks acceptance/body/producer plus current source grant/lifecycle;
+   preserves all pins/work/opportunity/coverage/Budget identities. Arbitrary
+   future/intermediate versions and recalled content do not gain permission.
+
+Red checkpoint `f2b7884094ac176ca981890d3502a533ca1bd31c`,
+`prereview-findings-red.log`: 3 run / 3 ERROR, both findings genuinely reproduced.
+First fix `ad9b5aabb2776382827d99ede2592d5c6df9d092`,
+`prereview-findings-first-fix.log`: 33 run / 31 pass / 2 ERROR: P1 restore passed;
+P2 recognition passed but original-work replay still hit a duplicate version
+check. That remaining path was fixed, not removed from the test.
+`d8463da77abe117970376161805161a8e0c2665a`,
+`prereview-findings-confirmed.log`: **34/34**, 28.697s, 10:22:12–10:22:43 UTC,
+clean start/end; includes source/lineage/actual routes/current-use regressions.
+The same reviewer is performing a limited two-finding recheck; no second broad
+review or additional agent. Full backend has not yet run at this record version.
+
+## W1–W10 witness map and limits
+
+| Group | Actual witnesses / independent readback |
+|---|---|
+| W1 actual formation | `test_formation_runtime` actual same-call packet and both-side neutral work; `test_formation_boundaries` empty work, same-text new occurrence; exact slices and explicit batch coverage, not semantic-model quality. |
+| W2 authority | `test_reply_source` forged member/version/Subject/expiry; `test_formation_boundaries` unissued/foreign grants and mode read spy; `test_formation_lineage` unknown producer/role relabel negatives. |
+| W3 Home | `test_formation_runtime` real ASGI create/replay to Scene/Budget/Memory/Commit/Home use; optional rejected proposal cannot fabricate successful Memory confirmation. |
+| W4 free review | `test_formation_runtime` partial expression create, decline, deferred exact adoption; `test_formation_boundaries` not_now/no_proposal and competing claim. Zero choices audited without fake Commit/turn. |
+| W5 silence/repeat | Work/page/opportunity/result replay; `test_formation_recovery` overlapping/subset work first-coverage and neutral zero calls; same-text new occurrence; explicit re-review producer remains uninstalled, not caller-authorized. |
+| W6 final gate | `test_formation_boundaries` wire mutation, invalidation after generation, same Memory A->B revision, invalid candidate retire; `test_formation_lineage` root revocation/current gate and preserved historical occurrence. |
+| W7 Budget/modes | Actual dispatcher wire binding/zero rejected dispatch, same-root target continuation, maximum page spend rejection without deleting metadata, Off/Shadow/blocked no new Mind read; old BUD-R1/W4 and shared pool tests included in planned full regression. |
+| W8 competition/crash | `test_formation_process` actual os._exit before/after Home stages, processing result/finish, work/page writes; original Scene/root/no unknown resend; `test_formation_boundaries` distinct connections for same opportunity and chat/nonchat Subject claim. |
+| W9 bounded history | Maximum 128 sources and eight finite pages, subset coverage; malformed/immutable source/record checks; all nine new table UPDATE/DELETE/REPLACE/rowid negatives; current source/version checks and live-source changes. |
+| W10 migration/recovery | `test_formation_migration` actual nonempty 0016 old owners, exact child constraints, 3 rollback points, LF/checksum; `test_formation_recovery` strict v10/max-shape real age, pinned v9 explicit upgrade/quarantine; prereview omitted metadata restore; old targeted migration/recovery and planned full backend. |
+
+F0 evidence layers remain their original meanings. Controlled READY fixtures and
+responder protocol results are not production ACTIVE ELIGIBLE. No actual Recall,
+real model selection/semantic calibration, presentation/privacy-delete UI,
+psychological owner, autonomous background life or further F2/F3/F5 is claimed.
+The full backend is justified once by migration/recovery/common Scene/Commit/
+dispatcher changes; frontend and Home public schema are unchanged. Required
+runtime/SQL/test fixes after any full run must receive separately labelled new
+evidence, not a manufactured combined green total.

@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-30
-> 当前施工：F1-9 已经 PR #39 合入 main `06227f019c6e485409715b40a19f8f3327a26ff2`，F1 有限工程 COMPLETE。F2-1 Memory Core 已获外部实现终审批准，APPROVED FOR PR CLOSEOUT / 待 PR 合并，尚不记为 COMPLETE。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2 后续包未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 Memory Formation / Recognition B1/B2 已在独立工位本地实现，定向验证及预审修补已记录，待限定复核、冻结全量及外部终审，NOT APPROVED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,11 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-1。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-2。
 
 ## 现在在哪
+
+2026-09-30 F2-2 本地验证中：原 G3 非空旧库迁移失败已保留；收到限定续工授权后，0017 配套重建原 Commit header / immediate child，G3 升级/回滚/原约束先通过，再完成 G1/G2 和原 B1/B2。两侧 Home 来源采用正式回复 authority/view，材料为真实有界中性原文组织，不是模型心理总结；自由认领沿原 Memory/Commit 与 Budget owner。v10 严格读回、真实退出、最大工作及本地加密恢复已定向验证。一次只读预审发现 1 P1 + 1 P2，真实红测后窄修，`d8463da77abe117970376161805161a8e0c2665a` 相关 **34/34**；完整后端尚待冻结执行，不引用旧 924/924。本包仍 NOT APPROVED，详见 [F2_2_MEMORY_FORMATION_REVIEW.md](docs/whole-mind/F2_2_MEMORY_FORMATION_REVIEW.md)。下方 F2-1“待合并”和历次“未批准”保留其历史版本归属，不覆盖上方当前状态。
 
 2026-09-30 F2-1 外部终审通过：沈砚批准已审 `a0121be2881bcf961343862d6d1fcec006dbe214` / tree `25f1f3f688bea1e729ceae944aad3ef01f3b5388`，两项 P2 已关闭，无剩余阻断本次 PR 收尾的 blocker/high/medium。本轮只更新两份状态文档、推送现有分支并创建 PR；合并须 Mori 后续明确授权。924/924 仍只属于 `acd3634`，随后 fixture-only 4/4 属于 `716f0983`；不重跑或冒称新 HEAD 全量通过。下条“未批准/未推送”保留为当时交回历史，不覆盖本条现行状态。
 
@@ -73,7 +75,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前停止点：F2-1 Memory Core APPROVED FOR PR CLOSEOUT / 待 PR 合并。只允许本轮两份状态文档收尾、推送现有分支与创建 PR；不自动合并、不启用生产、不开始后续 F2 包。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
+当前停止点：F2-2 本地实现验证/审查材料收敛后交外部终审，NOT APPROVED；不 push、不开 PR、不合并、不启用生产、不开始后续包。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
@@ -334,7 +336,7 @@ SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天�
 - 图片、视频和自定义背景仍以 Data URL 保存，容易触及浏览器存储上限。
 - HTTP API 尚未暴露旧数据导入或附件接口；会话、消息、turn、动作、搜索和同步设置 API 已通过统一 Repository 接入前端。
 - authoritative SQLite data 与未来 Whole Mind 正式 durable state 的自动加密异地备份、真实 restore drill 尚未实现；附件尚未启用，不要求为了 2D 先实现，将来正式启用后必须纳入一致恢复点。
-- Whole Mind F0 与 F1 有限工程范围已完成并合入上述固定 main；F2-1 Memory Core 已获外部实现终审批准，待 PR 合并，尚非 COMPLETE。production Active 仍被 Move-in Gate 阻断；Stage 2D INCOMPLETE，D-1C 延后。在 Move-in Gate 通过前不得承载不可丢失的正式长期 durable subjective state 或正式私人数据。
+- Whole Mind F0 与 F1 有限工程范围已完成，F2-1 已合入固定 main；F2-2 仅本地施工/验证，待外部终审。production Active 仍被 Move-in Gate 阻断；Stage 2D INCOMPLETE，D-1C 延后。在 Move-in Gate 通过前不得承载不可丢失的正式长期 durable subjective state 或正式私人数据。
 - 没有真实身份认证、真实模型、长期记忆、主动消息、推送或语音。
 - 没有 CI、脱敏结构化日志和面向用户的正式错误提示；本地受支持 Uvicorn 启动方式已关闭访问日志，未来代理与部署仍需保证不记录含搜索词的查询字符串。
 - 当前版本不能公开部署，也不能承载正式私人聊天数据。

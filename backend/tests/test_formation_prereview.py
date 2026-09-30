@@ -110,3 +110,35 @@ class FormationPrereviewTests(unittest.IsolatedAsyncioTestCase):
                 ingress.run(page['opportunity'])
             self.assertEqual(self.adapter.calls,1)
             self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],0)
+
+    async def test_later_work_captured_intermediate_version_remains_exact_after_another_change(self):
+        from app.whole_mind.reply_source import ReplyReference
+        from app.whole_mind.formation_work import FormationWork
+        app=self.app(fixture.PacketResponder('no_proposal'))
+        self.formation.work_authority=lambda c,w:True
+        self.formation.review_authority=lambda c,o:True
+        async with app.router.lifespan_context(app):
+            await self.send(app,self.body('第一段普通经历'))
+            ingress=app.state.whole_mind_formation_ingress
+            original=self.work();ingress.process_page(original)
+            ref=original.sources[-1]
+            MessageRepository(self.c).set_favorite_for_session(DEFAULT_SESSION_ID,ref.message,is_favorite=True,expected_version=1)
+            await self.send(app,self.body('第二段新发生的经历'))
+            new=self.c.execute("SELECT turn_id,id,version FROM messages WHERE role='silas' AND id<>?",(ref.message,)).fetchone()
+            middle=ReplyReference(ref.turn,ref.message,2)
+            later=FormationWork(original.subject,(middle,ReplyReference(*new)))
+            page=ingress.process_page(later)
+            self.assertIsNotNone(page['opportunity'])
+            MessageRepository(self.c).set_favorite_for_session(DEFAULT_SESSION_ID,ref.message,is_favorite=False,expected_version=2)
+            self.responder.choice='create';self.responder.select=0;self.responder.interpretation='expression-only'
+            self.assertEqual(ingress.run(page['opportunity'])['phase'],'accepted')
+            self.assertEqual(ingress.process_page(later),page)
+            self.assertTrue(ingress.run(page['opportunity'])['replayed'])
+            self.assertEqual(self.adapter.calls,3)
+            # Another work has no witness for this no-longer-current version.
+            before=self.c.execute('SELECT COUNT(*) FROM mind_formation_work').fetchone()[0]
+            with self.assertRaisesRegex(ValueError,'reply version'):
+                ingress.process_page(FormationWork(original.subject,(middle,)))
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_formation_work').fetchone()[0],before)
+        self.assertEqual(FormationWorkRepository(self.c).audit_recovery_state(),(2,2,2))
+        SceneRepository(self.c).audit_recovery_state()
