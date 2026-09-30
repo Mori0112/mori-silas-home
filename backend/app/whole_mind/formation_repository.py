@@ -119,9 +119,14 @@ class FormationRepository:
         require(state['home_turn']==value['turn'],'Foreign use sink')
         if value['turn']:
             from ..db.reply_acceptance import read_completion, message_value
+            from ..turn_service import _normalize_provider_output
             _,rows = read_completion(self.connection,value['turn'])
             actual = [dict(role=r['role'],type=r['type'],content=message_value(r)['content'],metadata=message_value(r)['metadata']) for r in rows]
-            require([r['id'] for r in rows]==value['messages'] and canonical(actual)==canonical(result['output']['reply']),
+            # Preserve the accepted raw output/digest. Home's existing optional
+            # field normalization defines the delivered message representation.
+            expected=[dict(role='silas',type=m.type,content=m.content,metadata=m.metadata)
+                      for m in _normalize_provider_output(result['output']['reply'])]
+            require([r['id'] for r in rows]==value['messages'] and canonical(actual)==canonical(expected),
                     'Processing result was not the actual Home reply')
         else:
             require(value['messages']==[] and not result['output']['reply'],'Silent review fabricated message delivery')

@@ -191,13 +191,20 @@ Each call rechecks it; a stored binding itself never authorizes another read.
             for ref in scope.references:
                 acceptance, batch = read_completion(self.connection, ref.turn)
                 source = next((r for r in batch if r['id'] == ref.message), None)
-                require(source is not None and source['version'] == ref.version, 'Unaccepted/changed reply version')
+                require(source is not None, 'Unaccepted reply identity')
                 self._lifecycle(source, scope.purpose)
                 identity = binding_id(scope.subject, ref.message)
                 existing = self.connection.execute('SELECT id FROM mind_reply_bindings WHERE id=?', (identity,)).fetchone()
                 if existing:
                     value, _ = self.repository.read(identity, scope.subject)
+                    # A prior capture is an exact occurrence witness, not a
+                    # promise that Home's mutable lifecycle version never moves.
+                    # Only that proven version or the currently verified row is
+                    # accepted; arbitrary intermediate/future versions remain denied.
+                    require(ref.version in (value['observed_version'],source['version']),
+                            'Unaccepted/changed reply version')
                 else:
+                    require(source['version'] == ref.version, 'Unaccepted/changed reply version')
                     value = dict(contract=CONTRACT, id=identity, subject=scope.subject.to_database(), turn=ref.turn,
                         message=ref.message, accepted_version=1, observed_version=ref.version, acceptance=digest(acceptance),
                         producer=_producer(self.connection, scope.subject, acceptance),
