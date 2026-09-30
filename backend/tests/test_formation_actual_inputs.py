@@ -129,7 +129,7 @@ class CompleteFormationInputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply['data']['turn']['status'],'completed',reply)
 
     def saved(self, table='mind_memory_versions'):
-        record=json.loads(self.c.execute(f'SELECT data_json FROM {table} ORDER BY accepted_at_ms,id LIMIT 1').fetchone()[0])
+        record=json.loads(self.c.execute(f'SELECT data_json FROM {table} ORDER BY id LIMIT 1').fetchone()[0])
         return record,MemoryRepository.pin(record)
 
     def manifest(self, pin):
