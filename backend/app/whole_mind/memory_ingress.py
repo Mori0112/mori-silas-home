@@ -106,6 +106,7 @@ class MemoryExecution(SceneExecution):
 
 
 class MemoryIngress:
+    capability = protocol.CAPABILITY
     def __init__(self, app):
         self.app = app
 
@@ -113,7 +114,7 @@ class MemoryIngress:
         s = self.app.state
         scene = s.whole_mind_scene
         if (scene is None or scene.memory is None or scene.enabled is not True or scene.memory.enabled is not True
-                or not s.whole_mind_scene_admitted or not s.whole_mind_budget_admitted or scene.capability!=protocol.CAPABILITY
+                or not s.whole_mind_scene_admitted or not s.whole_mind_budget_admitted or scene.capability!=self.capability
                 or s.whole_mind_runtime_gate.decide(CHAT_TYPED_INGRESS_GATE).mode is not WholeMindMode.ACTIVE
                 or s.whole_mind_durable_activation.state is not DurableActivationState.READY):
             return False

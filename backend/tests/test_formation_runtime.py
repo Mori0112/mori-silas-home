@@ -10,6 +10,14 @@ from app.whole_mind.scene import SceneId
 from app.whole_mind.budget import canonical
 from app.whole_mind import formation
 from tests import test_scene_dispatch as fixture
+from app.whole_mind.scene_repository import SceneRepository
+from app.whole_mind.formation_ingress import FormationIngress
+from app.whole_mind.formation_work import FormationWork, FormationWorkRepository
+from app.whole_mind.identity import SubjectIdentityRepository
+from app.whole_mind.source_lineage import EvidenceVersionPin
+from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+from app.whole_mind.raw_evidence import RawEvidenceId
+from app.whole_mind.reply_source import ReplyReference
 
 
 class PacketResponder:
@@ -66,6 +74,7 @@ class FormationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(MemoryRepository(self.c).audit_recovery_state(),(1,1,0,0,0,1))
         self.assertEqual(FormationRepository(self.c).audit_recovery_state(),(1,1))
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_decisions').fetchone()[0],0)
+        SceneRepository(self.c).audit_recovery_state()
 
     async def test_no_proposal_is_durable_without_fake_memory_or_commit(self):
         app=self.app(PacketResponder('no_proposal'))
@@ -79,3 +88,84 @@ class FormationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(FormationRepository(self.c).audit_recovery_state(),(1,1))
         for table in ('mind_memory_versions','mind_memory_candidates','mind_subjective_commits','mind_decisions'):
             self.assertEqual(self.c.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0],0,table)
+        SceneRepository(self.c).audit_recovery_state()
+
+    def work(self,include_reply=True):
+        subject=SubjectIdentityRepository(self.c).resolve_silas().id
+        evidence=self.c.execute('SELECT id FROM mind_raw_evidence ORDER BY id').fetchall()
+        sources=[EvidenceVersionPin.of(RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(r[0]))) for r in evidence]
+        if include_reply:
+            row=self.c.execute("SELECT turn_id,id,version FROM messages WHERE role='silas' ORDER BY created_at_ms LIMIT 1").fetchone()
+            sources.append(ReplyReference(*row))
+        return FormationWork(subject,tuple(sources))
+
+    async def test_both_sides_neutral_work_silent_partial_recognition_and_replay(self):
+        app=self.app(PacketResponder('no_proposal'))
+        self.formation.work_authority=lambda c,w:True
+        self.formation.review_authority=lambda c,o:True
+        async with app.router.lifespan_context(app):
+            _,home=await self.send(app,self.body('门口下着小雨。'))
+            self.assertEqual(home['data']['turn']['status'],'completed',home)
+            ingress=FormationIngress(app)
+            calls=self.adapter.calls
+            material=ingress.process_page(self.work())
+            again=ingress.process_page(self.work())
+            self.assertEqual(material,again)
+            self.assertEqual(self.adapter.calls,calls)
+            self.responder.choice='create';self.responder.select=1;self.responder.interpretation='expression-only'
+            result=ingress.run(material['opportunity'])
+            replay=ingress.run(material['opportunity'])
+            self.assertEqual(result['phase'],'accepted')
+            self.assertTrue(replay['replayed'])
+            self.assertEqual(self.adapter.calls,calls+1)
+        packet=self.responder.requests[-1]['formation_input']
+        self.assertEqual([s['slice']['role'] for s in packet['sources']],['mori','silas'])
+        self.assertEqual(result['result']['output']['effects'][0]['excluded'],[0])
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM turns").fetchone()[0],1)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM messages WHERE role='silas'").fetchone()[0],1)
+        self.assertEqual(FormationWorkRepository(self.c).audit_recovery_state(),(1,1,1))
+        SceneRepository(self.c).audit_recovery_state()
+
+    async def test_decline_stays_processing_not_candidate_or_hidden_commit(self):
+        app=self.app(PacketResponder('no_proposal'))
+        self.formation.work_authority=lambda c,w:True
+        self.formation.review_authority=lambda c,o:True
+        async with app.router.lifespan_context(app):
+            await self.send(app,self.body('普通材料'))
+            ingress=FormationIngress(app)
+            page=ingress.process_page(self.work(False))
+            self.responder.choice='decline'
+            result=ingress.run(page['opportunity'])
+            again=ingress.process_page(self.work(False))
+            self.assertEqual(page['opportunity'],again['opportunity'])
+            self.assertTrue(ingress.run(again['opportunity'])['replayed'])
+        self.assertEqual(result['result']['operation_status'],'not_proposed')
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_subjective_commits').fetchone()[0],0)
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_candidates').fetchone()[0],0)
+        SceneRepository(self.c).audit_recovery_state()
+
+    async def test_optional_rejected_memory_keeps_independent_reply_without_false_confirmation(self):
+        class Independent(PacketResponder):
+            def respond(inner,wire,limit):
+                value=json.loads(super().respond(wire,limit));value['reply_basis']='independent'
+                return canonical(value).encode()
+        app=self.app(Independent())
+        self.formation.memory.authorize=lambda c,s,op,t:op!='create'
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body())
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        row=self.c.execute('SELECT data_json FROM mind_formation_results').fetchone()
+        receipt=json.loads(row[0])
+        self.assertEqual(receipt['operation_status'],'rejected')
+        self.assertEqual(receipt['output']['recognition']['choice'],'create')
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_subjective_commits').fetchone()[0],0)
+        SceneRepository(self.c).audit_recovery_state()
+
+    async def test_scope_denied_neutral_work_has_zero_material_effect(self):
+        app=self.app(PacketResponder('no_proposal'))
+        async with app.router.lifespan_context(app):
+            await self.send(app,self.body())
+            before=self.c.execute('SELECT COUNT(*) FROM mind_formation_materials').fetchone()[0]
+            with self.assertRaises(Exception): FormationIngress(app).process_page(self.work())
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_formation_work').fetchone()[0],0)
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_formation_materials').fetchone()[0],before)

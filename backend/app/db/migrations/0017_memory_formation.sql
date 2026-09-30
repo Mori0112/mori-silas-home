@@ -139,3 +139,45 @@ CREATE TRIGGER mind_formation_uses_no_update BEFORE UPDATE ON mind_formation_use
 BEGIN SELECT RAISE(ABORT,'Immutable processing use'); END;
 CREATE TRIGGER mind_formation_uses_no_delete BEFORE DELETE ON mind_formation_uses
 BEGIN SELECT RAISE(ABORT,'Immutable processing use'); END;
+
+-- Finite source work and append-only progress, not a scheduler or Mind owner.
+CREATE TABLE mind_formation_work (
+ id TEXT PRIMARY KEY,
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=65536),
+ digest TEXT NOT NULL CHECK(length(digest)=64)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_work_no_replace BEFORE INSERT ON mind_formation_work
+WHEN EXISTS(SELECT 1 FROM mind_formation_work WHERE id=NEW.id)
+BEGIN SELECT RAISE(ABORT,'Immutable formation work'); END;
+CREATE TRIGGER mind_formation_work_no_update BEFORE UPDATE ON mind_formation_work
+BEGIN SELECT RAISE(ABORT,'Immutable formation work'); END;
+CREATE TRIGGER mind_formation_work_no_delete BEFORE DELETE ON mind_formation_work
+BEGIN SELECT RAISE(ABORT,'Immutable formation work'); END;
+CREATE TABLE mind_formation_pages (
+ work_id TEXT NOT NULL REFERENCES mind_formation_work(id),
+ cursor INTEGER NOT NULL CHECK(typeof(cursor)='integer' AND cursor BETWEEN 0 AND 127),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=4096),
+ digest TEXT NOT NULL CHECK(length(digest)=64),
+ PRIMARY KEY(work_id,cursor)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_pages_no_replace BEFORE INSERT ON mind_formation_pages
+WHEN EXISTS(SELECT 1 FROM mind_formation_pages WHERE work_id=NEW.work_id AND cursor=NEW.cursor)
+BEGIN SELECT RAISE(ABORT,'Immutable formation page'); END;
+CREATE TRIGGER mind_formation_pages_no_update BEFORE UPDATE ON mind_formation_pages
+BEGIN SELECT RAISE(ABORT,'Immutable formation page'); END;
+CREATE TRIGGER mind_formation_pages_no_delete BEFORE DELETE ON mind_formation_pages
+BEGIN SELECT RAISE(ABORT,'Immutable formation page'); END;
+CREATE TABLE mind_formation_opportunities (
+ id TEXT PRIMARY KEY,
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=4096),
+ digest TEXT NOT NULL CHECK(length(digest)=64)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_formation_opportunities_no_replace BEFORE INSERT ON mind_formation_opportunities
+WHEN EXISTS(SELECT 1 FROM mind_formation_opportunities WHERE id=NEW.id)
+BEGIN SELECT RAISE(ABORT,'Immutable recognition opportunity'); END;
+CREATE TRIGGER mind_formation_opportunities_no_update BEFORE UPDATE ON mind_formation_opportunities
+BEGIN SELECT RAISE(ABORT,'Immutable recognition opportunity'); END;
+CREATE TRIGGER mind_formation_opportunities_no_delete BEFORE DELETE ON mind_formation_opportunities
+BEGIN SELECT RAISE(ABORT,'Immutable recognition opportunity'); END;

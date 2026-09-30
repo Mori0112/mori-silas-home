@@ -69,11 +69,12 @@ class FormationMemoryComposition(MemoryComposition):
 
 
 class FormationComposition:
-    def __init__(self,authorize,source_authority,*,enabled=False,home_sources=None,review_authority=None):
+    def __init__(self,authorize,source_authority,*,enabled=False,home_sources=None,review_authority=None,work_authority=None):
         require(callable(authorize) and callable(source_authority),'Named formation scopes required')
         self.enabled,self.source_authority=enabled,source_authority
         self.home_sources=home_sources or (lambda c,s,t: ())
         self.review_authority=review_authority
+        self.work_authority=work_authority
         self.memory=FormationMemoryComposition(authorize,enabled=enabled)
 
     def permits_sources(self,execution,grant):
@@ -159,6 +160,7 @@ class FormationExecution(SceneExecution):
                 self.owner.candidate=dict(contract=protocol.SNAPSHOT,scene=self.permit.scene.encode(),subject=self.access.subject.to_database(),
                     chain=chain['id'],manifest=manifest.encode(),messages=[s['slice'] for s in packet['sources'] if s['slice']['role']=='mori'],
                     configuration=self.access.configuration,capability=protocol.CAPABILITY,packet=packet,
+                    opportunity=None if self.home else self.opportunity['id'],
                     recovery='same-scene-owner-readback-v1',escalation='original-chain-explicit-authority-only',
                     declarations=dict(required=['formation_packet'],optional={'recall':'not_installed'},
                         authority_critical=['current_scene','current_sources','current_memory_scope','budget']))
@@ -173,6 +175,18 @@ class FormationExecution(SceneExecution):
     def read_material(self):
         self.read_boundary=FormationInputReader(self)
         return self.read_boundary.read()
+
+    def generate(self,messages=(),evidence=()):
+        if self.home: return super().generate(messages,evidence)
+        from .budget_dispatch import BudgetExecution
+        from .scene import attempt_id
+        binding=BudgetExecution(self.permit.scene.value,self.access.subject,self.access.work,'controlled-scene-v1',
+            self.permit.attempt.encode(),'formation_review',self.authority,background=True,
+            accepting_guard=self.accepting,request_validator=lambda request:self.read_boundary.validate_request(request),
+            prior_scene_attempts=tuple(attempt_id(self.permit.scene.encode(),n).encode() for n in range(1,self.permit.fence)),
+            request_scope=lambda:dict(scene=self.permit.scene.encode(),attempt=self.permit.attempt.encode(),
+                fence=self.permit.fence,snapshot=self.repo.read(self.permit.scene)['sealed'],configuration=self.access.configuration))
+        return self.dispatcher.dispatch((),binding,on_admitted=lambda chain:self.seal(chain,(),()))
 
 
 def configure_memory_proposal(coordinator):
@@ -211,10 +225,19 @@ def accept_output(execution,output):
     else: require(not output['reply'],'Targetless review must be silent')
     with immediate_transaction(execution.connection):
         require(execution.accepting('recognition_accept'),'Formation accepting authority lost')
-        # Do not erase a declared effect to pretend the same output was a freely
-        # chosen no-proposal result. This version rejects that recognition unit.
-        commit=MemoryCoordinator(execution).accept(output)
-        require(not output['effects'] or commit is not None,'Proposed formation effect was not accepted')
+        from .scene import SceneError
+        from .dependency import DependencyError
+        coordinator=MemoryCoordinator(execution)
+        try:
+            with coordinator.gate._atomic('formation_optional_memory'):
+                commit=coordinator.accept(output)
+        except (SceneError,DependencyError):
+            if output['reply_basis']!='independent': raise
+            commit=None
+        require(execution.connection.in_transaction,'Formation transaction was aborted')
+        require(output['reply_basis']=='independent' or commit is not None,'Dependent confirmation lacks accepted effect')
+        # Preserve the rejected proposal and exact typed outcome. It is not
+        # relabelled as a freely chosen no-proposal or a successful Memory.
         result=FormationRepository(execution.connection).append(execution,output,commit)
         execution.composition.phase_hook('formation_result_accepted')
         return output,result

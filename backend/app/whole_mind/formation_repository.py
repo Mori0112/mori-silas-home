@@ -19,7 +19,7 @@ class FormationRepository:
         if row is None: return None
         value = decode(row['data_json'],131072)
         require(set(value) == {'contract','scene','subject','attempt','fence','snapshot','chain','reservation','commit',
-                'output','accepted_at_ms','scope_pins'} and value['contract'] == protocol.RESULT
+                'output','accepted_at_ms','scope_pins','operation_status'} and value['contract'] == protocol.RESULT
                 and value['scene'] == row['scene_id'] == scene.encode() and value['subject'] == row['subject_id']
                 and value['commit'] == row['commit_id'] and digest(value) == row['digest'],'Corrupt formation result')
         protocol.validate_output(value['output'])
@@ -43,12 +43,15 @@ class FormationRepository:
                 and reservation['subject'] == value['subject'] and reservation['binding']['epoch'] == accepted['epoch']
                 and reservation['binding']['configuration'] == accepted['configuration'],'Missing processing consumption')
         commit = MemoryRepository(self.connection).commit_for_scene(scene)
-        if value['output']['effects']:
+        if value['operation_status'] == 'accepted':
+            require(bool(value['output']['effects']),'Accepted result has no proposal')
             require(commit is not None and commit['id'] == value['commit']
                     and canonical(commit['output']) == canonical(value['output'])
                     and commit['scope_pins'] == value['scope_pins'],'Missing atomic formation effect')
         else:
             require(commit is None and value['commit'] is None,'Zero-effect result fabricated a Commit')
+            require(value['operation_status'] == ('rejected' if value['output']['effects'] else 'not_proposed')
+                    and value['output']['reply_basis']=='independent','Unaccepted operation cannot confirm success')
         if state['home_turn']:
             from .decision_scope import DecisionScopeRepository, required_scopes
             require(set(value['scope_pins']) == set(required_scopes(state['home_turn'])),'Missing accepted reply scope')
@@ -73,7 +76,8 @@ class FormationRepository:
             attempt=e.permit.attempt.encode(),fence=e.permit.fence,snapshot=e.repo.read(e.permit.scene)['sealed'],
             chain=snapshot['chain'],reservation=issued('reservation',[snapshot['chain'],attempt]),
             commit=commit['id'] if commit else None,output=output,accepted_at_ms=e.composition.clock(),
-            scope_pins=e.subjective_pins if e.home else {})
+            scope_pins=e.subjective_pins if e.home else {},
+            operation_status='accepted' if commit else 'rejected' if output['effects'] else 'not_proposed')
         self.connection.execute('INSERT INTO mind_formation_results VALUES(?,?,?,?,?)',
             (value['scene'],value['subject'],value['commit'],canonical(value),digest(value)))
         return self.result(e.permit.scene)
@@ -89,6 +93,7 @@ class FormationRepository:
 
     def read_use(self, row):
         import uuid
+        require(row is not None,'Missing formation use sink')
         value = decode(row['data_json'],16384)
         require(set(value) == {'contract','scene','result','attempt','fence','turn','messages'}
                 and value['contract']=='formation-result-use-v1' and value['scene']==row['scene_id']
@@ -115,7 +120,10 @@ class FormationRepository:
         import uuid
         results = uses = 0
         for row in self.connection.execute('SELECT scene_id FROM mind_formation_results ORDER BY scene_id'):
-            self.result(SceneId(uuid.UUID(row[0])))
+            scene=SceneId(uuid.UUID(row[0]))
+            self.result(scene)
+            if SceneRepository(self.connection).read(scene)['status']=='completed':
+                self.read_use(self.connection.execute('SELECT * FROM mind_formation_uses WHERE scene_id=?',(row[0],)).fetchone())
             results += 1
         for row in self.connection.execute('SELECT * FROM mind_formation_uses ORDER BY scene_id'):
             self.read_use(row)

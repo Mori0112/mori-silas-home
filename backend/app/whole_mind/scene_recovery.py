@@ -91,11 +91,13 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1"),"Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1"),"Unknown recovery capability")
     action_capability = state["capability"] == "controlled-action-v1"
-    memory_capability = state['capability'] == 'controlled-memory-v1'
-    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1","controlled-memory-v1")
+    formation_capability = state['capability'] == 'controlled-formation-v1'
+    memory_capability = state['capability'] in ('controlled-memory-v1','controlled-formation-v1')
+    subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1")
     committed = None
+    processing = None
     delivery = None
     if subjective:
         from .subjective_commit import DecisionRepository
@@ -114,6 +116,17 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
                    (committed["id" if name=="subjective_commit" else "decision"],)) if committed else ()
             observations.append(EffectReadback(name,"subjective-readback-v1",state["id"],True,
                 "present" if committed else "verified_absent",ref))
+    if formation_capability:
+        from .formation_repository import FormationRepository
+        processing_owner = FormationRepository(connection)
+        processing = processing_owner.result(identity)
+        require(committed is None or processing is not None,'Orphan formation Commit without processing acceptance')
+        if state['status']=='completed':
+            require(processing is not None,'Completed formation lacks accepted processing result')
+            processing_owner.read_use(connection.execute('SELECT * FROM mind_formation_uses WHERE scene_id=?',
+                                                        (state['id'],)).fetchone())
+        observations.append(EffectReadback('formation_processing','formation-processing-result-v1',state['id'],True,
+            'present' if processing else 'verified_absent',(state['id'],) if processing else ()))
     # This exact capability has no domain/effect writer, enforced at claim and
     # dispatcher composition. Not a claim about other capabilities or the DB.
     for name in ("subjective_commit","action_outbox"):
@@ -146,6 +159,10 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     if snapshot:
         m = InputManifest.decode(snapshot["manifest"])
         require(DependencyRepository(connection).get(m.target) == m, "Missing/changed Scene dependency manifest")
+        if snapshot['contract']=='formation-scene-input-v1':
+            from .formation_input import audit_snapshot_sources
+            references = audit_snapshot_sources(connection,snapshot)
+            observations.append(EffectReadback('formation_material','formation-material-v1',state['id'],True,'present',references))
         if snapshot['contract']=='memory-scene-input-v1':
             from .memory_repository import MemoryRepository
             from .memory_ingress import review_value
@@ -250,7 +267,11 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
                 blockers.append(name+":"+result.state)
     if home and home.silas_messages:
         stage = "completed"
-    elif committed is not None:
+    elif state['status']=='completed' and processing is not None:
+        stage = 'completed'
+    elif committed is not None or processing is not None:
+        # Known accepted zero-effect processing is resumable, but is not a
+        # canonical subjective Commit. The observation above keeps that split.
         stage = "committed"
     elif any(r["state"] in ("handed_off","unknown") for r in reservations):
         stage = "unknown"

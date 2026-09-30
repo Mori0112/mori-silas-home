@@ -45,6 +45,10 @@ def build(execution, grant):
     e = execution
     require(type(grant) is FormationSourceGrant and grant.subject == e.access.subject and grant.work == e.access.work
             and e.authority() and e.composition.formation.permits_sources(e,grant),'Formation source scope denied')
+    for source in grant.sources:
+        if type(source) is EvidenceVersionPin:
+            record=RawEvidenceRepository(e.connection).get_by_id(source.evidence_id)
+            require(record.subject_id==grant.subject and EvidenceVersionPin.of(record)==source,'Foreign/stale formation source')
     replies = tuple(p for p in grant.sources if type(p) is ReplyReference)
     now = e.composition.clock()
     if replies:
@@ -75,7 +79,14 @@ def build(execution, grant):
         authorize=lambda c,m,w: c is e.connection and w == grant.work and e.authority()
             and e.composition.formation.permits_sources(e,grant),reply_authority=e.reply_authority)
     with immediate_transaction(e.connection):
-        result = owner.gate._capture_in_transaction('formation-material',owner.operation)
+        existing=owner.repository.read(owner.pin)
+        if existing is not None:
+            from .dependency_repository import DependencyRepository
+            owner.manifest=DependencyRepository(e.connection).get(owner.pin)
+        else:
+            result = owner.gate._capture_in_transaction('formation-material',owner.operation)
+            require(result.allowed,'Formation material inputs refused: '+result.reason)
+        result=owner.gate._use_in_transaction(owner.operation,owner.pin,preflight=True)
     require(result.allowed,'Formation material inputs refused: '+result.reason)
     record = owner.repository.read(owner.pin)
     packet = dict(contract='formation-packet-v1',rule=protocol.RULE,material=pin_value(owner.pin),
@@ -88,13 +99,16 @@ def build(execution, grant):
 
 
 def validate_snapshot(value,state):
-    keys(value,'contract scene subject chain manifest messages declarations configuration capability recovery escalation packet')
+    keys(value,'contract scene subject chain manifest messages declarations configuration capability recovery escalation packet opportunity')
     require(value['contract']==protocol.SNAPSHOT and state['capability']==value['capability']==protocol.CAPABILITY
             and value['scene']==state['id'] and value['subject']==state['subject']
             and value['configuration']==state['configuration'],'Foreign formation Snapshot')
     require(value['recovery']=='same-scene-owner-readback-v1' and value['escalation']=='original-chain-explicit-authority-only'
             and value['declarations']==dict(required=['formation_packet'],optional={'recall':'not_installed'},
                 authority_critical=['current_scene','current_sources','current_memory_scope','budget']), 'Changed formation declarations')
+    require((state['home_turn'] is not None and value['opportunity'] is None)
+            or (state['home_turn'] is None and type(value['opportunity']) is str
+                and str(uuid.UUID(value['opportunity']))==value['opportunity']), 'Unbound recognition opportunity')
     manifest = InputManifest.decode(value['manifest'])
     require(manifest.profile==FORMATION_DEPENDENCY and manifest.target==OwnerPin('scene',uuid.UUID(state['id']),1,CONTRACT,
             SubjectId.from_database(state['subject'])),'Foreign formation manifest')
@@ -124,6 +138,7 @@ def validate_snapshot(value,state):
             require(v['role']=='mori' and canonical(v['evidence'])==canonical(source['source']),'Changed Mori source')
             mori.append(v)
         else:
+            keys(v,'id session turn role type content metadata created_at_ms accepted_version source_binding use producer_status')
             require(type(item.pin) is ReplyExpressionPin and item.pin.subject==manifest.target.subject
                     and item.pin.use=='expression-occurrence' and v['role']=='silas'
                     and v['source_binding']==str(item.pin.identity) and v['use']=='expression-occurrence-only',
@@ -162,3 +177,36 @@ class FormationInputReader:
                       snapshot=e.repo.read(e.permit.scene)['sealed'],configuration=e.access.configuration)
         if e.home: expected['scope_pins']=e.subjective_pins
         require(canonical(body['scene'])==canonical(expected),'Changed formation dispatch scope')
+
+
+def audit_snapshot_sources(connection,snapshot):
+    """Historical exact owner readback, not permission to reuse old premises."""
+    from ..db.reply_acceptance import message_value
+    from .reply_source import ReplySourceRepository
+    packet=snapshot['packet']
+    if snapshot['opportunity'] is not None:
+        from .formation_work import FormationWorkRepository
+        opportunity=FormationWorkRepository(connection).opportunity(snapshot['opportunity'])
+        require(opportunity['subject']==snapshot['subject'] and opportunity['material']==packet['material'],
+                'Changed opportunity/Scene material')
+    material=FormationMaterialRepository(connection).read(decode_pin(packet['material']))
+    require(material is not None and digest(material)==packet['material_digest'],'Missing frozen material history')
+    refs=[material['id']]
+    for source in packet['sources']:
+        pin=decode_pin(source['source']); saved=source['slice']
+        if type(pin) is EvidenceVersionPin:
+            record=RawEvidenceRepository(connection).get_by_id(pin.evidence_id)
+            require(record.subject_id.to_database()==snapshot['subject'] and record.source_ref.to_database()==saved['id'],
+                    'Foreign historical Evidence slice')
+            row=connection.execute('SELECT * FROM messages WHERE id=?',(saved['id'],)).fetchone()
+            require(row is not None,'Missing historical Mori source')
+            actual=message_value(row)
+            require(all(canonical(actual[k])==canonical(saved[k]) for k in ('id','role','type','content','metadata','created_at_ms')),
+                    'Changed historical Mori slice')
+        else:
+            binding,row=ReplySourceRepository(connection).read(str(pin.identity),pin.subject)
+            require(all(canonical(message_value(row)[k])==canonical(saved[k])
+                        for k in ('id','session','turn','role','type','content','metadata','created_at_ms')),
+                    'Changed historical expression slice')
+            refs.append(binding['id'])
+    return tuple(refs)
