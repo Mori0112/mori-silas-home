@@ -1,0 +1,70 @@
+-- F2-2 unpublished B1 candidate. No original migration is changed.
+-- G3 compatibility probe: the original canonical header, not a parallel owner.
+CREATE TEMP TABLE f2_2_commit_copy AS SELECT * FROM mind_subjective_commits;
+DROP TABLE mind_subjective_commits;
+CREATE TABLE mind_subjective_commits (
+ id TEXT PRIMARY KEY, scene_id TEXT NOT NULL UNIQUE REFERENCES mind_scenes(id),
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ decision_id TEXT UNIQUE REFERENCES mind_decisions(id) DEFERRABLE INITIALLY DEFERRED,
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=131072),
+ digest TEXT NOT NULL CHECK(length(digest)=64),
+ CHECK(COALESCE(
+   (json_extract(data_json,'$.contract') IN ('subjective-commit-v1','controlled-action-commit-v1')
+    AND decision_id IS NOT NULL AND json_extract(data_json,'$.decision')=decision_id)
+   OR
+   (json_extract(data_json,'$.contract')='memory-commit-v1' AND decision_id IS NULL
+    AND json_type(data_json,'$.decision')='null'
+    AND json_extract(data_json,'$.output.contract')='controlled-memory-output-v1'
+    AND json_array_length(data_json,'$.output.effects')=1
+    AND json_extract(data_json,'$.output.effects[0].type')='memory-operation-v1'
+    AND json_extract(data_json,'$.output.effects[0].operation') IN ('create','defer','adopt','revise','retire-deferred'))
+   OR
+   (json_extract(data_json,'$.contract')='formation-memory-commit-v1' AND decision_id IS NULL
+    AND json_type(data_json,'$.decision')='null'
+    AND json_extract(data_json,'$.output.contract')='controlled-formation-output-v1'
+    AND json_array_length(data_json,'$.output.effects')=1
+    AND json_extract(data_json,'$.output.effects[0].type')='formation-memory-operation-v1'
+    AND json_extract(data_json,'$.output.effects[0].operation') IN ('create','defer')),
+   0))
+) WITHOUT ROWID;
+INSERT INTO mind_subjective_commits SELECT * FROM f2_2_commit_copy;
+DROP TABLE f2_2_commit_copy;
+CREATE TRIGGER mind_subjective_commits_no_replace BEFORE INSERT ON mind_subjective_commits
+WHEN EXISTS(SELECT 1 FROM mind_subjective_commits WHERE id=NEW.id OR scene_id=NEW.scene_id OR decision_id=NEW.decision_id)
+BEGIN SELECT RAISE(ABORT,'Immutable owner record cannot be replaced'); END;
+CREATE TRIGGER mind_subjective_commits_no_update BEFORE UPDATE ON mind_subjective_commits
+BEGIN SELECT RAISE(ABORT,'Immutable owner history'); END;
+CREATE TRIGGER mind_subjective_commits_no_delete BEFORE DELETE ON mind_subjective_commits
+BEGIN SELECT RAISE(ABORT,'Immutable owner history'); END;
+
+-- Home owns the acceptance witness; it contains no duplicate reply body.
+CREATE TABLE home_reply_acceptances (
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=16384),
+ digest TEXT NOT NULL CHECK(length(digest)=64)
+) WITHOUT ROWID;
+CREATE TRIGGER home_reply_acceptances_no_replace BEFORE INSERT ON home_reply_acceptances
+WHEN EXISTS(SELECT 1 FROM home_reply_acceptances WHERE turn_id=NEW.turn_id)
+BEGIN SELECT RAISE(ABORT,'Immutable Home acceptance'); END;
+CREATE TRIGGER home_reply_acceptances_no_update BEFORE UPDATE ON home_reply_acceptances
+BEGIN SELECT RAISE(ABORT,'Immutable Home acceptance'); END;
+CREATE TRIGGER home_reply_acceptances_no_delete BEFORE DELETE ON home_reply_acceptances
+BEGIN SELECT RAISE(ABORT,'Immutable Home acceptance'); END;
+
+-- First authorized source capture, distinct from the earlier Home acceptance.
+CREATE TABLE mind_reply_bindings (
+ id TEXT PRIMARY KEY,
+ subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
+ message_id TEXT NOT NULL REFERENCES messages(id),
+ turn_id TEXT NOT NULL REFERENCES home_reply_acceptances(turn_id),
+ data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=16384),
+ digest TEXT NOT NULL CHECK(length(digest)=64),
+ UNIQUE(subject_id,message_id)
+) WITHOUT ROWID;
+CREATE TRIGGER mind_reply_bindings_no_replace BEFORE INSERT ON mind_reply_bindings
+WHEN EXISTS(SELECT 1 FROM mind_reply_bindings WHERE id=NEW.id OR (subject_id=NEW.subject_id AND message_id=NEW.message_id))
+BEGIN SELECT RAISE(ABORT,'Immutable reply binding'); END;
+CREATE TRIGGER mind_reply_bindings_no_update BEFORE UPDATE ON mind_reply_bindings
+BEGIN SELECT RAISE(ABORT,'Immutable reply binding'); END;
+CREATE TRIGGER mind_reply_bindings_no_delete BEFORE DELETE ON mind_reply_bindings
+BEGIN SELECT RAISE(ABORT,'Immutable reply binding'); END;
