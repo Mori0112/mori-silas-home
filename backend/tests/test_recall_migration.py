@@ -62,7 +62,12 @@ class RecallMigrationTests(unittest.IsolatedAsyncioTestCase):
                 original=subprocess.run(['git','-C',str(root),'show',
                     'b9ffff6e6c89876972a83496ad53586b8168f788:backend/app/db/migrations/'+source.name],
                     check=True,capture_output=True).stdout
-                self.assertEqual(source.read_bytes(),original,source.name)
+                current=subprocess.run(['git','-C',str(root),'show',
+                    'HEAD:backend/app/db/migrations/'+source.name],check=True,capture_output=True).stdout
+                checkout=subprocess.run(['git','-C',str(root),'cat-file','--filters',
+                    'HEAD:backend/app/db/migrations/'+source.name],check=True,capture_output=True).stdout
+                self.assertEqual(current,original,source.name)
+                self.assertEqual(source.read_bytes(),checkout,source.name)
         print('RECALL_0017_NONEMPTY_FORWARD_ROLLBACK: old Memory/formation/reply/Commit history and 0001-0017 bytes unchanged',flush=True)
 
     def test_new_checkout_lf_registration_repeat_and_checksum_negative(self):

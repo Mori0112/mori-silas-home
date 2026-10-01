@@ -110,7 +110,7 @@ class RecallRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         if damage=='pin': value['body']['qualified'][0]['cause']='00000000-0000-4000-8000-000000000000'
                         elif damage=='range': value['body']['metadata']['candidates'][0]['body'][0]=[0,0]
                         elif damage=='resolver': value['body']['range'][1]+=1
-                        else: value['contract']='unknown-recall-version'
+                        else: value['kind']='unknown-recall-kind'
                         self.c.execute('UPDATE mind_recall_events SET data_json=?,digest=? WHERE sequence=?',(canonical(value),digest(value),n))
                     with self.assertRaises((ValueError,KeyError)): owner.audit_recovery_state()
                 finally: self.c.rollback()
