@@ -92,6 +92,9 @@ def _producer(connection, subject, acceptance):
     elif state['capability'] == 'controlled-formation-v1':
         from .formation_repository import FormationRepository
         require(FormationRepository(connection).result(identity) is not None,'Missing producing formation result')
+    elif state['capability'] == 'controlled-recall-v1':
+        from .recall_repository import RecallRepository
+        require(RecallRepository(connection).for_scene(identity) is not None,'Missing producing Recall acceptance')
     elif state['capability'] in ('controlled-subjective-v1','controlled-action-v1'):
         from .subjective_commit import DecisionRepository
         DecisionRepository(connection).commit_for_scene(identity)

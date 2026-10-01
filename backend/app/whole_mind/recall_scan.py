@@ -154,4 +154,6 @@ signals are recomputed from a current exact read, never treated as permission.
             denials.append(dict(id=str(match.pin.identity), version=match.pin.version, reason='final_use_denied'))
         else:
             candidates.append(candidate)
+    require(not work.interrupted and view.connection.in_transaction,
+            'Recall accepting work interrupted; no successful page')
     return rank(candidates), denials, len(ordered)-len(candidates)-len(denials)

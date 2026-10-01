@@ -8,12 +8,28 @@ CAPABILITY = 'controlled-recall-v1'
 CONTRACT = 'active-recall-request-v1'
 RESULT = 'active-recall-result-v1'
 METHOD = 'literal-relevance-v1'
+OUTPUT = 'controlled-recall-output-v1'
+ACCEPTANCE = 'recall-acceptance-v1'
 SOURCES = ('memory', 'mori_evidence', 'accepted_silas_reply')
 DEEPEN = ('original_words', 'evidence_check', 'finer_time_context',
           'memory_insufficient', 'inspect_basis')
 PAGE_SIZE = 64
 MAX_PAGES = 32
 MAX_CANDIDATES = 16
+
+
+def validate_output(value):
+    """Query proposal is not a Decision, Memory effect, or recall adoption."""
+    keys(value, 'contract reply query reply_basis speech')
+    require(value['contract'] == OUTPUT and value['reply_basis'] == 'independent'
+            and value['speech'] == 'ordinary', 'Unsupported Recall effect/claim')
+    from ..turn_service import _normalize_provider_output
+    require(type(value['reply']) is list and len(value['reply']) <= 8, 'Unbounded Recall reply')
+    if value['reply']:
+        _normalize_provider_output(value['reply'])
+    if value['query'] is not None:
+        RecallQuery.parse(value['query'])
+    return value
 
 
 def digest(value):

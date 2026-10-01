@@ -57,7 +57,10 @@ def make_handoff(request_ref, page, query, scan, candidates, denials, unchecked,
         omitted=[len(candidates), len(denials), unchecked],
         scan=[len(scan['checked']),digest(scan['checked']),scan['reason'],'live-range'],
         cursor=cursor, partial=not scan['exhausted'] or bool(denials or unchecked),
-        failures=sorted(set(d['reason'] for d in denials)))
+        # Detailed owner reasons live in the page reference. The wire uses a
+        # closed code so a normal long denial cannot overflow metadata and
+        # rollback restrictions in the surrounding accepting transaction.
+        failures=['owner_denied'] if denials else [])
     # Work/authority/config/lifetime/query/actual-attempt identities are in the
     # exact request and page ref, not duplicated on each candidate. Missing ref
     # or reader is an error, not permission to expand or silently ignore fields.

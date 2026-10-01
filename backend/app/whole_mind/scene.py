@@ -160,7 +160,7 @@ def transition(command, old):
         for name in ("entry", "key", "work", "configuration", "capability", "holder"):
             text(args[name])
         require(args["entry"] in ("chat", "controlled_nonchat"), "Unsupported Scene ingress")
-        require(args["capability"] in ("controlled-provider-v1", "controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1"), "Missing effect readers for unsupported capability")
+        require(args["capability"] in ("controlled-provider-v1", "controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1"), "Missing effect readers for unsupported capability")
         require(command["scene"] == scene_id(SubjectId.from_database(command["subject"]), args["entry"], args["key"]).encode(), "Invalid Scene issuance")
         if args["entry"] == "chat":
             require(str(uuid.UUID(args["home_turn"])) == args["home_turn"] and 0 < integer(args["home_attempt"]) <= MAX_ATTEMPTS,
@@ -179,7 +179,7 @@ def transition(command, old):
             require(old["status"] != "completed" and (old["status"] not in ACTIVE or now >= old["deadline"]
                     or args["epoch"] > old["epoch"]), "Scene is still owned")
             require(args["assessment"] in ("prepare", "sealed", "reserved", "explicit_retry", "committed"), "Recovery requires verified continuation")
-            require(args["assessment"] != "committed" or old["capability"] in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1"), "Wrong continuation capability")
+            require(args["assessment"] != "committed" or old["capability"] in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1"), "Wrong continuation capability")
             require(integer(args["epoch"]) >= old["epoch"], "Old deployment epoch")
             if old["home_turn"] is not None:
                 require(old["home_attempt"] < integer(args["home_attempt"]) <= MAX_ATTEMPTS, "Home/Scene attempts cannot diverge")

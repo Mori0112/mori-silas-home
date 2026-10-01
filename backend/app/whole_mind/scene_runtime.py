@@ -26,7 +26,7 @@ from .scene_repository import SceneAccess, SceneRepository
 
 
 class SceneComposition:
-    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None):
+    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None, recall=None):
         require(type(lease_ms) is int and type(heartbeat_ms) is int
                 and 10 <= lease_ms <= 300000 and 1 <= heartbeat_ms <= lease_ms // 3, "Invalid Scene liveness policy")
         self.enabled, self.lease_ms, self.heartbeat_ms = enabled, lease_ms, heartbeat_ms
@@ -36,6 +36,7 @@ class SceneComposition:
         self.action = action
         self.memory = memory
         self.formation = formation
+        self.recall = recall
 
     def startup(self, connection, budget):
         require(self.enabled is True and budget.enabled is True and budget.epoch is not None, "Scene startup not admitted")
@@ -43,6 +44,8 @@ class SceneComposition:
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
         self.capability = budget.adapter.capability
+        if self.capability == 'controlled-recall-v1':
+            require(self.recall is not None and self.recall.enabled is True,'Recall owner/readers not installed')
         if self.capability == 'controlled-formation-v1':
             require(self.formation is not None and self.formation.enabled is True,'Formation owner/readers not installed')
             require(self.memory is None or self.memory is self.formation.memory,'Foreign formation Memory composition')
@@ -307,7 +310,7 @@ class SceneExecution:
         old = self.repo.snapshot(self.permit.scene)
         if old is not None:
             require(old["chain"] == chain["id"], "Scene budget chain changed")
-            if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1"):
+            if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-recall-v1"):
                 from .subjective_runtime import prepare
                 prepare(self)
             return self.read_material()
@@ -333,7 +336,7 @@ class SceneExecution:
         decision = self.gate.capture_and_commit("scene",self.owner.operation)
         require(decision.allowed, "Scene input not accepted: " + decision.reason)
         self.composition.phase_hook("sealed")
-        if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1"):
+        if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-recall-v1"):
             from .subjective_runtime import prepare
             prepare(self)
         return self.read_material()
@@ -355,7 +358,7 @@ class SceneExecution:
             request_scope=lambda: dict(scene=self.permit.scene.encode(),
                 attempt=self.permit.attempt.encode(),fence=self.permit.fence,
                 snapshot=self.repo.read(self.permit.scene)["sealed"],configuration=self.access.configuration,
-                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1") else {})))
+                **({"scope_pins":self.subjective_pins} if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1") else {})))
         return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
 
     def suspend(self, reason):
@@ -385,6 +388,9 @@ class HomeSceneRuntime:
         if self.composition.capability == 'controlled-formation-v1':
             from .formation_runtime import FormationExecution
             implementation = FormationExecution
+        if self.composition.capability == 'controlled-recall-v1':
+            from .recall_runtime import RecallExecution
+            implementation = RecallExecution
         return implementation(self.connection,self.composition,self.dispatcher,self.access(turn),home=turn)
 
     def run(self, begin, *, created, pre_provider_gate):
@@ -406,7 +412,7 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
-                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1")
+                subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1")
                 output = commit = None
                 if subjective:
                     from . import subjective_runtime
@@ -420,9 +426,13 @@ class HomeSceneRuntime:
                         output, commit = subjective_runtime.accept_output(execution, raw)
                         messages = _normalize_provider_output(output["reply"])
                         if commit is not None:
-                            self.composition.phase_hook("subjective_committed")
+                            self.composition.phase_hook("recall_accepted" if execution.access.capability=='controlled-recall-v1'
+                                                        else "subjective_committed")
                     else:
                         messages = _normalize_provider_output(raw)
+                if execution.access.capability == 'controlled-recall-v1' and commit['output']['query'] is not None:
+                    from .recall_runtime import deliver
+                    deliver(execution,commit)
                 self.composition.phase_hook("before_reply")
                 if subjective:
                     completed = subjective_runtime.complete(execution,home,output,commit,messages)
