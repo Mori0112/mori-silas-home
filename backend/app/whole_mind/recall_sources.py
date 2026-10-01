@@ -44,11 +44,12 @@ class MemoryReadView:
         self.operation = uuid.uuid4()
         self.target = self.saved = None
         self.result = None
+        self.denial_reason = None
         owners = {name: _MemoryReadOwner(self, name, contract) for name, contract in (
             ('memory', memory.CONTRACT), ('memory-candidate', memory.CANDIDATE),
             ('memory-disposition', memory.DISPOSITION))}
         owners['formation-material'] = _MaterialReadOwner(self)
-        self.gate = _RecallDependencyGate(connection, owners=owners, cause_gate=CauseReceiptGate(),
+        self.gate = _RecallDependencyGate(self.read_connection, owners=owners, cause_gate=CauseReceiptGate(),
                          formation=True, reply_authority=self.reply_authority, work=work)
 
     def permitted(self, pin, purpose):
@@ -60,10 +61,12 @@ class MemoryReadView:
         try:
             return self._read(pin,purpose)
         except SearchByteLimit:
+            self.denial_reason = 'recall_byte_limit'
             return None,'recall_byte_limit'
 
     def _read(self, pin, purpose):
         self.result = None
+        self.denial_reason = None
         require(type(pin) is OwnerPin and pin.owner == 'memory' and self.permitted(pin, purpose),
                 'Memory read not issued')
         require(self.connection.in_transaction, 'Final owner read needs accepting transaction')
@@ -87,7 +90,7 @@ class MemoryReadView:
         return self.result, 'eligible' if purpose == 'current_use' else 'historical_only'
 
     def reply_authority(self, connection, pin):
-        require(connection is self.connection and pin.subject == self.subject and self.target is not None,
+        require(connection is self.read_connection and pin.subject == self.subject and self.target is not None,
                 'Foreign expression validation')
         if not self.permitted(self.target, 'current_use'):
             return False
@@ -176,7 +179,7 @@ class _MemoryReadOwner:
 
     def read(self, connection, pin):
         v = self.view
-        require(connection is v.connection and pin.owner == self.name and pin.contract == self.contract
+        require(connection is v.read_connection and pin.owner == self.name and pin.contract == self.contract
                 and v.target is not None and v.permitted(v.target, 'current_use'), 'Unissued Memory validation')
         return v.repository.dependency_header(pin, v.subject, current_use=True)
 
@@ -186,7 +189,7 @@ class _MemoryReadOwner:
     def cause_requirement(self, operation, pin):
         commit = self.view.saved
         require(self.permits_use(operation, pin) and commit is not None, 'Unissued cause validation')
-        manifest = DependencyRepository(self.view.connection).get(pin)
+        manifest = DependencyRepository(self.view.read_connection).get(pin)
         purpose = (EvidenceUsePurpose.CAUSAL_HISTORY if manifest.interpretation == 'expression-only'
                    else EvidenceUsePurpose.SEMANTIC_CONTENT)
         return CauseUseRequirement(CauseReceiptId.parse(commit['cause']), commit['cause_version'], purpose)
@@ -210,13 +213,22 @@ class _MaterialReadOwner:
 
     def read(self, connection, pin):
         v = self.view
-        require(connection is v.connection and pin.subject == v.subject and v.target is not None
+        require(connection is v.read_connection and pin.subject == v.subject and v.target is not None
                 and v.permitted(v.target, 'current_use'), 'Unissued material ancestor validation')
         value = FormationMaterialRepository(v.read_connection).read(pin)
         return OwnerHeader(pin, value['manifest'], True) if value else None
 
 
 def memory_candidate(view, accepted, query, request_id):
+    from .recall_scan import SearchByteLimit
+    try:
+        return _memory_candidate(view,accepted,query,request_id)
+    except SearchByteLimit:
+        view.denial_reason='recall_byte_limit'
+        return None
+
+
+def _memory_candidate(view, accepted, query, request_id):
     """No root duplication: refer to canonical manifests/receipts, never mint one."""
     from .recall import digest, signals, METHOD
     require(type(accepted) is MemoryRead and view.result is accepted
@@ -236,8 +248,8 @@ def memory_candidate(view, accepted, query, request_id):
         return None
     commit = decode(current.commit, 131072)
     with view.work.sql() if view.work is not None else nullcontext():
-        manifest = DependencyRepository(view.connection).get(pin)
-        CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
+        manifest = DependencyRepository(view.read_connection).get(pin)
+        CauseRepository(view.read_connection).bound(CauseReceiptId.parse(commit['cause']))
     return render_memory_candidate(record,commit,manifest,query,request_id)
 
 

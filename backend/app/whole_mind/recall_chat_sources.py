@@ -90,7 +90,7 @@ class ChatReadView:
             before=EvidenceVersionPin.of(record)
             if current and q.purpose=='current_use':
                 require(self.connection.in_transaction,'Current Evidence supply needs accepting transaction')
-                decision=RawEvidenceRepository(self.connection).check_current_use(record.id,
+                decision=RawEvidenceRepository(self.reader).check_current_use(record.id,
                     EvidenceUse(EvidenceUsePurpose.SEMANTIC_CONTENT,time.time_ns()//1000000))
                 if not decision.allowed or EvidenceVersionPin.of(decision.record)!=before:
                     return None,'evidence_pin_restricted'
@@ -143,6 +143,10 @@ class ChatReadView:
                                     exhausted=False,reason='byte_limit')
                     w.rows+=1
                     value,denial=self.read(row['source_id'])
+                    if denial=='recall_byte_limit':
+                        # Incomplete row: do not advance past it as a denial.
+                        return dict(matches=matches,checked=checked,rejected=rejected,cursor=cursor,
+                                    exhausted=False,reason='byte_limit')
                     if value is None:
                         rejected.append(dict(id=row['source_id'],version=row['source_version'],reason=denial))
                         checked.append([row['source_id'],row['source_version'],None])

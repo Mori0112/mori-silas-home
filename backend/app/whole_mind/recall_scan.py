@@ -10,11 +10,14 @@ import sqlite3
 from .recall import RecallQuery, digest, signals, rank
 from .scene import require
 from . import memory
-from .dependency_gate import _OperationRefused
 
 
-class SearchByteLimit(_OperationRefused):
-    """Finite read work refusal, never a permanent source restriction."""
+class SearchByteLimit(RuntimeError):
+    """Recall resource signal, deliberately NOT an owner ValueError.
+
+    It crosses corruption wrappers and edge-invalidity catch blocks intact;
+    only the Recall boundary turns it into a non-poisoning operation refusal.
+    """
 
 
 class SearchReadConnection:
@@ -27,7 +30,7 @@ class SearchReadConnection:
     Header-only SQL is covered by the separate cumulative VM bound.
     """
     PAYLOADS=frozenset(('data_json','state_json','snapshot_json','content','original_content',
-                        'metadata_json','request_json','response_json','manifest_json'))
+                        'metadata_json','request_json','response_json','manifest_json','roots_json','pin_json'))
 
     def __init__(self,work): self.work=work
 
@@ -199,7 +202,8 @@ signals are recomputed from a current exact read, never treated as permission.
         require(digest(decode(accepted.record)) == match.record_digest, 'Scanned Memory changed')
         candidate = memory_candidate(view, accepted, query, request_id)
         if candidate is None:
-            denials.append(dict(id=str(match.pin.identity), version=match.pin.version, reason='final_use_denied'))
+            denials.append(dict(id=str(match.pin.identity), version=match.pin.version,
+                                reason=view.denial_reason or 'final_use_denied'))
         else:
             candidates.append(candidate)
     require(not work.interrupted and view.connection.in_transaction,
