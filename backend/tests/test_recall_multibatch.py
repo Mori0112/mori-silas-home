@@ -152,7 +152,9 @@ class RecallMultiBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(last['wire']['candidates'])
 
     async def test_no_enumeration_grant_and_cumulative_sql_interruption(self):
-        await self.seed(2)
+        # Eight real rows cross SQLite's 100-instruction callback granularity;
+        # two rows did not. The original fixture failure remains in first.log.
+        await self.seed(8)
         work=SearchWork(self.c)
         view=MemoryReadView(self.c,SUBJECT,lambda p,u:True,enabled=True,work=work)
         with self.assertRaisesRegex(ValueError,'range not issued'):
@@ -164,3 +166,52 @@ class RecallMultiBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['reason'],'sql_interrupted')
         self.assertIsNone(result['cursor'])
         self.assertFalse(result['exhausted'])
+
+    async def test_maximum_owner_record_matching_slice_ambiguity_and_escaping(self):
+        # Reuse the existing Memory engineering-maximum creation fixture only
+        # to construct a legal 64 KiB source. ALL retrieval calls below use the
+        # unchanged ordinary policy(), not this source-creation configuration.
+        rules=policy(output_limit=65536,request_limit=100000,
+                     chain_cap=(4,100000,300000),home_cap=(8,1000000,1000000))
+        value=fixture.output(); value['effects'][0]['content']='x'
+        app=self.app(value,rules=rules)
+        tick=[1000]; self.budget.clock=lambda:tick[0]
+        async with app.router.lifespan_context(app):
+            _,first=await self.send(app,self.body())
+            self.assertEqual(first['data']['turn']['status'],'completed',first)
+            initial=self.c.execute('SELECT data_json FROM mind_memory_versions').fetchone()[0]
+            marker='雨"\\门口'
+            allowance=65536-max(len(initial.encode()),len(canonical(value).encode()))
+            # Put the hit near the end, not in a conveniently short prefix.
+            suffix='\"\\'*12+marker
+            suffix_cost=len(canonical(suffix).encode())-2
+            value['effects'][0]['content']='x'*(1+allowance-suffix_cost)+suffix
+            self.adapter.output=canonical(value).encode(); tick[0]+=1001
+            _,large=await self.send(app,self.body('large-source'))
+            self.assertEqual(large['data']['turn']['status'],'completed',large)
+            maximum=self.c.execute('SELECT MAX(length(CAST(data_json AS BLOB))) FROM mind_memory_versions').fetchone()[0]
+            self.assertEqual(maximum,65536)
+            tick[0]+=1001
+            value['effects'][0]['content']='第二条同名表达 '+marker
+            self.adapter.output=canonical(value).encode()
+            _,second=await self.send(app,self.body('another-source'))
+            self.assertEqual(second['data']['turn']['status'],'completed',second)
+        probe=await self.run_query(RecallQuery(phrase=marker))
+        wire=probe.pages[0]['wire']
+        self.assertEqual(len(wire['candidates']),1)
+        self.assertEqual(wire['ambiguity'],'unresolved')
+        self.assertEqual(wire['omitted'],[1,0,0])
+        self.assertTrue(wire['partial'])
+        self.assertEqual(probe.calls,2)
+        self.assertLessEqual(len(canonical(wire).encode()),1000)
+        # Exact query forces the maximum record, independent of random ID order.
+        row=self.c.execute('SELECT * FROM mind_memory_versions ORDER BY length(data_json) DESC LIMIT 1').fetchone()
+        record=MemoryRepository.value(row)
+        probe=await self.run_query(RecallQuery(phrase=marker,exact=record['id'],exact_version=1))
+        item=probe.pages[0]['wire']['candidates'][0]
+        bounds,text,sha,_=item['body']
+        import hashlib
+        self.assertIn(marker,text)
+        self.assertGreater(bounds[0],60000)
+        self.assertEqual(record['content'].encode()[bounds[0]:bounds[1]],text.encode())
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),sha)
