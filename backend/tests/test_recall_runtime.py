@@ -144,6 +144,20 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,forged)
             self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_scene_events').fetchone()[0],before)
             result=await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,invocation)
+            # The existing background pool is 2 calls / 1000 output bytes.
+            # Query output + reserving the full 1000-byte search ceiling cannot
+            # both fit that same window. Keep this denial, then test NORMAL real
+            # clock rotation and the SAME accepted Scene/root (no cap changes).
+            self.assertEqual(result['phase'],'budget_exhausted')
+            self.assertEqual(received,[])
+            old_request=RecallRepository(self.c).read(result['request'])
+            before_retry=BudgetRepository(self.c).read(old_request['chain'])
+            print('F2_3_NONCHAT_SAME_WINDOW_DENIAL='+json.dumps(dict(request=result['request'],chain=before_retry,
+                proposal=BudgetRepository(self.c).read(old_request['reservation'])),ensure_ascii=False),flush=True)
+            await asyncio.sleep(1.05)
+            result=await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,invocation)
+            self.assertEqual(result['phase'],'accepted')
+            self.assertEqual(RecallRepository(self.c).read(result['request'])['chain'],old_request['chain'])
             again=await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,invocation)
         self.assertEqual(result['request'],again['request'])
         self.assertTrue(again['replayed'])
@@ -173,7 +187,7 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(received[0]['candidates'],[])
         self.assertEqual(received[0]['failures'],['owner_denied'])
         self.assertGreater(RawEvidenceRepository(self.c).get_by_id(evidence.id).current_head_version,evidence.current_head_version)
-        self.assertGreater(self.c.execute('SELECT COUNT(*) FROM mind_dependency_restrictions').fetchone()[0],0)
+        self.assertGreater(self.c.execute('SELECT COUNT(*) FROM mind_dependency_obligations').fetchone()[0],0)
         RecallRepository(self.c).audit_recovery_state()
 
     async def test_accepted_query_restart_reissues_exact_expired_scope_not_chain(self):

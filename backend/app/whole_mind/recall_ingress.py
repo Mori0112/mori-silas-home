@@ -18,6 +18,7 @@ from .recall_repository import RecallRepository
 from .runtime_gate import CHAT_TYPED_INGRESS_GATE, WholeMindMode
 from .durable_activation import DurableActivationState
 from .evidence_admission_repository import EvidenceAdmissionRepository
+from .budget import BudgetError
 
 
 @dataclass(frozen=True)
@@ -102,7 +103,14 @@ class RecallIngress:
                             e.repo.advance(access,e.permit,'finish',dict(reason='recall_handoff_completed'))
                     require(allowed,'Recall final authority lost')
                     return dict(scene=identity.encode(),request=result['id'],phase='accepted',replayed=False)
-            except Exception:
+            except Exception as error:
                 try: e.suspend('recall_recovery_required')
                 except Exception: pass
+                if type(error) is BudgetError and str(error)=='Budget exhausted':
+                    # No scheduler, invented zero result, or new chain. An
+                    # explicit later invocation may resume under then-current
+                    # pool windows; the original chain's total never resets.
+                    result=RecallRepository(c).for_scene(identity)
+                    return dict(scene=identity.encode(),request=result['id'] if result else None,
+                                phase='budget_exhausted',replayed=False)
                 raise
