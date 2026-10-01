@@ -75,3 +75,18 @@ class RecallReadBindingTests(unittest.IsolatedAsyncioTestCase):
         value = json.loads(result.output)
         self.assertEqual(value['matched'],[])
         self.assertEqual(len(value['denials']),1)
+
+    async def test_candidate_rechecks_source_after_initial_read_and_commits_denial(self):
+        pins = await self.seed(1)
+        view = MemoryReadView(self.c,SUBJECT,lambda p,u:p in pins,enabled=True)
+        evidence = RawEvidenceRepository(self.c)
+        identity = RawEvidenceId.from_database(self.c.execute('SELECT id FROM mind_raw_evidence').fetchone()[0])
+        before = evidence.get_by_id(identity)
+        message = MessageRepository(self.c).get(before.source_ref.to_database())
+        with immediate_transaction(self.c):
+            first,_ = view.read(pins[0],'current_use')
+            MessageRepository(self.c).recall_for_session(message.session_id,message.id,expected_version=message.version)
+            candidate = memory_candidate(view,first,RecallQuery(terms=('雨',)),str(uuid.uuid4()))
+        self.assertIsNone(candidate)
+        self.assertGreater(evidence.get_by_id(identity).source_lineage_version,before.source_lineage_version)
+        self.assertTrue(DependencyRepository(self.c).restrictions(pins[0]))

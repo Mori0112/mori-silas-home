@@ -1,10 +1,11 @@
 """Narrow owner read views. No Memory writer and no source admission/backfill."""
+from dataclasses import dataclass
 import uuid
 
 from . import memory
-from .scene import SceneId, require
+from .scene import SceneId, canonical, decode, require
 from .identity import CANONICAL_SILAS_SUBJECT_ID, SubjectId
-from .dependency import OwnerPin, OwnerHeader, pin_value
+from .dependency import OwnerPin, OwnerHeader
 from .dependency_repository import DependencyRepository
 from .dependency_gate import DependencyGate
 from .cause_admission import CauseReceiptGate
@@ -14,6 +15,13 @@ from .memory_repository import MemoryRepository
 from .source_lineage import EvidenceUsePurpose
 from .formation_material import FormationMaterialRepository, CONTRACT as MATERIAL
 from .reply_source import ReplySourceRepository, ReplySourceReader
+
+
+@dataclass(frozen=True)
+class MemoryRead:
+    record: str
+    commit: str
+    purpose: str
 
 
 class MemoryReadView:
@@ -30,6 +38,7 @@ class MemoryReadView:
         self.repository = MemoryRepository(connection)
         self.operation = uuid.uuid4()
         self.target = self.saved = None
+        self.result = None
         owners = {name: _MemoryReadOwner(self, name, contract) for name, contract in (
             ('memory', memory.CONTRACT), ('memory-candidate', memory.CANDIDATE),
             ('memory-disposition', memory.DISPOSITION))}
@@ -42,6 +51,7 @@ class MemoryReadView:
                 and self.authorize(pin, purpose) is True)
 
     def read(self, pin, purpose):
+        self.result = None
         require(type(pin) is OwnerPin and pin.owner == 'memory' and self.permitted(pin, purpose),
                 'Memory read not issued')
         require(self.connection.in_transaction, 'Final owner read needs accepting transaction')
@@ -56,7 +66,8 @@ class MemoryReadView:
                 return None, decision.reason
         else:
             require(purpose == 'historical_only', 'Unknown Memory read purpose')
-        return record, 'eligible' if purpose == 'current_use' else 'historical_only'
+        self.result = MemoryRead(canonical(record), canonical(self.saved), purpose)
+        return self.result, 'eligible' if purpose == 'current_use' else 'historical_only'
 
     def reply_authority(self, connection, pin):
         require(connection is self.connection and pin.subject == self.subject and self.target is not None,
@@ -118,16 +129,27 @@ class _MaterialReadOwner:
         return OwnerHeader(pin, value['manifest'], True) if value else None
 
 
-def memory_candidate(view, record, query, request_id):
+def memory_candidate(view, accepted, query, request_id):
     """No root duplication: refer to canonical manifests/receipts, never mint one."""
     from .recall import digest, signals, METHOD
+    require(type(accepted) is MemoryRead and view.result is accepted
+            and query.purpose == accepted.purpose and view.connection.in_transaction,
+            'Candidate must bind the same exact successful read and purpose')
+    record = decode(accepted.record, memory.MAX_RECORD_BYTES)
     pin = view.repository.pin(record)
+    # A read token is not reusable permission. Recheck the current owner/gates
+    # before supplying; a normal denial must be committed, not thrown away.
+    current, _ = view.read(pin, query.purpose)
+    if current is None:
+        return None
+    require(current.record == accepted.record and current.commit == accepted.commit,
+            'Candidate acceptance changed')
     signal = signals(query, record['id'], record['content'], record[query.time_field])
     if signal is None:
         return None
-    commit = view.saved
+    commit = decode(current.commit, 131072)
     manifest = DependencyRepository(view.connection).get(pin)
-    cause = CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
+    CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
     # Bounded content is explicit; it never changes the canonical owner content.
     raw = record['content'].encode('utf-8')
     source = dict(kind='memory', id=record['id'], version=record['version'], contract=record['contract'])

@@ -84,7 +84,9 @@ Each search page examines 64 real source records. Both exact phrase
 - 192 checked, zero matches, target not checked; next page reservation refused
   with `Budget exhausted`, no fifth dispatch/reservation.
 - Target remains present; `partial` is mandatory, not “no such memory”.
-- No quota increase, new retry root, refund, source removal, or skipped gate.
+- No quota increase, new retry root, refund, or source removal. No records in
+  the first 192 matched, so the post-match current-use gates were not exercised
+  by this boundary case; it does not prove their negative paths.
   The two different diagnostic queries have different work identities; neither
   renews a failed query. Real waiting permits the existing shared window to turn.
 
@@ -106,7 +108,9 @@ starting points, not frozen product requirements.
 Recommended engineering adjustment within the original scope:
 
 1. Exact identity/version lookup must go directly to the owner key; explicit
-   Subject/time/range predicates should narrow enumeration before page charging.
+   Subject/time/range predicates should narrow enumeration **inside an already
+   authorized, reserved and handed-off local dispatch**, before grouping output
+   pages. There is no free preliminary content search; SQL work remains bounded.
    Measure the minimum ordinary indexes in candidate 0018, without changing old
    migrations or promising that a leading-wildcard LIKE uses such an index.
 2. Separate bounded internal scan batches from a paid output page. A local

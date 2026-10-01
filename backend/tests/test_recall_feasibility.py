@@ -76,6 +76,7 @@ class RecallFeasibilityTests(unittest.IsolatedAsyncioTestCase):
                 # not inferred from UUID ordering. The oldest target is page 2.
                 checked = 0
                 pages = 0
+                refused = []
                 for begin in range(0, len(pins), 64):
                     pages += 1
                     with immediate_transaction(self.c):
@@ -85,8 +86,16 @@ class RecallFeasibilityTests(unittest.IsolatedAsyncioTestCase):
                             if signals(query, record['id'], record['content'], record[query.time_field]) is None:
                                 continue
                             current, reason = view.read(pin, query.purpose)
-                            self.assertIsNotNone(current, reason)
-                            candidates.append(memory_candidate(view, current, query, query_id))
+                            if current is None:
+                                refused.append(reason)
+                                continue
+                            candidate = memory_candidate(view, current, query, query_id)
+                            if candidate is None:
+                                refused.append('candidate-final-use-denied')
+                            else:
+                                candidates.append(candidate)
+                # Never turn an ordinary refusal into rollback of owner facts.
+                self.assertEqual(refused, [])
                 result = rank(candidates)
                 if query.terms == ('降水',):
                     self.assertEqual(result, [], 'No claim of semantic synonym recall')

@@ -46,6 +46,7 @@ class _MeasuredPageProbe(ControlledFixedAdapter):
             result = dict(proposal=self.query.value(), protocol_only=True)
         else:
             found = []
+            denials = []
             started = time.perf_counter()
             with immediate_transaction(self.connection):
                 for pin in self.pins[self.offset:self.offset+64]:
@@ -55,11 +56,13 @@ class _MeasuredPageProbe(ControlledFixedAdapter):
                         continue
                     current, reason = self.view.read(pin, 'current_use')
                     if current is None:
-                        raise ValueError('Source refused: ' + reason)
+                        denials.append(dict(id=record['id'],reason=reason))
+                        continue
                     found.append(dict(id=record['id'], version=record['version']))
             self.offset = min(len(self.pins), self.offset+64)
             self.matches.extend(found)
             result = dict(checked=len(self.visited), matched=found[:1], omitted_matches=max(0,len(found)-1),
+                          denials=denials[:1], omitted_denials=max(0,len(denials)-1),
                           cursor=self.offset if self.offset < len(self.pins) else None, protocol_only=True)
             print('F2_3_PAID_PAGE=' + canonical(dict(query=self.query.value(), **result,
                   milliseconds=round((time.perf_counter()-started)*1000,3))), flush=True)
