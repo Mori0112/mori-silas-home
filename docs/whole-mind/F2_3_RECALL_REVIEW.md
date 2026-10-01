@@ -1,6 +1,6 @@
 # F2-3 Recall / Active Search — implementation evidence
 
-Status: B1/B2 local implementation, verification and prereview delivered / NOT APPROVED / external final review required.
+Status: B1/B2 delivered; external FINAL-R1/R2 locally remediated and evidenced / NOT APPROVED / external limited review required.
 Production durable Active BLOCKED.
 Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F2-4/F3 not started.
 
@@ -450,3 +450,107 @@ UTC 2026-10-01T15:45:07.0223608Z–16:13:57.9368227Z. Start/end SHA remained
 Only the nine unloaded modules were invoked. No dependency or repository change,
 no full-suite restart. This closes their separate execution evidence; it does
 not erase the failed full discovery or the unrelated v9 fixture skip.
+
+## External FINAL-R1 / FINAL-R2 limited remediation (2026-10-02)
+
+Current status: locally fixed/evidenced and limited prereview closed; **NOT APPROVED /
+external limited review required**. This supersedes only the earlier delivery's
+claim of completed local evidence, not the original failure/skip history.
+
+Input ZIP SHA-256:
+`b6d58d4103eef8c1a92bdc75ade24c8687852234f31a68144844d8c9d312df15`.
+Original reviewed HEAD `92c7d33bcc6d45a0135d10a0a4077ae1f1c73ca4`;
+base/remote main remained `b9ffff6e6c89876972a83496ad53586b8168f788`.
+The original final ZIP, early CHECKPOINT and all logs are preserved unchanged.
+CHECKPOINT.md describes the historical B1 stop, not current status.
+
+### FINAL-R1: exact version association, not a looser comparison
+
+A real fully migrated Home created Memory v1, then a legal owner continuation
+revised the same MemoryId to v2 using B and excluding restricted A. A live Recall
+Scene issued historical_only with exact ID but without exact_version. Its actual
+search page supplied both versions. Before the fix, candidate0/v1 expanded;
+candidate1/v2 raised `Resolver exact candidate binding changed`.
+
+Only production change: `RecallDispatcher.resolve_part` associates the already
+supplied item to exactly one qualified candidate by **kind + ID + version**.
+Zero or multiple matches explicitly reject. Owner reread/current-historical
+gates, full equality (including contract, request-derived candidate ID, provenance,
+digest, method/signals and competing) remain. No first-result fallback, head-only
+search, independent new source, schema or budget policy change.
+
+The multi-candidate protocol witness explicitly uses output_limit=4096, with
+original chain [4,100000,10000], shared/background caps and request limit unchanged.
+This is the externally authorized shape witness, NOT a raised 193-record baseline:
+that separate real Home regression still uses output1000 and passed in this run.
+The real metadata for both versions equals the persisted qualified page; wrong
+index and caller-supplied version are denied, no resolve supply is accepted,
+post-finish resolver fails before new Budget writes, and independent Recall/Budget
+audits pass. The fixture does not insert Memory/Commit domain rows directly.
+
+### FINAL-R2: fixed old runtime, real age, explicit forward upgrade
+
+Test-only `HOME_FORMATION_V9_CHECKOUT` supports the existing checkout:
+`C:/Users/颂燃/mori-silas-home-memory/.worktrees/f2-1-memory-core`.
+Before execution and afterwards, verify exact HEAD
+`191cc67998d89fc93c64d4d5ad13de1b621ec798`, tree
+`7044755f3c951edd4b5d54b9b7ca7d887386581f`, and clean. That tree equals
+F2-1 merged `b0515019ef35b39a75c2bb951e852107f942a39e`.
+Old runtime independently asserts manifest v9; restored schema max=16 is asserted.
+An explicit missing/bad revision/tree/dirty checkout fails, not skips/succeeds.
+Absent an explicit path, the existing sibling-path behavior remains.
+
+The old runtime accepts synthetic Home Memory through real owners, creates and
+restores a real local age backup; current migrator upgrades16→18. Exact Commit,
+Memory versions/heads and restore marker remain. Strict current owner audit passes.
+Actual Home startup consumes the restore marker into the Budget quarantine;
+a new request is not completed, adapter calls=0, quarantine remains true and
+history is unchanged. Old checkout is not edited. No private data, dependencies,
+VM/USB/B2 exercise or reconciliation override.
+
+The first added assertion wrongly expected the quarantine projection immediately
+after migration. Existing BudgetComposition.startup (not migrator) establishes
+that projection from the preserved deployment marker. The failure is retained;
+the fixture now exercises that actual startup and zero-dispatch path rather than
+removing the quarantine assertion or changing runtime.
+
+### Exact evidence and bounded verification
+
+|Commit / raw log|Actual result|
+|---|---|
+|`eca4e5862a1d9dce35d3e5ea9766485183f472d0` / `final-r1-real-home-red.log`|1 FAIL,2.636s. Test-only commit over reviewed runtime; real v1 success/v2 rejection.|
+|`ae4279ac82274870a2f12df1b7e3964d7230c673` / `final-r1-r2-first.log`|5 run /4 pass /1 FAIL,16.327s. R1 green; new R2 projection-timing fixture assertion failed after actual v9 restore.|
+|`edfbb354776b77af22320d81da1338b92781f37b` / `final-r1-r2-verified.log`|5/5,18.246s,no skips. Corrected actual Home startup quarantine witness.|
+|same `edfbb354` / `final-r1-r2-related.log`|42 run /41 pass /1 FAIL,183.311s. Historical/resolver/lifecycle, full-input read gates, three source classes, 193 original-budget Home cases, concurrency/process exit/modes, v10/v11 age, Memory revision and Budget dispatch.|
+|`2880da15ecd4f8d69d491012b7c2eaea5dd61e2d` / `final-r1-r2-fixture-followup.log`|6/6,20.068s,no skips. FINAL5 + corrected single nonchat window fixture. Runtime unchanged from ae4279.|
+
+The related regression failure was the existing nonchat test expecting same-window
+Budget exhaustion but receiving legitimate acceptance after real time crossed its
+1000ms window; initial search does not execute the patched candidate resolver.
+The narrow fixture-only fix freezes its injected trusted Budget clock, asserts
+same-window refusal/zero supply, then advances1001ms at explicit resume. Same
+Scene/root, caps, ledger and replay checks remain. No runtime clock or policy
+changed. The original42 result is not relabeled42/42; the six follow-ups overlap
+the earlier five and are not additional unique coverage.
+
+One read-only reviewer inspected FINAL-R1/R2 at edfbb and the single clock-fixture
+delta at2880. No remaining mandatory/blocker/high/medium finding in the limited
+scope; no independent test execution claimed. Original six P2 remain their own
+closed history. The external review and local review are not the same approval.
+
+No new full backend or176-module supplement: the sole runtime delta is the exact
+candidate association, no SQL/migration/F0/production/public protocol changes.
+Old855 run/845 pass/9 loader errors/1 skip and separate176/176 remain **c739**
+evidence, not this repaired version's full result. The prior v9 skip now has
+separate version-bound actual evidence, not a retroactively green old log.
+
+Final local delivery after2880 changes only this review and PROJECT_STATUS.md.
+The supplement includes reviewed-head→new-head limited patch, base→new-head
+cumulative patch, exact lists/commits, per-tested-version deltas, raw logs,
+fixed-v9 identity, limited review and verified ZIP hashes. No database/keys/deps.
+Production durable Active BLOCKED; Stage2D INCOMPLETE; D-1C deferred.
+No push, PR, merge, F2-4/F3, or claim that F2-3 is externally approved.
+
+Correction to the old entry: calling the v9 fixture wholly unrelated was too broad.
+Its migration assertion was updated to18 in this package; the missing run was a
+real compatibility evidence gap. FINAL-R2 supplies that evidence separately.
