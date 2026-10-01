@@ -314,7 +314,10 @@ class RecallDispatcher:
                 raw=canonical(dict(v='recall-resolver-v1',ref=request['id'],denied='owner_denied')).encode()
                 return raw,dict(selection=selection,denied='owner_denied',work=view.work.value())
             value=dict(value); value.pop('content')
-            original=next(v for v in page['body']['qualified'] if v['source']['id']==item['source'][1])
+            originals=[v for v in page['body']['qualified'] if
+                       [v['source'][key] for key in ('kind','id','version')]==item['source']]
+            require(len(originals)==1,'Resolver exact source association is missing or ambiguous')
+            original=originals[0]
             value['competing']=original['competing']
             require(value==original,'Resolver exact candidate binding changed')
         encoded,evidence=resolver_wire(request['id'],selection,value,output_limit)

@@ -63,3 +63,33 @@ class RecallFinalVersionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(Exception):
                 resolvers[0](dict(page=0,section='candidate',candidate=1,offset=0))
             self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_budget_events').fetchone()[0],before)
+
+    async def test_unsupplied_candidate_and_caller_version_cannot_repoint(self):
+        await revision.MemoryRevisionTests.test_invalid_a_revised_same_memory_with_b_history_kept(self)
+        await asyncio.sleep(1.05)
+        identity=self.c.execute('SELECT id FROM mind_memory_heads').fetchone()[0]
+        failures=[];denied=[];references=[]
+        def consume(wire,resolve):
+            references.append(wire['ref'])
+            try:
+                self.assertEqual(len(wire['candidates']),2)
+                for selection in (
+                    dict(page=0,section='candidate',candidate=2,offset=0),
+                    dict(page=0,section='candidate',candidate=1,offset=0,version=99),
+                ):
+                    try:resolve(selection)
+                    except ValueError as error:denied.append(str(error))
+                    else:self.fail('Forged/unsupplied selection was accepted')
+            except Exception as error:failures.append(repr(error))
+        app=self.recall_app(recall.RecallQuery(exact=identity,purpose='historical_only'),
+                            consumer=consume,rules=replace(policy(),output_limit=4096))
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body('不能自报版本取得历史'))
+        self.assertEqual(failures,[])
+        self.assertEqual(len(denied),2)
+        self.assertIn('Candidate was not supplied',denied[0])
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        events=RecallRepository(self.c).events(references[0])
+        self.assertFalse(any(e['kind']=='resolve' and e['stage']=='supplied' for e in events))
+        RecallRepository(self.c).audit_recovery_state()
+        BudgetRepository(self.c).audit_recovery_state()
