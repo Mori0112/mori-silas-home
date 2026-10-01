@@ -45,7 +45,7 @@ class RecallComposition:
     authorize(connection, Subject, Scene, operation, query) must return True.
     sources are installed as a closed server scope. Ordinary defaults deny all.
     """
-    def __init__(self, authorize, *, enabled=False, sources=('memory',), source_session=None, handoff=None):
+    def __init__(self, authorize, *, enabled=False, sources=('memory',), source_session=None, handoff=None, entry_authority=None):
         require(callable(authorize) and type(sources) is tuple and sources
                 and len(set(sources))==len(sources) and all(s in recall.SOURCES for s in sources),
                 'Named Recall authority required')
@@ -53,6 +53,8 @@ class RecallComposition:
         self.source_session=source_session
         require(handoff is None or callable(handoff),'Invalid typed Recall consumer')
         self.handoff=handoff
+        require(entry_authority is None or callable(entry_authority),'Invalid local Recall entry authority')
+        self.entry_authority=entry_authority
 
     def permits(self,e,operation,query=None):
         return (self.enabled is True and e.access.capability==recall.CAPABILITY and e.authority()
@@ -80,9 +82,9 @@ class RecallExecution(SceneExecution):
             return False
         return super().accepting(action)
 
-    def scope_current(self,request,operation):
+    def scope_current(self,request,operation,scope=None):
         query=recall.RecallQuery.parse(request['output']['query'])
-        scope=request['scope']
+        scope=request['scope'] if scope is None else scope
         state=self.repo.read(self.permit.scene)
         validate_scope(scope,query.value(),state,request['chain'])
         return (request['scene']==self.permit.scene.encode() and self.composition.recall.permits(self,operation,query)
@@ -156,10 +158,18 @@ class RecallDispatcher:
 
     def run(self,request,*,resolve=None,expected_attempt=None):
         e=self.e; c=e.dispatcher.composition; p=c.policy
-        require(request['output']['query'] is not None and request==self.repository.read(request['id'])
-                and e.scope_current(request,'resolve' if resolve else 'search'), 'Unissued Recall invocation')
+        require(request['output']['query'] is not None and request==self.repository.read(request['id']),
+                'Unissued Recall invocation')
         require(not self.connection.in_transaction,'Local scan cannot hold outer write transaction')
         query=recall.RecallQuery.parse(request['output']['query'])
+        # A new actual invocation obtains current authority for the EXACT old
+        # scope. This does not resurrect an old permit or refill its chain.
+        scope=e.composition.recall.issue(e,query)
+        require({k:v for k,v in scope.items() if k not in ('issued','expires')}==
+                {k:v for k,v in request['scope'].items() if k not in ('issued','expires')},
+                'Recall continuation cannot expand accepted scope')
+        current=lambda operation:e.scope_current(request,operation,scope)
+        require(current('resolve' if resolve else 'search'),'Recall current scope refused')
         events=self.repository.events(request['id'])
         starts=[v for v in events if v['stage']=='started']
         # A finite whole-request allowance, reserved by started attempts. No
@@ -173,7 +183,7 @@ class RecallDispatcher:
         require(resolve is not None or not prior or after is not None,
                 'Recall range already ended; no implicit restart or free replay')
         kind='resolve' if resolve else 'search'
-        body=dict(contract='recall-dispatch-v1',request=request['id'],scope=request['scope'],query=query.value(),
+        body=dict(contract='recall-dispatch-v1',request=request['id'],scope=scope,query=query.value(),
             attempt=attempt,kind=kind,after=after,resolve=resolve,configuration=p.configuration,
             capability=recall.CAPABILITY,output_limit=p.output_limit,unit=UNIT,
             scene=dict(attempt=e.permit.attempt.encode(),fence=e.permit.fence))
@@ -182,14 +192,14 @@ class RecallDispatcher:
                 and p.output_limit>=512,'Recall final dispatch cannot fit approved bounds')
         r=None
         with immediate_transaction(self.connection):
-            if e.accepting('recall_handoff') and e.scope_current(request,kind):
+            if e.accepting('recall_handoff') and current(kind):
                 require(self.repository.events(request['id'])==events,'Competing Recall page accepted')
                 r=self.command(request,attempt,'reserve',dict(epoch=c.epoch,chain=request['chain'],attempt=attempt,
                     payload=fingerprint,input=len(wire),output=p.output_limit,unit=UNIT,configuration=p.configuration,
                     now_ms=c.clock(),home_cap=list(p.home_cap),background_cap=list(p.background_cap),
-                    request_limit=p.request_limit),'reserve',lambda:e.scope_current(request,kind)).value
+                    request_limit=p.request_limit),'reserve',lambda:current(kind)).value
                 handed=self.command(request,attempt,'handoff',dict(reservation=r['id'],expected_version=r['version'],
-                    epoch=c.epoch,payload=fingerprint),'handoff',lambda:e.scope_current(request,kind))
+                    epoch=c.epoch,payload=fingerprint),'handoff',lambda:current(kind))
                 require(not handed.replayed,'Recall permit already consumed')
                 r=handed.value
                 self.repository.append_event(request['id'],attempt,'started',kind,dict(reservation=r['id'],input=body,
@@ -200,14 +210,14 @@ class RecallDispatcher:
             work=SearchWork(self.connection)
             if query.source=='memory':
                 view=MemoryReadView(self.connection,e.access.subject,
-                    lambda pin,purpose:e.scope_current(request,kind) and pin.subject==e.access.subject and purpose==query.purpose,
+                    lambda pin,purpose:current(kind) and pin.subject==e.access.subject and purpose==query.purpose,
                     enabled=True,work=work)
             else:
                 from .recall_chat_sources import ChatReadView
                 view=ChatReadView(self.connection,e.access.subject,request['scope']['session'],query,
-                                  lambda:e.scope_current(request,kind),work)
+                                  lambda:current(kind),work)
             if resolve is None:
-                scan=(scan_memory(view,query,work,authorize_scan=lambda q:q==query and e.scope_current(request,kind),
+                scan=(scan_memory(view,query,work,authorize_scan=lambda q:q==query and current(kind),
                                  after=tuple(after) if after else None) if query.source=='memory' else
                       view.scan(tuple(after) if after else None))
                 e.composition.phase_hook('recall_scanned')
@@ -215,7 +225,7 @@ class RecallDispatcher:
                 scan=None
             encoded=None
             with immediate_transaction(self.connection):
-                if e.accepting('recall_supply') and e.scope_current(request,kind):
+                if e.accepting('recall_supply') and current(kind):
                     if resolve is None:
                         candidates,denials,unchecked=(final_memory_candidates(view,query,scan,request['id'],work)
                             if query.source=='memory' else view.candidates(scan,request['id']))

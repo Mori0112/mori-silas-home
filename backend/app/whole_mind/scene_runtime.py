@@ -312,7 +312,8 @@ class SceneExecution:
             require(old["chain"] == chain["id"], "Scene budget chain changed")
             if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-recall-v1"):
                 from .subjective_runtime import prepare
-                prepare(self)
+                if self.home is not None or self.access.capability!='controlled-recall-v1':
+                    prepare(self)
             return self.read_material()
         require(len(messages) == len(evidence) and 1 <= len(messages) <= 16, "Incomplete admitted batch")
         by_message = {r.source_ref.to_database(): r for r in evidence}
@@ -338,7 +339,8 @@ class SceneExecution:
         self.composition.phase_hook("sealed")
         if self.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-recall-v1"):
             from .subjective_runtime import prepare
-            prepare(self)
+            if self.home is not None or self.access.capability!='controlled-recall-v1':
+                prepare(self)
         return self.read_material()
 
     def read_material(self):

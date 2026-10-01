@@ -2,6 +2,8 @@
 import asyncio
 import json
 import unittest
+import uuid
+from contextlib import closing
 
 from app.whole_mind import recall
 from app.whole_mind.recall_runtime import RecallAdapter, RecallComposition
@@ -9,6 +11,14 @@ from app.whole_mind.recall_repository import RecallRepository
 from app.whole_mind.scene_runtime import SceneComposition
 from app.whole_mind.budget_repository import BudgetRepository
 from app.whole_mind.scene import SceneId
+from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
+from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+from app.whole_mind.raw_evidence import RawEvidenceId
+from app.whole_mind.source_lineage import EvidenceVersionPin
+from app.whole_mind.recall_ingress import RecallInvocation
+from app.db.repositories import MessageRepository, DEFAULT_SESSION_ID
+from app.db.connection import connect_existing_database
+from tests.asgi import request as http_request
 from tests import test_memory_core as fixture
 from tests import test_scene_dispatch as scene_fixture
 
@@ -116,3 +126,77 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(counts(),before)
             RecallRepository(self.c).audit_recovery_state()
             await asyncio.sleep(1.05)
+
+    async def test_named_nonchat_issuer_no_fake_turn_and_replay_no_new_calls(self):
+        await self.seed()
+        evidence=RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(
+            self.c.execute('SELECT id FROM mind_raw_evidence').fetchone()[0]))
+        invocation=RecallInvocation(uuid.uuid4(),SUBJECT,(EvidenceVersionPin.of(evidence),))
+        received=[]
+        app=self.recall_app(recall.RecallQuery(phrase='雨'),consumer=lambda w,r:received.append(w))
+        output=proposal(recall.RecallQuery(phrase='雨')); output['reply']=[]
+        self.adapter.output=recall.canonical(output).encode()
+        self.recall.entry_authority=lambda c,r:r==invocation
+        async with app.router.lifespan_context(app):
+            forged=RecallInvocation(uuid.uuid4(),SUBJECT,invocation.sources)
+            before=self.c.execute('SELECT COUNT(*) FROM mind_scene_events').fetchone()[0]
+            with self.assertRaisesRegex(ValueError,'not issued'):
+                await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,forged)
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_scene_events').fetchone()[0],before)
+            result=await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,invocation)
+            again=await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,invocation)
+        self.assertEqual(result['request'],again['request'])
+        self.assertTrue(again['replayed'])
+        self.assertEqual(len(received),1)
+        self.assertEqual(len(received[0]['candidates']),1)
+        self.assertEqual(self.adapter.calls,1)
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM turns').fetchone()[0],1)
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_subjective_commits').fetchone()[0],1)
+        RecallRepository(self.c).audit_recovery_state()
+
+    async def test_real_second_connection_source_change_commits_restriction_not_stale_candidate(self):
+        await self.seed()
+        evidence=RawEvidenceRepository(self.c).get_by_id(RawEvidenceId.from_database(
+            self.c.execute('SELECT id FROM mind_raw_evidence').fetchone()[0]))
+        changed=[]; received=[]
+        def hook(phase):
+            if phase=='recall_scanned':
+                with closing(connect_existing_database(self.path)) as other:
+                    owner=MessageRepository(other); message=owner.get(evidence.source_ref.to_database())
+                    owner.recall_for_session(message.session_id,message.id,expected_version=message.version)
+                    changed.append(message.id)
+        app=self.recall_app(recall.RecallQuery(phrase='雨'),hook=hook,consumer=lambda w,r:received.append(w))
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body('合法新提问'))
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertEqual(len(changed),1)
+        self.assertEqual(received[0]['candidates'],[])
+        self.assertEqual(received[0]['failures'],['owner_denied'])
+        self.assertGreater(RawEvidenceRepository(self.c).get_by_id(evidence.id).current_head_version,evidence.current_head_version)
+        self.assertGreater(self.c.execute('SELECT COUNT(*) FROM mind_dependency_restrictions').fetchone()[0],0)
+        RecallRepository(self.c).audit_recovery_state()
+
+    async def test_accepted_query_restart_reissues_exact_expired_scope_not_chain(self):
+        await self.seed()
+        def stop(phase):
+            if phase=='recall_accepted': raise RuntimeError('after accepted request before local dispatch')
+        app=self.recall_app(recall.RecallQuery(phrase='雨'),hook=stop)
+        body=self.body('找雨')
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,body)
+        self.assertEqual(result['data']['turn']['status'],'failed',result)
+        original=RecallRepository(self.c).read(self.c.execute('SELECT id FROM mind_recall_requests').fetchone()[0])
+        received=[]
+        app=self.recall_app(recall.RecallQuery(phrase='changed ignored on resume'),consumer=lambda w,r:received.append(w))
+        self.scene.clock=lambda:original['scope']['expires']+1
+        async with app.router.lifespan_context(app):
+            _,result=await http_request(app,'POST',f"/api/sessions/{DEFAULT_SESSION_ID}/turns/{body['client_turn_id']}/retry",{'expected_attempt_no':1})
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertEqual(self.adapter.calls,0)
+        saved=RecallRepository(self.c).read(original['id'])
+        self.assertEqual(saved,original)
+        self.assertEqual(len(received[0]['candidates']),1)
+        events=RecallRepository(self.c).events(original['id'])
+        self.assertGreater(events[0]['body']['input']['scope']['issued'],original['scope']['expires'])
+        self.assertEqual(BudgetRepository(self.c).read(original['chain'])['initial_cap'],[4,100000,10000])
+        RecallRepository(self.c).audit_recovery_state()
