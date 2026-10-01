@@ -15,8 +15,23 @@ def context_metadata(request, page, number, source):
     return dict(scope=page['body']['grant'],query=request['output']['query'],
         accepted_at=request['accepted_at'],snapshot=request['snapshot'],method=METHOD,
         request=request['id'],page=number,attempt=page['attempt'],
+        trace_entries=len(page['body']['checked'])+len(page['body']['denials']),
         not_searched=[s for s in SOURCES if s!=source],
         omissions=page['body']['metadata']['omitted'],continuation='new-authorized-same-chain-call')
+
+
+def trace_metadata(page, index):
+    """One exact historical read/denial witness, not a source-content permit.
+
+    A paid invocation selects one entry; listing all entries is never a free
+    resolver side channel. Normal chain/request limits still apply.
+    """
+    checked,denials=page['body']['checked'],page['body']['denials']
+    require(type(index) is int and 0<=index<len(checked)+len(denials),'Missing Recall trace entry')
+    return dict(index=index,total=len(checked)+len(denials),work=page['body']['work'],
+        checked=checked[index] if index<len(checked) else None,
+        denial=denials[index-len(checked)] if index>=len(checked) else None,
+        unchecked=page['body']['unchecked'],meaning='historical-read-not-current-content-authority')
 
 
 def resolver_wire(reference, selection, value, output_limit):

@@ -14,7 +14,7 @@ from .read_boundary import MAX_READ_LIFETIME_MS
 from .recall_repository import RecallRepository
 from .recall_scan import SearchWork, SearchLimits, scan_memory, final_memory_candidates
 from .recall_sources import MemoryReadView
-from .recall_handoff import make_handoff, context_metadata, resolver_wire
+from .recall_handoff import make_handoff, context_metadata, trace_metadata, resolver_wire
 
 
 class RecallAdapter(ControlledFixedAdapter):
@@ -267,7 +267,7 @@ class RecallDispatcher:
     def resolve_part(self,request,selection,view,query,events,output_limit):
         """Finite authorized expansion, itself a real same-chain invocation."""
         keys(selection,'page section candidate offset')
-        require(selection['section'] in ('context','candidate') and type(selection['offset']) is int
+        require(selection['section'] in ('context','candidate','trace') and type(selection['offset']) is int
                 and selection['offset']>=0 and type(selection['page']) is int,'Unknown Recall resolver request')
         supplied=[v for v in events if v['stage']=='supplied' and v['kind']=='search']
         require(0<=selection['page']<len(supplied),'Missing Recall page reader')
@@ -275,6 +275,8 @@ class RecallDispatcher:
         if selection['section']=='context':
             require(selection['candidate'] is None,'Context resolver has no candidate')
             value=context_metadata(request,page,selection['page'],query.source)
+        elif selection['section']=='trace':
+            value=trace_metadata(page,selection['candidate'])
         else:
             n=selection['candidate']; items=page['body']['metadata']['candidates']
             require(type(n) is int and 0<=n<len(items),'Candidate was not supplied')

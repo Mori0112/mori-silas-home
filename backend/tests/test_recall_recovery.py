@@ -3,8 +3,11 @@ import asyncio
 from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import unittest
 import uuid
 
@@ -27,6 +30,39 @@ class RecallRecoveryTests(unittest.IsolatedAsyncioTestCase):
     send=fixture.RecallRuntimeTests.send
     seed=fixture.RecallRuntimeTests.seed
     recall_app=fixture.RecallRuntimeTests.recall_app
+
+    def test_pinned_v10_encrypted_restore_forward_upgrade_preserves_history_and_quarantine(self):
+        configured=os.environ.get('HOME_RECALL_V10_CHECKOUT')
+        if not configured:
+            self.skipTest('Explicit pinned v10 runtime is not configured; not a restore pass')
+        old=Path(configured); root=Path(self.tmp.name)
+        revision=subprocess.run(['git','-C',str(old),'rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
+        self.assertEqual(revision,'ebca514149a7b65691b1c597d5bfa5b9155b4d31')
+        self.assertEqual(subprocess.run(['git','-C',str(old),'status','--porcelain'],check=True,capture_output=True,text=True).stdout,'')
+        env=dict(os.environ)
+        env['PYTHONPATH']=os.pathsep.join((str(old/'backend'),str(old/'backend'/'tests'),env.get('PYTHONPATH','')))
+        result=subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('recall_v10_support.py')),str(root)],
+            cwd=old,env=env,capture_output=True,text=True,encoding='utf-8',timeout=120)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn('Traceback',result.stderr)
+        evidence=json.loads(result.stdout);self.assertEqual(evidence['memory'],1)
+        self.assertEqual(evidence['revision'],revision)
+        target=root/'v10-restored.sqlite3'
+        with closing(connect_existing_database(target)) as c:
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],17)
+            history={t:[tuple(r) for r in c.execute('SELECT * FROM '+t)] for t in
+                ('mind_subjective_commits','mind_memory_versions','mind_formation_results','home_reply_acceptances')}
+        from app.db.migrator import initialize_database
+        from app.whole_mind.budget_restore import read_restore_boundary
+        initialize_database(target)
+        self.assertIsNotNone(read_restore_boundary(target))
+        with closing(connect_existing_database(target)) as c:
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],18)
+            for t,rows in history.items():self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+t)],rows)
+            self.assertEqual(RecallRepository(c).audit_recovery_state(),(0,0))
+        _,current=create_clean_test_checkout(root)
+        self.assertEqual(audit_database(target,repository_revision=current).counts['whole_mind_memory_versions'],1)
+        print('RECALL_PINNED_V10_REAL_AGE_FORWARD_V11='+result.stdout.strip(),flush=True)
 
     async def accepted(self):
         await self.seed(); received=[]

@@ -15,7 +15,6 @@ from .memory_repository import MemoryRepository
 from .source_lineage_storage import evidence_read_snapshot
 
 MAX_EVENTS = 96
-MAX_ATTEMPTS = 32
 
 
 def request_id(scene):
@@ -331,7 +330,7 @@ class RecallRepository:
                     require(selection==start['body']['input']['resolve'] and type(selection['page']) is int
                             and 0<=selection['page']<len(pages),'Resolver lacks previously supplied page')
                     page=pages[selection['page']]
-                    from .recall_handoff import context_metadata, resolver_wire
+                    from .recall_handoff import context_metadata, trace_metadata, resolver_wire
                     if body.get('denied'):
                         keys(body,'selection denied work wire_digest output_bytes at reservation')
                         require(body['denied']=='owner_denied' and selection['section']=='candidate','Unknown resolver denial')
@@ -341,6 +340,8 @@ class RecallRepository:
                         if selection['section']=='context':
                             require(selection['candidate'] is None,'Context cannot select a source')
                             content=context_metadata(value,page,selection['page'],value['output']['query']['source'])
+                        elif selection['section']=='trace':
+                            content=trace_metadata(page,selection['candidate'])
                         else:
                             require(selection['section']=='candidate' and type(selection['candidate']) is int,
                                     'Unknown resolver selection')
