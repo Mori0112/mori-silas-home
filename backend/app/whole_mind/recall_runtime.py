@@ -160,7 +160,6 @@ class RecallDispatcher:
                 and e.scope_current(request,'resolve' if resolve else 'search'), 'Unissued Recall invocation')
         require(not self.connection.in_transaction,'Local scan cannot hold outer write transaction')
         query=recall.RecallQuery.parse(request['output']['query'])
-        require(query.source=='memory','Recall source reader not installed')
         events=self.repository.events(request['id'])
         starts=[v for v in events if v['stage']=='started']
         # A finite whole-request allowance, reserved by started attempts. No
@@ -197,12 +196,18 @@ class RecallDispatcher:
         e.composition.phase_hook('recall_handed_off')
         try:
             work=SearchWork(self.connection)
-            view=MemoryReadView(self.connection,e.access.subject,
-                lambda pin,purpose:e.scope_current(request,kind) and pin.subject==e.access.subject and purpose==query.purpose,
-                enabled=True,work=work)
+            if query.source=='memory':
+                view=MemoryReadView(self.connection,e.access.subject,
+                    lambda pin,purpose:e.scope_current(request,kind) and pin.subject==e.access.subject and purpose==query.purpose,
+                    enabled=True,work=work)
+            else:
+                from .recall_chat_sources import ChatReadView
+                view=ChatReadView(self.connection,e.access.subject,request['scope']['session'],query,
+                                  lambda:e.scope_current(request,kind),work)
             if resolve is None:
-                scan=scan_memory(view,query,work,authorize_scan=lambda q:q==query and e.scope_current(request,kind),
-                                 after=tuple(after) if after else None)
+                scan=(scan_memory(view,query,work,authorize_scan=lambda q:q==query and e.scope_current(request,kind),
+                                 after=tuple(after) if after else None) if query.source=='memory' else
+                      view.scan(tuple(after) if after else None))
                 e.composition.phase_hook('recall_scanned')
             else:
                 scan=None
@@ -210,11 +215,13 @@ class RecallDispatcher:
             with immediate_transaction(self.connection):
                 if e.accepting('recall_supply') and e.scope_current(request,kind):
                     if resolve is None:
-                        candidates,denials,unchecked=final_memory_candidates(view,query,scan,request['id'],work)
+                        candidates,denials,unchecked=(final_memory_candidates(view,query,scan,request['id'],work)
+                            if query.source=='memory' else view.candidates(scan,request['id']))
                         encoded=make_handoff(request['id'],len(prior),query,scan,candidates,denials,unchecked,
                                              output_limit=p.output_limit)
                         evidence=dict(metadata=self.repository.evidence_wire(decode(encoded.decode(),10000)),
                             checked=scan['checked'],denials=denials,unchecked=unchecked,
+                            qualified=[{k:v for k,v in item.items() if k!='content'} for item in candidates],
                             next_cursor=list(scan['cursor']) if not scan['exhausted'] and scan['cursor'] else None,
                             work=work.value())
                     else:
@@ -264,17 +271,32 @@ class RecallDispatcher:
             n=selection['candidate']; items=page['body']['metadata']['candidates']
             require(type(n) is int and 0<=n<len(items),'Candidate was not supplied')
             item=items[n]
-            from .dependency import OwnerPin
-            from . import memory
-            pin=OwnerPin('memory',uuid.UUID(item['source'][1]),item['source'][2],memory.CONTRACT,self.e.access.subject)
-            accepted,reason=view.read(pin,query.purpose)
-            if accepted is None:
+            if query.source=='memory':
+                from .dependency import OwnerPin
+                from . import memory
+                pin=OwnerPin('memory',uuid.UUID(item['source'][1]),item['source'][2],memory.CONTRACT,self.e.access.subject)
+                accepted,reason=view.read(pin,query.purpose)
+                if accepted is not None:
+                    from .recall_sources import memory_candidate
+                    value=memory_candidate(view,accepted,query,request['id'])
+                else:
+                    value=None
+            else:
+                from .recall_chat_sources import ChatMatch
+                with view.work.sql():
+                    current,reason=view.read(item['source'][1],current=True)
+                if current is None:
+                    value=None
+                else:
+                    require(current['version']==item['source'][2],'Resolver cannot silently repoint source version')
+                    found,denials,unchecked=view.candidates(dict(matches=[ChatMatch(current['id'],digest(current))]),request['id'])
+                    value=found[0] if found else None
+            if value is None:
                 # Caller commits owner denial, not a content read or rollback.
                 raw=canonical(dict(v='recall-resolver-v1',ref=request['id'],denied=reason)).encode()
                 return raw,dict(selection=selection,denied=reason,work=view.work.value())
-            from .recall_sources import memory_candidate
-            value=memory_candidate(view,accepted,query,request['id'])
-            require(value is not None,'Candidate no longer eligible')
+            require(value['source']==next(v for v in page['body']['qualified'] if v['source']['id']==item['source'][1])['source'],
+                    'Resolver exact candidate binding changed')
             value=dict(value); value.pop('content')
         raw=canonical(value).encode()
         require(len(raw)<=16384,'Resolver metadata exceeds supported bound')

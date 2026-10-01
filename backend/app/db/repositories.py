@@ -969,6 +969,57 @@ class MessageRepository:
             raise RuntimeError("Recall did not produce a row.")
         return _message_from_row(written), True
 
+    def recall_source_rows(self, subject, session, query, after, limit):
+        """Internal bounded Recall primitive over the existing Home authority.
+
+        Caller must already hold Subject/session/source read authority and an
+        actual local-dispatch budget. Public history/search does not issue it.
+        No evidence admission, reply binding, body mirror or FTS is created.
+        """
+        from ..whole_mind.identity import SubjectId
+        from ..whole_mind.recall import RecallQuery
+        if (type(subject) is not SubjectId or type(query) is not RecallQuery
+                or query.source not in ('mori_evidence','accepted_silas_reply')
+                or type(limit) is not int or not 1<=limit<=64):
+            raise ValueError('Invalid Recall Home range')
+        where=['m.session_id=?',"m.type IN ('text','link')"]
+        parameters=[session]
+        if query.source=='mori_evidence':
+            join=' JOIN mind_raw_evidence e ON e.source_message_id=m.id'
+            columns='e.id AS source_id,e.current_head_version AS source_version,e.ingested_at_ms AS accepted_at'
+            where += ["m.role='mori'",'e.subject_id=?',"e.source_owner='home_message_authority'",
+                      "e.source_kind='home_turn_submit_mori_text_link_v1'"]
+            parameters.append(subject.to_database())
+            identity,version,stamp='e.id','e.current_head_version','e.ingested_at_ms'
+        else:
+            # Missing acceptance is distinguishable from a historical legacy
+            # completion, not silently promoted from a provider/final-text string.
+            join=' JOIN turns t ON t.id=m.turn_id LEFT JOIN home_reply_acceptances a ON a.turn_id=t.id'
+            columns='m.id AS source_id,m.version AS source_version,t.completed_at_ms AS accepted_at,a.turn_id AS witnessed'
+            where += ["m.role='silas'","t.status='completed'"]
+            identity,version,stamp='m.id','m.version','t.completed_at_ms'
+        if query.exact is not None:
+            where.append(identity+'=?'); parameters.append(query.exact)
+        if query.exact_version is not None:
+            where.append(version+'=?'); parameters.append(query.exact_version)
+        if query.start is not None or query.end is not None:
+            # Chat acceptance time is known, but event time claimed INSIDE the
+            # text is not. Never relabel acceptance as that unknown event time.
+            if query.time_field=='occurred_at_ms':
+                where.append('0')
+            else:
+                for operator,value in (('>=',query.start),('<=',query.end)):
+                    if value is not None:
+                        where.append(stamp+operator+'?'); parameters.append(value)
+        if after is not None:
+            where.append('(m.created_at_ms,m.id)>(?,?)'); parameters.extend(after)
+        parameters.append(limit)
+        # Return only headers. Lifecycle/acceptance authorization is checked
+        # before separately fetching content, including during cheap matching.
+        return self.connection.execute('SELECT m.id,m.version,m.turn_id,m.created_at_ms,m.status,'
+            'm.deleted_at_ms,m.delete_reason,m.recalled_at_ms,'+columns+' FROM messages m'+join+' WHERE '+
+            ' AND '.join(where)+' ORDER BY m.created_at_ms,m.id LIMIT ?',parameters).fetchall()
+
     def search_for_session(
         self,
         session_id: str,

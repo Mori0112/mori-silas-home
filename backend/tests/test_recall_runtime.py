@@ -10,7 +10,7 @@ from app.whole_mind.scene_runtime import SceneComposition
 from app.whole_mind.budget_repository import BudgetRepository
 from app.whole_mind.scene import SceneId
 from tests import test_memory_core as fixture
-from tests.test_scene_dispatch import SceneDispatchTests
+from tests import test_scene_dispatch as scene_fixture
 
 
 def proposal(query):
@@ -31,11 +31,11 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['data']['turn']['status'],'completed',result)
         await asyncio.sleep(1.05)
 
-    def recall_app(self,query,*,consumer=None,authorize=None,hook=None,**kwargs):
+    def recall_app(self,query,*,consumer=None,authorize=None,hook=None,sources=('memory',),**kwargs):
         self.adapter=RecallAdapter(proposal(query))
-        self.recall=RecallComposition(authorize or (lambda c,s,scene,op,q:True),enabled=True,handoff=consumer)
+        self.recall=RecallComposition(authorize or (lambda c,s,scene,op,q:True),enabled=True,handoff=consumer,sources=sources)
         self.scene=SceneComposition(enabled=True,recall=self.recall,phase_hook=hook)
-        return SceneDispatchTests.app(self,adapter=self.adapter,scene=self.scene,**kwargs)
+        return scene_fixture.SceneDispatchTests.app(self,adapter=self.adapter,scene=self.scene,**kwargs)
 
     async def test_real_query_search_and_metered_context_reference_fit_original_chain(self):
         await self.seed()
@@ -93,3 +93,24 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['data']['turn']['status'],'failed',result)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_recall_requests').fetchone()[0],1)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_recall_events').fetchone()[0],0)
+
+    async def test_real_two_sides_use_existing_authorities_not_new_roots(self):
+        await self.seed()
+        counts=lambda:tuple(self.c.execute('SELECT COUNT(*) FROM '+table).fetchone()[0] for table in
+            ('mind_memory_versions','mind_subjective_commits','mind_reply_bindings','mind_cause_receipts'))
+        before=counts()
+        for source,phrase in (('mori_evidence','input'),('accepted_silas_reply','受控接受结果')):
+            received=[]
+            app=self.recall_app(recall.RecallQuery(phrase=phrase,source=source,reason='original_words'),
+                                sources=(source,),consumer=lambda wire,resolve:received.append(wire))
+            async with app.router.lifespan_context(app):
+                _,result=await self.send(app,self.body('请找原话，不把自己的复述当新原因'))
+            self.assertEqual(result['data']['turn']['status'],'completed',result)
+            self.assertEqual(len(received),1)
+            self.assertEqual(len(received[0]['candidates']),1,received)
+            item=received[0]['candidates'][0]
+            self.assertEqual(item['source'][0],source)
+            self.assertIn(phrase,item['body'][1])
+            self.assertEqual(item['lineage'][0], 'expression-occurrence-only' if source=='accepted_silas_reply' else 'existing-evidence-root')
+            self.assertEqual(counts(),before)
+            await asyncio.sleep(1.05)

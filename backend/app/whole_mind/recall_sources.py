@@ -72,6 +72,8 @@ class MemoryReadView:
                     return None, decision.reason
             else:
                 require(purpose == 'historical_only', 'Unknown Memory read purpose')
+                if not historical_disclosure(self.connection,pin,self.subject):
+                    return None,'historical_source_disclosure_denied'
         self.result = MemoryRead(canonical(record), canonical(self.saved), purpose)
         return self.result, 'eligible' if purpose == 'current_use' else 'historical_only'
 
@@ -112,6 +114,47 @@ class _RecallDependencyGate(DependencyGate):
             yield
         finally:
             self.connection.set_progress_handler(self.work.progress, 100)
+
+
+def historical_disclosure(connection,pin,subject):
+    """Retained history is not permission to redisclose withdrawn chat material.
+
+    Do not require past premises to be current truths. Traverse only the stored
+    actual direct inputs, not previous/excluded revisions or a materialized
+    closure. This narrow read protection neither deletes nor invalidates owners.
+    """
+    from .source_lineage import EvidenceVersionPin
+    from .dependency import ReplyExpressionPin
+    from .raw_evidence_repository import RawEvidenceRepository
+    from ..db.repositories import MessageRepository
+    seen,active=set(),set()
+    def walk(item,depth):
+        require(depth<=16 and len(seen)<64 and item not in active,'Historical disclosure traversal bound/cycle')
+        if item in seen: return True
+        seen.add(item); active.add(item)
+        try:
+            if type(item) is EvidenceVersionPin:
+                record=RawEvidenceRepository(connection).get_by_id(item.evidence_id)
+                require(record.subject_id==subject,'Foreign historical Evidence')
+                message=MessageRepository(connection).get(record.source_ref.to_database())
+                return (message is not None and message.status!='recalled'
+                        and message.recalled_at_ms is None and message.deleted_at_ms is None)
+            if type(item) is ReplyExpressionPin:
+                _,source=ReplySourceRepository(connection).read(str(item.identity),subject)
+                return source['status']=='sent' and source['recalled_at_ms'] is None and (
+                    source['deleted_at_ms'] is None or source['delete_reason']=='regenerated')
+            require(type(item) is OwnerPin and item.subject==subject,'Foreign historical owner')
+            if item.owner in ('memory','memory-candidate','memory-disposition'):
+                require(MemoryRepository(connection).record(item) is not None,'Missing historical Memory')
+            elif item.owner=='formation-material':
+                require(FormationMaterialRepository(connection).read(item) is not None,'Missing historical material')
+            else:
+                raise ValueError('Historical owner reader missing')
+            manifest=DependencyRepository(connection).get(item)
+            return all(walk(child.pin,depth+1) for child in manifest.inputs)
+        finally:
+            active.remove(item)
+    return walk(pin,0)
 
 
 class _MemoryReadOwner:

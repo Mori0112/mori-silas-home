@@ -33,9 +33,12 @@ def compact_candidate(candidate, *, slice_bytes=72):
     # source ID/version; Commit/Scene; dependency/Cause/version/interpretation;
     # literal exact/phrase/hits/positions/span/time. Long IDs are not reissued.
     s = candidate['signals']
+    is_memory=candidate['source']['kind']=='memory'
     return dict(source=[candidate['source']['kind'],candidate['source']['id'],candidate['source']['version']],
-        provenance=[candidate['provenance']['commit'],candidate['provenance']['scene']],
-        lineage=[candidate['dependency'],candidate['cause'],candidate['cause_version'],candidate['interpretation']],
+        provenance=[candidate['provenance']['commit'],candidate['provenance']['scene']] if is_memory else
+                   [candidate['provenance']['turn'],candidate['provenance'].get('acceptance',candidate['provenance']['message'])],
+        lineage=[candidate['dependency'],candidate['cause'],candidate['cause_version'],candidate['interpretation']] if is_memory else
+                [candidate['support']['kind'],digest(dict(support=candidate['support'],pin=candidate['exact_pin']))],
         signals=[s['exact'],s['phrase'],s['terms'],s['positions'],s['span'],s['time']],
         body=[part['range'],part['text'],part['digest'],candidate['content_digest']])
 
