@@ -59,8 +59,18 @@ class RecallReadBindingTests(unittest.IsolatedAsyncioTestCase):
         before = evidence.get_by_id(identity)
         message = MessageRepository(self.c).get(before.source_ref.to_database())
         MessageRepository(self.c).recall_for_session(message.session_id,message.id,expected_version=message.version)
-        self.assertEqual(evidence.get_by_id(identity).source_lineage_version,before.source_lineage_version)
+        self.assertEqual(evidence.get_by_id(identity).current_head_version,before.current_head_version)
         probe = _MeasuredPageProbe(self.c,tuple(pins),RecallQuery(terms=('雨',)))
+        # Independent negative control reproduces the old exception pattern.
+        # Home recall advances A1 validity, NOT the explicit source-lineage
+        # axis. The earlier fixture's lineage-version assertion was wrong.
+        with self.assertRaisesRegex(RuntimeError,'legacy probe rollback'):
+            with immediate_transaction(self.c):
+                denied,_ = probe.view.read(pins[0],'current_use')
+                self.assertIsNone(denied)
+                raise RuntimeError('legacy probe rollback')
+        self.assertEqual(evidence.get_by_id(identity).current_head_version,before.current_head_version)
+        self.assertFalse(DependencyRepository(self.c).restrictions(pins[0]))
         # Exercise only the diagnostic's accepting transaction; this test is not
         # an extra, uncharged invocation in an installed Recall capability.
         request = probe.prepare((),'recall_page_probe',policy())
@@ -69,7 +79,8 @@ class RecallReadBindingTests(unittest.IsolatedAsyncioTestCase):
         except ValueError:
             result = None
         after = evidence.get_by_id(identity)
-        self.assertGreater(after.source_lineage_version,before.source_lineage_version)
+        self.assertGreater(after.current_head_version,before.current_head_version)
+        self.assertEqual(after.current_use_eligibility.value,'ineligible')
         self.assertTrue(DependencyRepository(self.c).restrictions(pins[0]))
         self.assertIsNotNone(result)
         value = json.loads(result.output)
@@ -88,5 +99,5 @@ class RecallReadBindingTests(unittest.IsolatedAsyncioTestCase):
             MessageRepository(self.c).recall_for_session(message.session_id,message.id,expected_version=message.version)
             candidate = memory_candidate(view,first,RecallQuery(terms=('雨',)),str(uuid.uuid4()))
         self.assertIsNone(candidate)
-        self.assertGreater(evidence.get_by_id(identity).source_lineage_version,before.source_lineage_version)
+        self.assertGreater(evidence.get_by_id(identity).current_head_version,before.current_head_version)
         self.assertTrue(DependencyRepository(self.c).restrictions(pins[0]))
