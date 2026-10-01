@@ -1,0 +1,139 @@
+"""Narrow owner read views. No Memory writer and no source admission/backfill."""
+import uuid
+
+from . import memory
+from .scene import SceneId, require
+from .identity import CANONICAL_SILAS_SUBJECT_ID, SubjectId
+from .dependency import OwnerPin, OwnerHeader, pin_value
+from .dependency_repository import DependencyRepository
+from .dependency_gate import DependencyGate
+from .cause_admission import CauseReceiptGate
+from .cause_receipt import CauseReceiptId, CauseUseRequirement
+from .cause_repository import CauseRepository
+from .memory_repository import MemoryRepository
+from .source_lineage import EvidenceUsePurpose
+from .formation_material import FormationMaterialRepository, CONTRACT as MATERIAL
+from .reply_source import ReplySourceRepository, ReplySourceReader
+
+
+class MemoryReadView:
+    """Trusted composition grants exact top-level reads plus ancestor validation.
+
+    authorize(pin, purpose) is installed by the Recall issuer, not parsed from a
+    proposal. Ancestor validation can inspect retained lineage but never returns
+    a second result body or grants a broad search of candidates/materials.
+    """
+    def __init__(self, connection, subject, authorize, *, enabled=False):
+        require(enabled is True and type(subject) is SubjectId
+                and subject == CANONICAL_SILAS_SUBJECT_ID and callable(authorize), 'Memory read view disabled/foreign')
+        self.connection, self.subject, self.authorize, self.enabled = connection, subject, authorize, enabled
+        self.repository = MemoryRepository(connection)
+        self.operation = uuid.uuid4()
+        self.target = self.saved = None
+        owners = {name: _MemoryReadOwner(self, name, contract) for name, contract in (
+            ('memory', memory.CONTRACT), ('memory-candidate', memory.CANDIDATE),
+            ('memory-disposition', memory.DISPOSITION))}
+        owners['formation-material'] = _MaterialReadOwner(self)
+        self.gate = DependencyGate(connection, owners=owners, cause_gate=CauseReceiptGate(),
+                                   formation=True, reply_authority=self.reply_authority)
+
+    def permitted(self, pin, purpose):
+        return (self.enabled is True and type(pin) is OwnerPin and pin.subject == self.subject
+                and self.authorize(pin, purpose) is True)
+
+    def read(self, pin, purpose):
+        require(type(pin) is OwnerPin and pin.owner == 'memory' and self.permitted(pin, purpose),
+                'Memory read not issued')
+        require(self.connection.in_transaction, 'Final owner read needs accepting transaction')
+        record = self.repository.record(pin)
+        require(record is not None, 'Missing Memory owner record')
+        self.saved = self.repository.commit_for_scene(SceneId(uuid.UUID(record['scene'])))
+        require(self.saved is not None, 'Missing Memory acceptance')
+        self.target = pin
+        if purpose == 'current_use':
+            decision = self.gate._use_in_transaction(self.operation, pin, preflight=True)
+            if not decision.allowed:
+                return None, decision.reason
+        else:
+            require(purpose == 'historical_only', 'Unknown Memory read purpose')
+        return record, 'eligible' if purpose == 'current_use' else 'historical_only'
+
+    def reply_authority(self, connection, pin):
+        require(connection is self.connection and pin.subject == self.subject and self.target is not None,
+                'Foreign expression validation')
+        if not self.permitted(self.target, 'current_use'):
+            return False
+        value, source = ReplySourceRepository(connection).read(str(pin.identity), self.subject)
+        ReplySourceReader._lifecycle(source, 'semantic-reuse' if pin.use == 'semantic-reuse' else 'historical-expression')
+        return True
+
+
+class _MemoryReadOwner:
+    def __init__(self, view, name, contract):
+        self.view, self.name, self.contract = view, name, contract
+
+    @property
+    def enabled(self):
+        return self.view.enabled is True
+
+    def read(self, connection, pin):
+        v = self.view
+        require(connection is v.connection and pin.owner == self.name and pin.contract == self.contract
+                and v.target is not None and v.permitted(v.target, 'current_use'), 'Unissued Memory validation')
+        return v.repository.dependency_header(pin, v.subject, current_use=True)
+
+    def permits_use(self, operation, pin):
+        return operation == self.view.operation and pin == self.view.target and self.view.permitted(pin, 'current_use')
+
+    def cause_requirement(self, operation, pin):
+        commit = self.view.saved
+        require(self.permits_use(operation, pin) and commit is not None, 'Unissued cause validation')
+        manifest = DependencyRepository(self.view.connection).get(pin)
+        purpose = (EvidenceUsePurpose.CAUSAL_HISTORY if manifest.interpretation == 'expression-only'
+                   else EvidenceUsePurpose.SEMANTIC_CONTENT)
+        return CauseUseRequirement(CauseReceiptId.parse(commit['cause']), commit['cause_version'], purpose)
+
+    def capture(self, *args):
+        raise ValueError('Read-only Memory view')
+
+    commit = capture
+    use = capture
+
+
+class _MaterialReadOwner:
+    contract = MATERIAL
+
+    def __init__(self, view):
+        self.view = view
+
+    @property
+    def enabled(self):
+        return self.view.enabled is True
+
+    def read(self, connection, pin):
+        v = self.view
+        require(connection is v.connection and pin.subject == v.subject and v.target is not None
+                and v.permitted(v.target, 'current_use'), 'Unissued material ancestor validation')
+        value = FormationMaterialRepository(connection).read(pin)
+        return OwnerHeader(pin, value['manifest'], True) if value else None
+
+
+def memory_candidate(view, record, query, request_id):
+    """No root duplication: refer to canonical manifests/receipts, never mint one."""
+    from .recall import digest, signals, METHOD
+    pin = view.repository.pin(record)
+    signal = signals(query, record['id'], record['content'], record[query.time_field])
+    if signal is None:
+        return None
+    commit = view.saved
+    manifest = DependencyRepository(view.connection).get(pin)
+    cause = CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
+    # Bounded content is explicit; it never changes the canonical owner content.
+    raw = record['content'].encode('utf-8')
+    source = dict(kind='memory', id=record['id'], version=record['version'], contract=record['contract'])
+    return dict(id=digest([request_id, source]), source=source,
+                provenance=dict(commit=commit['id'], scene=record['scene']),
+                dependency=str(manifest.operation), cause=commit['cause'], cause_version=commit['cause_version'],
+                interpretation=manifest.interpretation, method=METHOD, signals=signal,
+                eligibility=query.purpose, content=record['content'], content_digest=digest(record['content']),
+                slice=[0, len(raw)], competing=[])

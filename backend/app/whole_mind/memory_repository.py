@@ -77,6 +77,35 @@ class MemoryRepository:
         pin = OwnerPin('memory', identity.value, row['version'], protocol.CONTRACT, SubjectId.from_database(row['subject_id']))
         return self.record(pin)
 
+    def dependency_header(self, pin, subject, *, current_use=False, pending_pin=None, pending_commit=None):
+        """Owner readback shared by write composition and a read-only consumer.
+
+        This is structural readback, not an issued read permission. A caller must
+        validate its Subject/scope before entering this owner. Only the existing
+        accepting Memory writer supplies the explicit pending acceptance pair.
+        """
+        from .dependency import OwnerHeader
+        from .cause_repository import CauseRepository
+        from .cause_receipt import CauseReceiptId
+        require(pin.subject == subject, 'Foreign Memory header')
+        value = self.record(pin)
+        if value is None:
+            return None
+        current = True
+        if pin.owner == 'memory':
+            head = self.head(protocol.MemoryId(pin.identity))
+            current = head is not None and head['version'] == pin.version
+        row = self.connection.execute('SELECT data_json FROM mind_subjective_commits WHERE id=?',
+                                      (value['commit'],)).fetchone()
+        if row is None:
+            require(pending_pin == pin and pending_commit == value['commit'] and self.connection.in_transaction,
+                    'Memory effect has no canonical Commit')
+        elif current_use:
+            accepted = decode(row[0], 131072)
+            receipt = CauseRepository(self.connection).bound(CauseReceiptId.parse(accepted['cause']))
+            current = current and not CauseRepository(self.connection).revoked(receipt.request, receipt.roots, receipt.id)
+        return OwnerHeader(pin, value['manifest'], current)
+
     def candidate(self, identity, subject):
         require(type(identity) is protocol.CandidateId and type(subject) is SubjectId, 'Typed candidate/Subject required')
         row = self.connection.execute('SELECT subject_id FROM mind_memory_candidates WHERE id=?', (identity.encode(),)).fetchone()
