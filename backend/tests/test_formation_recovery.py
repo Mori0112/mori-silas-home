@@ -25,6 +25,41 @@ from tests import test_formation_runtime as fixture
 from tests.recovery_test_support import configured_age_tools,create_clean_test_checkout,generate_pq_identity
 
 
+def verified_v9_checkout(path):
+    """Test-only pinned runtime; never repair or mutate an old checkout."""
+    path=Path(path)
+    def git(*args):
+        return subprocess.run(['git','-C',str(path),*args],check=True,
+                              capture_output=True,text=True).stdout.strip()
+    revision=git('rev-parse','HEAD')
+    if revision!='191cc67998d89fc93c64d4d5ad13de1b621ec798':
+        raise ValueError('Pinned v9 revision mismatch')
+    tree=git('rev-parse','HEAD^{tree}')
+    if tree!='7044755f3c951edd4b5d54b9b7ca7d887386581f':
+        raise ValueError('Pinned v9 tree mismatch')
+    if git('status','--porcelain'):
+        raise ValueError('Pinned v9 checkout must be clean')
+    return path,revision,tree
+
+
+class PinnedV9SelectionTests(unittest.TestCase):
+    def test_wrong_revision_tree_or_dirty_checkout_is_not_pinned(self):
+        from unittest.mock import patch
+        revision='191cc67998d89fc93c64d4d5ad13de1b621ec798'
+        tree='7044755f3c951edd4b5d54b9b7ca7d887386581f'
+        for outputs,reason in ((['0'*40],'revision'),
+                               ([revision,'0'*40],'tree'),
+                               ([revision,tree,' M backend/app/recovery/contracts.py'],'clean')):
+            with self.subTest(reason=reason),patch.object(subprocess,'run',side_effect=[
+                subprocess.CompletedProcess([],0,stdout=value,stderr='') for value in outputs]):
+                with self.assertRaisesRegex(ValueError,reason):verified_v9_checkout('synthetic-pinned-path')
+
+    def test_missing_explicit_checkout_is_an_error_not_absence(self):
+        from unittest.mock import patch
+        with patch.object(subprocess,'run',side_effect=subprocess.CalledProcessError(128,['git'])):
+            with self.assertRaises(subprocess.CalledProcessError):verified_v9_checkout('missing-explicit-path')
+
+
 class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
     setUp=fixture.FormationRuntimeTests.setUp
     app=fixture.FormationRuntimeTests.app
@@ -32,9 +67,11 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
     send=fixture.FormationRuntimeTests.send
     work=fixture.FormationRuntimeTests.work
 
-    def test_pinned_v9_encrypted_restore_then_explicit_forward_migration(self):
-        old=Path(__file__).resolve().parents[2].parent/'f2-1-memory-core'
-        if not old.is_dir():self.skipTest('Pinned v9 checkout is not installed in this environment')
+    async def test_pinned_v9_encrypted_restore_then_explicit_forward_migration(self):
+        configured=os.environ.get('HOME_FORMATION_V9_CHECKOUT')
+        old=Path(configured) if configured else Path(__file__).resolve().parents[2].parent/'f2-1-memory-core'
+        if not configured and not old.is_dir():self.skipTest('Pinned v9 checkout is not installed in this environment')
+        old,pinned_revision,pinned_tree=verified_v9_checkout(old)
         root=Path(self.tmp.name)
         environment=dict(os.environ)
         environment['PYTHONPATH']=os.pathsep.join((str(old/'backend'),str(old/'backend'/'tests'),environment.get('PYTHONPATH','')))
@@ -44,21 +81,40 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('Traceback',result.stderr)
         evidence=json.loads(result.stdout)
         self.assertEqual(evidence['contract'],'mori-silas-home-private-recovery-manifest-v9')
+        self.assertEqual(evidence['pinned_revision'],pinned_revision)
         self.assertEqual(evidence['memory_count'],1)
-        print('PINNED_V9_RESTORE='+result.stdout.strip())
+        print('PINNED_V9_RESTORE='+json.dumps(dict(**evidence,tree=pinned_tree,checkout=str(old))),flush=True)
         target=root/'old-restored.sqlite3'
         with closing(connect_existing_database(target)) as c:
-            before=[tuple(r) for r in c.execute('SELECT * FROM mind_subjective_commits')]
+            before={t:[tuple(r) for r in c.execute('SELECT * FROM '+t)] for t in
+                    ('mind_subjective_commits','mind_memory_versions','mind_memory_heads')}
             self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],16)
         from app.db.migrator import initialize_database
         from app.whole_mind.budget_restore import read_restore_boundary
+        marker=read_restore_boundary(target)
+        self.assertIsNotNone(marker)
         initialize_database(target)
-        self.assertIsNotNone(read_restore_boundary(target))
+        self.assertEqual(read_restore_boundary(target),marker)
         with closing(connect_existing_database(target)) as c:
-            self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM mind_subjective_commits')],before)
-            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],17)
+            for table,rows in before.items():
+                self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+table)],rows)
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],18)
         _,revision=create_clean_test_checkout(root)
         self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
+        # Migration preserves the restore marker; the real admitted startup
+        # consumes it into the Budget control projection, not the migrator.
+        self.path=target
+        app=self.app(fixture.PacketResponder('no_proposal'))
+        async with app.router.lifespan_context(app):
+            _,response=await self.send(app,self.body('v9 restore cannot issue fresh spend authority'))
+            self.assertNotEqual(response['data']['turn']['status'],'completed')
+        self.assertEqual(self.adapter.calls,0)
+        with closing(connect_existing_database(target)) as c:
+            self.assertTrue(BudgetRepository(c).read('control')['quarantined'])
+            for table,rows in before.items():
+                self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+table)],rows)
+        self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
+        self.assertEqual(verified_v9_checkout(old),(old,pinned_revision,pinned_tree))
 
     async def test_maximum_finite_work_real_encrypted_restore_and_strict_readback(self):
         app=self.app(fixture.PacketResponder('no_proposal'))

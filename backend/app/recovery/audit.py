@@ -87,6 +87,8 @@ def audit_database(
             formation_work=FormationWorkRepository(connection).audit_recovery_state()
             formation_coverage=FormationCoverage(connection).audit_recovery_state()
             formation_results=FormationRepository(connection).audit_recovery_state()
+            from ..whole_mind.recall_repository import RecallRepository
+            recall_results=RecallRepository(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -147,6 +149,8 @@ def audit_database(
         "whole_mind_formation_coverage": formation_coverage,
         "whole_mind_formation_results": formation_results[0],
         "whole_mind_formation_uses": formation_results[1],
+        "whole_mind_recall_requests": recall_results[0],
+        "whole_mind_recall_events": recall_results[1],
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

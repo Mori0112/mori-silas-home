@@ -65,27 +65,8 @@ class MemoryDependencyOwner:
         if (connection is not self.c.connection or pin.owner != self.name or pin.contract != self.contract
                 or pin.subject != self.c.execution.access.subject):
             return None
-        value = self.c.repository.record(pin)
-        if value is None:
-            return None
-        current = True
-        if pin.owner == 'memory':
-            head = self.c.repository.head(protocol.MemoryId(pin.identity))
-            current = head is not None and head['version'] == pin.version
-        commit_row = connection.execute('SELECT id FROM mind_subjective_commits WHERE id=?', (value['commit'],)).fetchone()
-        if commit_row is None:
-            require(self.c.pin==pin and value['commit']==str(self.c.operation) and connection.in_transaction,
-                    'Memory effect has no canonical Commit')
-        elif self.c.read_pin is not None:
-            # During current consumption, every visited Memory ancestor's
-            # receipt must still qualify. This flag is deliberately absent in
-            # the previous-version header check of a legitimate revision.
-            from .scene import decode
-            accepted = decode(connection.execute('SELECT data_json FROM mind_subjective_commits WHERE id=?',
-                                                 (value['commit'],)).fetchone()[0],131072)
-            receipt = CauseRepository(connection).bound(CauseReceiptId.parse(accepted['cause']))
-            current = current and not CauseRepository(connection).revoked(receipt.request,receipt.roots,receipt.id)
-        return OwnerHeader(pin,value['manifest'],current)
+        return self.c.repository.dependency_header(pin, self.c.execution.access.subject,
+            current_use=self.c.read_pin is not None, pending_pin=self.c.pin, pending_commit=str(self.c.operation))
 
     def capture(self, connection, operation):
         require(connection is self.c.connection and operation == self.c.operation

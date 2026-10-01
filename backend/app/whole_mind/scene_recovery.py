@@ -91,14 +91,27 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1"),"Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1","controlled-recall-v1"),"Unknown recovery capability")
     action_capability = state["capability"] == "controlled-action-v1"
     formation_capability = state['capability'] == 'controlled-formation-v1'
     memory_capability = state['capability'] in ('controlled-memory-v1','controlled-formation-v1')
     subjective = state["capability"] in ("controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1")
     committed = None
     processing = None
+    recall_result = None
+    recall_events = []
     delivery = None
+    if state['capability']=='controlled-recall-v1':
+        from .recall_repository import RecallRepository
+        owner=RecallRepository(connection)
+        recall_result=owner.for_scene(identity)
+        if recall_result is not None:
+            _,recall_events=owner.audit_request(recall_result['id'])
+        require(state['status']!='completed' or recall_result is not None,'Completed Recall is missing its accepted query/result')
+        observations.append(EffectReadback('recall_request','recall-acceptance-v1',state['id'],True,
+            'present' if recall_result else 'verified_absent',(recall_result['id'],) if recall_result else ()))
+        observations.append(EffectReadback('recall_pages','recall-page-event-v1',state['id'],True,
+            'present' if recall_events else 'verified_absent',tuple(e['id'] for e in recall_events)))
     if subjective:
         from .subjective_commit import DecisionRepository
         if memory_capability:
@@ -242,6 +255,7 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     chain = budget.read(chain_id)
     require(snapshot is None or (chain is not None and snapshot["chain"]==chain_id),"Missing Scene budget chain")
     reservations = []
+    attempts=tuple(attempts)+tuple(v['attempt'] for v in recall_events if v['stage']=='started')
     for attempt in attempts:
         r = budget.read(issued("reservation",[chain_id,attempt]))
         if r is None:
@@ -267,9 +281,9 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
                 blockers.append(name+":"+result.state)
     if home and home.silas_messages:
         stage = "completed"
-    elif state['status']=='completed' and processing is not None:
+    elif state['status']=='completed' and (processing is not None or recall_result is not None):
         stage = 'completed'
-    elif committed is not None or processing is not None:
+    elif committed is not None or processing is not None or recall_result is not None:
         # Known accepted zero-effect processing is resumable, but is not a
         # canonical subjective Commit. The observation above keeps that split.
         stage = "committed"

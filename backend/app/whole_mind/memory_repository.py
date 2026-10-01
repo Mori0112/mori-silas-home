@@ -77,6 +77,68 @@ class MemoryRepository:
         pin = OwnerPin('memory', identity.value, row['version'], protocol.CONTRACT, SubjectId.from_database(row['subject_id']))
         return self.record(pin)
 
+    def recall_rows(self, subject, query, after, limit):
+        """Internal owner primitive; issued enumeration is required by caller.
+
+        This is not a public history/search endpoint or an authorization port.
+        The surrounding search engine enforces cumulative VM/row/byte limits.
+        Exact references use the existing primary key; time is never inferred.
+        """
+        from .recall import RecallQuery
+        require(type(subject) is SubjectId and type(query) is RecallQuery
+                and query.source == 'memory' and type(limit) is int and 1 <= limit <= 64,
+                'Invalid Memory scan')
+        where, params = ['m.subject_id=?'], [subject.to_database()]
+        join = ''
+        if query.purpose == 'current_use' and query.exact_version is None:
+            join = ' JOIN mind_memory_heads h ON h.id=m.id AND h.version=m.version AND h.subject_id=m.subject_id'
+        if query.exact is not None:
+            where.append('m.id=?')
+            params.append(query.exact)
+        if query.exact_version is not None:
+            where.append('m.version=?')
+            params.append(query.exact_version)
+        for operator, stamp in (('>=', query.start), ('<=', query.end)):
+            if stamp is not None:
+                # time_field is a closed RecallQuery enum, never arbitrary SQL.
+                where.append(f"json_extract(m.data_json,'$.{query.time_field}'){operator}?")
+                params.append(stamp)
+        if after is not None:
+            where.append('(m.id,m.version)>(?,?)')
+            params.extend(after)
+        params.append(limit)
+        return self.connection.execute('SELECT m.* FROM mind_memory_versions m'+join+' WHERE '+
+            ' AND '.join(where)+' ORDER BY m.id,m.version LIMIT ?', params).fetchall()
+
+    def dependency_header(self, pin, subject, *, current_use=False, pending_pin=None, pending_commit=None):
+        """Owner readback shared by write composition and a read-only consumer.
+
+        This is structural readback, not an issued read permission. A caller must
+        validate its Subject/scope before entering this owner. Only the existing
+        accepting Memory writer supplies the explicit pending acceptance pair.
+        """
+        from .dependency import OwnerHeader
+        from .cause_repository import CauseRepository
+        from .cause_receipt import CauseReceiptId
+        require(pin.subject == subject, 'Foreign Memory header')
+        value = self.record(pin)
+        if value is None:
+            return None
+        current = True
+        if pin.owner == 'memory':
+            head = self.head(protocol.MemoryId(pin.identity))
+            current = head is not None and head['version'] == pin.version
+        row = self.connection.execute('SELECT data_json FROM mind_subjective_commits WHERE id=?',
+                                      (value['commit'],)).fetchone()
+        if row is None:
+            require(pending_pin == pin and pending_commit == value['commit'] and self.connection.in_transaction,
+                    'Memory effect has no canonical Commit')
+        elif current_use:
+            accepted = decode(row[0], 131072)
+            receipt = CauseRepository(self.connection).bound(CauseReceiptId.parse(accepted['cause']))
+            current = current and not CauseRepository(self.connection).revoked(receipt.request, receipt.roots, receipt.id)
+        return OwnerHeader(pin, value['manifest'], current)
+
     def candidate(self, identity, subject):
         require(type(identity) is protocol.CandidateId and type(subject) is SubjectId, 'Typed candidate/Subject required')
         row = self.connection.execute('SELECT subject_id FROM mind_memory_candidates WHERE id=?', (identity.encode(),)).fetchone()

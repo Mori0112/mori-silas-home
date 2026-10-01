@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-30
-> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 实现终审通过，APPROVED FOR PR CLOSEOUT、等待合并（尚非 COMPLETE）；F2-2-R1 FIXED / CLOSED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
+> 最后更新：2026-10-02
+> 当前施工：F1 有限工程 COMPLETE；F2-1 COMPLETE；F2-2 已由 PR #41 合入固定 main `b9ffff6e6c89876972a83496ad53586b8168f788`，COMPLETE，R1 FIXED / CLOSED。F2-3 Recall / Active Search 的 B1/B2 本地实现、验证与整包预审已交回，NOT APPROVED / 待外部终审；F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2-4/F3 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,13 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-2。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-3。
 
 ## 现在在哪
+
+2026-10-02 F2-3 FINAL-R1/R2 限定交回：在原送审 `92c7d33` 运行代码上，以测试提交 `eca4e586` 真实 Home create→合法 revise→historical Recall 同页供给 v1/v2，记录 v1 成功/v2 绑定错误的 1 FAIL。FINAL-R1 仅改 resolver 的 class＋ID＋version 唯一关联，保留 owner 再读及严格内容/出处比较。FINAL-R2 test-only 指定 clean 的 v9 工位 `191cc679`（与 F2-1 合并 `b0515019` 同树），真实 age 恢复→0018 升级→Home startup 零派发/quarantine/历史保持与严格审计通过；不再跳过。首轮新断言时机错误保留为 5 run/4 pass/1 FAIL；修正后 `edfbb354` 为 5/5。相关回归同提交 42 run/41 pass/1 FAIL：旧非聊天夹具跨真实预算窗口后合法 accepted，与预期同窗不足不符；仅固定该夹具可信预算时钟，不改 runtime/额度，`2880da15ecd4f8d69d491012b7c2eaea5dd61e2d` 六项限定补验 6/6（含前述五项重叠），不冒称新42/42。原预算193条真实入口及 v10/v11 恢复等在42项中通过。一次只读限定复核及该夹具差异跟进无剩余必须修补项；本轮仅一处运行代码修改、三个测试文件与两份文档，无 SQL/迁移/F0/生产配置变化。旧855 run/845 pass/9 loader errors/1 skip与176/176仍只属c739；原“v9夹具无关”表述过宽，该夹具最新迁移断言受本包影响，现已单独补证。未重跑全量；之后仅文档收尾，交回限定及累计patch/红绿日志/哈希。仍 **NOT APPROVED / 待外部限定复核**，未 push/PR/merge/启用生产或开始F2-4/F3。
+
+2026-10-02 F2-3 本地交回：原 193 条搜索门槛失败及局部预审历史保留；按限定续工授权修正有界多批搜索、完整 wire 与付费 resolver，在原预算不变下完成真实 Home/非聊天受控入口、Memory/Evidence/正式回复三类来源、0018/v11 与恢复。一次整包只读预审的六项 P2 已经真实红测、窄修及同一代理限定复核关闭。最后 runtime 修补 `658db6f0de17d4a0f42c21043505b03506b83e6b` 定向 20/20；测试补强后的冻结提交 `c739c3d2c4e5a537149662653d5546abe7c602fa` 定向 5/5，完整后端 **855 run / 845 pass / 9 loader import ERROR / 1 skipped**（3467.382 秒），不是全绿。九个 offsite 模块在全量执行上下文无法加载既有 cryptography/b2sdk 子模块；同一 SHA、解释器和依赖路径在现有普通受支持上下文仅补该九模块 **176/176**（1729.143 秒）。未安装或更换依赖、未重跑全量，不合成一次全绿。跳过的是旧 Formation v9 恢复夹具的硬编码相邻工位路径不存在，未改夹具掩盖；本包 current-v11 与 pinned-v10→v11 真实加密恢复已通过。两轮起止 SHA/clean 均一致，其后只更新本文件和唯一审查记录。累计 patch、原始红绿日志、预审/限定复核及逐版本差异随审查包交回；无 push/PR/merge/生产启用，仍 NOT APPROVED。详细范围和限制见 [F2_3_RECALL_REVIEW.md](docs/whole-mind/F2_3_RECALL_REVIEW.md)。
 
 2026-09-30 F2-2 外部终审：原工位交回 HEAD `1307ffe2aaeaa8e66ce6e0feef35754bed9d55cc` 获准纯文档 PR 收尾；R1 FIXED / CLOSED，F2-2 APPROVED FOR PR CLOSEOUT、待合并，不代表 F2 整体完成或生产可用。R1 修补后证据仍只属于已测代码/测试 `111fa462ca94714acb5a6f20f36041c087c24998`：27/27 定向（含 3 个外部重复对照）及 148/148 相邻回归；R1 后未重跑完整后端。原 `0a9b6176984e8349c8203f1cb45616928179d1c9` 的 793 pass / 9 loader import errors 与同 SHA 单独 176/176 维持原归属，不能合成一次全绿。原 G3 阻点、预审 finding、R1 红测和夹具收敛失败均保留在下方历史与审查记录；本轮仅状态文档收尾，不修改代码或测试、不启用 production Active，PR 合并须 Mori 再授权。
 
@@ -81,7 +85,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前停止点：F2-2 实现终审通过，APPROVED FOR PR CLOSEOUT；只允许推送现有分支并创建指向 main 的 PR，合并须 Mori 再授权。不启用生产、不开始后续包。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
+当前边界：F2-3 本地 B1/B2 验证与预审，最终交回 NOT APPROVED；不 push/PR/merge、不启用生产、不开始 F2-4/F3。下方旧阶段说明及上方历次交回记录保留原版本归属，其旧“尚未开始 / 待合并”不覆盖现行已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。

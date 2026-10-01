@@ -28,6 +28,9 @@ def prepare(execution):
 
 
 def accepted(execution):
+    if execution.access.capability == 'controlled-recall-v1':
+        from .recall_runtime import accepted as accepted_recall
+        return accepted_recall(execution)
     if execution.access.capability == 'controlled-formation-v1':
         from .formation_runtime import accepted as accepted_formation
         return accepted_formation(execution)
@@ -38,6 +41,9 @@ def accepted(execution):
 
 
 def accept_output(execution, output):
+    if execution.access.capability == 'controlled-recall-v1':
+        from .recall_runtime import accept_output as accept_recall
+        return accept_recall(execution,output)
     if execution.access.capability == 'controlled-formation-v1':
         from .formation_runtime import accept_output as accept_formation
         return accept_formation(execution,output)
@@ -52,6 +58,9 @@ def accept_output(execution, output):
 
 
 def complete(execution, home, output, commit, messages):
+    if execution.access.capability == 'controlled-recall-v1':
+        from .recall_runtime import complete as complete_recall
+        return complete_recall(execution,home,output,commit,messages)
     if execution.access.capability == 'controlled-formation-v1':
         from .formation_runtime import complete as complete_formation
         return complete_formation(execution,home,output,commit,messages)
