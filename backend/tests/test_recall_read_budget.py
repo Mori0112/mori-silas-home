@@ -17,6 +17,7 @@ from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
 from app.whole_mind.dependency_gate import _Traversal
 from app.whole_mind.reply_source import ReplyReadScope, ReplyReference, ReplySourceReader
 from tests import test_recall_runtime as fixture
+from tests import test_formation_runtime as formation_fixture
 
 
 class RecallDeepReadBudgetTests(unittest.IsolatedAsyncioTestCase):
@@ -111,3 +112,45 @@ class RecallDeepReadBudgetTests(unittest.IsolatedAsyncioTestCase):
                 candidate=memory_candidate(view,accepted,recall.RecallQuery(phrase='雨'),'a'*64)
             self.assertTrue(hit);self.assertIsNone(candidate)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_dependency_obligations').fetchone()[0],0)
+
+
+class RecallExpressionReadBudgetTests(unittest.IsolatedAsyncioTestCase):
+    setUp=formation_fixture.FormationRuntimeTests.setUp
+    app=formation_fixture.FormationRuntimeTests.app
+    body=formation_fixture.FormationRuntimeTests.body
+    send=formation_fixture.FormationRuntimeTests.send
+    work=formation_fixture.FormationRuntimeTests.work
+
+    async def test_real_formation_expression_ancestor_meter_and_resource_refusal(self):
+        from app.whole_mind.dependency import ReplyExpressionPin
+        app=self.app(formation_fixture.PacketResponder('no_proposal'))
+        self.formation.work_authority=lambda c,w:True
+        self.formation.review_authority=lambda c,o:True
+        async with app.router.lifespan_context(app):
+            _,home=await self.send(app,self.body('门口下着小雨。'))
+            self.assertEqual(home['data']['turn']['status'],'completed',home)
+            ingress=app.state.whole_mind_formation_ingress
+            page=ingress.process_page(self.work())
+            self.responder.choice='create';self.responder.select=1;self.responder.interpretation='expression-only'
+            self.assertEqual(ingress.run(page['opportunity'])['phase'],'accepted')
+        pin=MemoryRepository.pin(json.loads(self.c.execute('SELECT data_json FROM mind_memory_versions').fetchone()[0]))
+        for exhaust in (False,True):
+            work=SearchWork(self.c);view=MemoryReadView(self.c,SUBJECT,lambda p,u:True,enabled=True,work=work)
+            active=[False];hit=[];walk=_Traversal.walk;execute=SearchReadConnection.execute
+            def wrapped_walk(traversal,item,depth):
+                old=active[0];active[0]=old or type(item.pin) is ReplyExpressionPin
+                try:return walk(traversal,item,depth)
+                finally:active[0]=old
+            def wrapped_execute(reader,sql,parameters=()):
+                if reader.work is work and active[0] and 'FROM mind_reply_bindings' in sql:
+                    hit.append(sql)
+                    if exhaust:work.bytes=work.limits.bytes
+                return execute(reader,sql,parameters)
+            with immediate_transaction(self.c),patch.object(_Traversal,'walk',wrapped_walk),\
+                    patch.object(SearchReadConnection,'execute',wrapped_execute):
+                result,reason=view.read(pin,'current_use')
+            self.assertTrue(hit,'expression ancestor bypassed the shared meter')
+            if exhaust:
+                self.assertIsNone(result);self.assertIn('byte',reason)
+            else:self.assertIsNotNone(result,reason)
+            self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_dependency_obligations').fetchone()[0],0)
