@@ -98,7 +98,7 @@ class RecallPrereviewTests(unittest.IsolatedAsyncioTestCase):
             expected_message_version=old['version']).snapshot.turn
         content='雨'*65536
         from app.turn_service import _normalize_provider_output
-        normalized=_normalize_provider_output([dict(type='text',content=content,metadata={})])
+        normalized=_normalize_provider_output([dict(role='silas',type='text',content=content,metadata={})])
         self.assertTrue(owner.complete(turn.id,1,normalized).applied)
         row=self.c.execute("SELECT * FROM messages WHERE turn_id=? AND role='silas'",(turn.id,)).fetchone()
         result,received=await self.search(recall.RecallQuery(source='accepted_silas_reply',reason='original_words',
