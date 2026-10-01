@@ -1,5 +1,6 @@
 """Real Home -> Scene/query issuer -> Budget -> owner -> typed handoff."""
 import asyncio
+import time
 import json
 import unittest
 import uuid
@@ -137,6 +138,10 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
         output=proposal(recall.RecallQuery(phrase='雨')); output['reply']=[]
         self.adapter.output=recall.canonical(output).encode()
         self.recall.entry_authority=lambda c,r:r==invocation
+        # Keep the same-window refusal deterministic even on a slow host.
+        # Only the trusted test Budget clock advances; limits and ledger do not.
+        tick=[time.time_ns()//1000000]
+        self.budget.clock=lambda:tick[0]
         async with app.router.lifespan_context(app):
             forged=RecallInvocation(uuid.uuid4(),SUBJECT,invocation.sources)
             before=self.c.execute('SELECT COUNT(*) FROM mind_scene_events').fetchone()[0]
@@ -147,7 +152,7 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
             # The existing background pool is 2 calls / 1000 output bytes.
             # Query output + reserving the full 1000-byte search ceiling cannot
             # both fit that same window. Keep this denial, then test NORMAL real
-            # clock rotation and the SAME accepted Scene/root (no cap changes).
+            # trusted clock rotation and the SAME accepted Scene/root (no cap changes).
             self.assertEqual(result['phase'],'budget_exhausted')
             self.assertEqual(received,[])
             old_request=RecallRepository(self.c).read(result['request'])
@@ -155,6 +160,7 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
             print('F2_3_NONCHAT_SAME_WINDOW_DENIAL='+json.dumps(dict(request=result['request'],chain=before_retry,
                 proposal=BudgetRepository(self.c).read(old_request['reservation'])),ensure_ascii=False),flush=True)
             await asyncio.sleep(1.05)
+            tick[0]+=1001
             result=await asyncio.to_thread(app.state.whole_mind_recall_ingress.run,invocation)
             self.assertEqual(result['phase'],'accepted')
             self.assertEqual(RecallRepository(self.c).read(result['request'])['chain'],old_request['chain'])
