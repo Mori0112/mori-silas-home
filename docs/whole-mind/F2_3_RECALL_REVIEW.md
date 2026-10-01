@@ -10,6 +10,7 @@ Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F2-4/F3 not started.
 - Branch: `agent/whole-mind-f2-3-active-search-20261001`.
 - Managed isolated worktree: `C:/Users/颂燃/.codex/worktrees/f2-3-active-search/mori-silas-home-memory`.
 - Approval: 9855 bytes, SHA-256 `b12308e1c35a64155d1c0678eacb10fed7b76e50847380fb3acb9b54899422ad`.
+- Supplied implementation ZIP SHA-256: `b63f14bf6aed8fb314ba5ca3c37de789b857ed50d0d9ac614bff77957ae0bafd`.
 - Approved plan: 39946 bytes, SHA-256 `3dee1aa99b58bd28d67112befde036638757c928b16b4ec30c3a8a4a9ef20a80`.
 - Original Stage A task: 14197 bytes, SHA-256 `5d68bd8a9771dd3162be23d7a5360ea7c631c6c2bcb538e1722de5e458a87225`.
 
@@ -128,3 +129,47 @@ No FTS, embedding, tokenizer, new dependency, production setting, budget cap, F0
 or old migration was changed. Full backend regression is **not run**, because
 B1's early design check has not converged and B2 is not implemented. There is no
 claim of a final all-green suite or completed real encrypted v11 recovery.
+
+## One limited read-only prereview and narrow remediation
+
+The approved read-only agent reviewed the cumulative partial implementation,
+the Memory header extraction, and diagnostic evidence. It found no P1 or header
+extraction regression, and two P2 issues in the new partial surface:
+
+1. Candidate construction could combine a first record with mutable `view.saved`
+   provenance from a later read. Fixed with an immutable record/Commit/purpose
+   read value, exact same-read binding, and a fresh final owner gate before
+   supplying the candidate. It is not a reusable permission or issuer token.
+2. Diagnostic consumers raised/asserted inside the accepting transaction on
+   ordinary source denial, rolling back newly synchronized owner restrictions.
+   Fixed by recording normal refusal without supplying a candidate and leaving
+   the transaction to commit; assertions now occur outside that transaction.
+
+Historical logs remain intact:
+
+- `b1-prereview-red.log` @ `ec4fdce38e7313585da6d4543d567d94b1b4b9d8`:
+  2 tests failed. The stale candidate failure is a valid witness. The other test
+  incorrectly asserted the explicit lineage version for a Home withdrawal, so
+  that assertion alone is **not** reliable proof of rollback.
+- Runtime/diagnostic fixes @ `a6643ce97cb45a091203d1f2dda78b6a9fdd2d88`;
+  `b1-prereview-remediation.log`: 25 run / 23 pass / 2 fixture-oracle failures.
+  This includes 65-record feasibility, old Memory Core/revision/boundaries, and
+  the three narrow read-binding cases. Candidate binding passes; the two
+  remaining assertions used the wrong validity axis. Do not relabel it green.
+- Fixture-only correction @ `3b72bcea8e3f578261fd4fea1b3b2a0272235ba5`;
+  `b1-prereview-oracle-corrected.log`: **3/3**. The fixture checks A1
+  `current_head_version`/ineligible plus durable dependent restrictions. A real
+  negative control first demonstrates the old exception pattern rolls them back;
+  the corrected normal-denial consumer then preserves them and supplies nothing.
+  A third case checks withdrawal after initial read but before candidate supply.
+
+These results are not combined into a fictitious final 25/25, much less a full
+backend result. The 193-record fixed-page diagnostic remains an unresolved design
+failure; its original result belongs to `91b3716e`, not the later remediation
+commits. The fixes touch candidate binding and denial handling, not the paid-page
+size, original quota, or search method. No further full-suite run is appropriate
+at this incomplete B1 checkpoint.
+
+The same agent's limited follow-up at `3b72bcea` closes both local P2 findings;
+its text is included in the external evidence package. It does not approve the
+unfinished retrieval design/B1/B2 or replace external final review.
