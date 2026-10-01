@@ -1,6 +1,6 @@
 # F2-3 Recall / Active Search — implementation evidence
 
-Status: B1/B2 implemented, targeted verification and full-scope prereview in progress / NOT APPROVED.
+Status: B1/B2 local implementation, verification and prereview delivered / NOT APPROVED / external final review required.
 Production durable Active BLOCKED.
 Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. F2-4/F3 not started.
 
@@ -349,3 +349,104 @@ two-P2 partial review is not substituted for it. Findings/remediation and the
 one required frozen full-backend result will be appended separately. No frontend
 or public Home response/error schema was changed; no unrelated frontend run is
 planned. All runtime capabilities remain controlled-only and NOT APPROVED.
+
+
+## Complete-scope prereview, confirmed findings and narrow remediation
+
+This entry supersedes only the pending-validation statements above, not their
+historical evidence. One read-only independent agent reviewed the complete
+scope at `8b7ccf3` / docs `9d1a377`: six P2, no confirmed P1. All six were closed
+through focused reproduction, local fixes and limited follow-up by the same
+reviewer. This is local prereview, not external approval or production eligibility.
+
+|P2|Confirmed problem|Narrow change|
+|---|---|---|
+|R1|Favorite transitions 1→2→3 incorrectly permitted an uncaptured exact v2 reply.|Separate canonical initial acceptance, actually observed current version retained by Recall, and existing capture. A numeric interval is not a version witness.|
+|R2|Rehashed unknown handoff protocol/method passed independent readback.|Closed result keys; independent owner candidate reconstruction and complete `make_handoff` wire comparison; scope and preceding-page binding.|
+|R3|Chat `occurred_at_ms` became a complete empty range despite unknown event time.|Explicit `source_time_unknown`, partial result, no acceptance-time substitution or false absence.|
+|R4|Home's legal 65536-character Chinese reply exceeded the assumed 128KiB intermediate byte shape.|Finite legal character/UTF-8/JSON source bound; cumulative engineering allowance and provider output ceiling unchanged.|
+|R5|72 raw bytes containing escaped controls could drop the only useful candidate.|Shrink the hit-centered snippet against the actual complete escaped wire, preserve precise UTF-8 range/digest and ambiguity/omissions.|
+|R6|Final/resolver and nested owner rereads were incompletely metered; exhaustion could become corruption.|One Recall-local same-snapshot payload meter through Memory/Commit, Dependency/Cause, Evidence and reply readers; roots/pins included; distinct resource exception caught only at Recall boundaries. No F1/global connection policy change.|
+
+The local meter counts stored UTF-8 payload columns made available to readers,
+including repeated calls and complete accepted Home batches. It is not SQLite
+physical I/O, provider tokens or money. Header-only queries and size probes remain
+under the separate cumulative VM guard. Bounds stay 512 scanned rows, 8MiB
+payload bytes, 4,000,000 VM steps, eight recursive checks per invocation, at most
+four started invocations per request; the original shared/chain Budget can refuse
+sooner. No new chain, free resolver, replenished cursor or unknown refund.
+
+Byte exhaustion is a temporary operation refusal, not evidence that a source
+version is corrupt, unavailable forever or semantically invalid. Incomplete chat
+row reads do not move the continuation past that row. Actual source restrictions
+already accepted by the owner are committed on normal refusal. No recalled source
+is restored by the resource handling.
+
+|Additional raw log / exact tested version|Actual evidence|
+|---|---|
+|`b2-full-prereview-red.log` / `0d11d64d717127448a626d14f5ce686892de1f7d`|7 run, 8 failure entries including subtests, 1 ERROR. Large-source fixture omitted required Silas role, so that error did not reproduce R4.|
+|`b2-prereview-large-source-red-corrected.log` / `c60f5241b4904fb65071fb658e25d96f0e43eb2e`|1 FAIL after fixture-only role correction: real Home accepted the large body, Recall rejected it. Valid R4 red witness.|
+|`b2-full-prereview-remediation-first.log` / `e3d950d14b8a48bb076f0b5744daa49c2fd9bc54`|19/19, 55.298s. Six finding tests and related real-entry/lifecycle/binding regressions.|
+|`b2-prereview-quality-shape-restore.log` / same `e3d950d`|16/16, 660.767s. Original-budget193 queries, real Home, 64KiB Memory, 513 records/512+1 pages, real v10/v11 encrypted restore, migration and competition. Precedes final R6 fix.|
+|`b2-prereview-deep-budget-red.log` / `db041de62cdd4f283642e86f9090558fc092d32d`|4 tests / 5 failures including two source-mode subtests. Independent confirmation of remaining nested R6 paths.|
+|`b2-prereview-deep-budget-remediation.log` / `658db6f0de17d4a0f42c21043505b03506b83e6b`|20/20, 51.594s. Cause/manifest, current Mori and Memory synchronization, old reply capture, final reread; healthy sources gain no obligation and genuine withdrawal restrictions persist.|
+|`b2-prereview-expression-meter.log` / `c739c3d2c4e5a537149662653d5546abe7c602fa`|5/5, 8.458s. Same runtime as 658db6f, adds real Home/Formation expression-only Memory and exact ReplyExpressionPin traversal exhaustion positive/negative witness.|
+
+The limited reviewer initially closed R1–R5 but retained R6's bypass/classification
+paths; those were not silently marked resolved by the first 19/19 result. The
+subsequent specific R6 fixes and final expression test were inspected; no remaining
+blocker/high/medium finding was reported within the authorized scope. Full review
+and limited follow-up record is packaged as `full-scope-independent-review.md`.
+
+## Frozen complete backend and environment-limited supplement
+
+Final runtime/test checkpoint: `c739c3d2c4e5a537149662653d5546abe7c602fa`.
+The runtime is unchanged from `658db6f0de17d4a0f42c21043505b03506b83e6b`;
+c739 adds the real Formation expression-ancestor test. Subsequent final delivery
+changes are limited to this review and PROJECT_STATUS.md.
+
+- Command: existing supported Python `-B -m unittest discover -s tests -v`.
+- `final-backend-frozen.log`: **855 run / 845 pass / 9 loader ERROR / 1 skipped**,
+  3467.382s, exit1, UTC 2026-10-01T14:40:17.9056553Z–15:38:01.1658980Z.
+- Start/end SHA and clean worktree matched. This was the single required frozen
+  full run, not a final all-green result. No assertion failure was reported.
+- Nine unloaded modules: `test_recovery_offsite_{cli,contracts,discovery,handoff,
+  producer,reconciliation,supervisor,transport,transport_recovery}`.
+  Tracebacks identify missing `cryptography.hazmat`, `cryptography.exceptions`
+  or `b2sdk.v3` in that execution context. A same-interpreter, same-dependency-path
+  import succeeded in the existing normal context. No dependencies were installed,
+  replaced or repaired; no global Git/connection/auth configuration changed.
+- The skipped `test_formation_recovery.test_pinned_v9_encrypted_restore_then_explicit_forward_migration`
+  requires a hardcoded sibling `f2-1-memory-core` directory. That exact path is
+  absent beside this managed checkout; this does not establish v9 restore success
+  or global absence of an old checkout. The unrelated fixture was not changed.
+  The new Recall current-v11 and pinned-v10→v11 real age restore tests passed.
+- Only the nine previously unloaded modules are supplemented separately with
+  `run-offsite-supplement.ps1`, on the same c739 checkpoint. The original failed
+  full log is retained; the separate outcome below is not relabeled as one full
+  green run. The supplement uses temporary Homes and controlled external doubles,
+  not real B2, private data, USB/VM or D-1C.
+
+### Delivery boundary
+
+B1's original193 usability gate is now closed by the unchanged-budget positive
+queries and larger/partial controls; it is not closed merely by converting the
+old diagnostic into a negative control. B1/B2 local implementation and prereview
+are delivered for external final review, **NOT APPROVED**. No production eligibility,
+F2 completion, human-quality semantic retrieval or future Context/Attention claim.
+
+All code, SQL and tests remain at the final tested checkpoint. Cumulative patch,
+exact changed files, version deltas, raw red/green logs, independent prereview,
+input fingerprints and ZIP member hashes accompany the package. No real databases,
+provider stores, keys, .env, dependencies or private chat content are included.
+No push, PR, merge or F2-4/F3 work. Production durable Active BLOCKED; Stage2D
+INCOMPLETE; D-1C deferred to Move-in Gate.
+
+### Same-checkpoint unloaded-module supplement
+
+`final-backend-offsite-supplement.log`: **176/176**, 1729.143s, exit0,
+UTC 2026-10-01T15:45:07.0223608Z–16:13:57.9368227Z. Start/end SHA remained
+`c739c3d2c4e5a537149662653d5546abe7c602fa`, clean throughout.
+Only the nine unloaded modules were invoked. No dependency or repository change,
+no full-suite restart. This closes their separate execution evidence; it does
+not erase the failed full discovery or the unrelated v9 fixture skip.

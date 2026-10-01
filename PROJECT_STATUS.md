@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-09-30
-> 当前施工：F1 有限工程 COMPLETE；F2-1 COMPLETE；F2-2 已由 PR #41 合入固定 main `b9ffff6e6c89876972a83496ad53586b8168f788`，COMPLETE，R1 FIXED / CLOSED。F2-3 Recall / Active Search 在独立工位完成 B1/B2 本地实现，正在定向验证与整包预审，NOT APPROVED / 待外部终审；F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2-4/F3 未开始。
+> 最后更新：2026-10-02
+> 当前施工：F1 有限工程 COMPLETE；F2-1 COMPLETE；F2-2 已由 PR #41 合入固定 main `b9ffff6e6c89876972a83496ad53586b8168f788`，COMPLETE，R1 FIXED / CLOSED。F2-3 Recall / Active Search 的 B1/B2 本地实现、验证与整包预审已交回，NOT APPROVED / 待外部终审；F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2-4/F3 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-3。
 
 ## 现在在哪
+
+2026-10-02 F2-3 本地交回：原 193 条搜索门槛失败及局部预审历史保留；按限定续工授权修正有界多批搜索、完整 wire 与付费 resolver，在原预算不变下完成真实 Home/非聊天受控入口、Memory/Evidence/正式回复三类来源、0018/v11 与恢复。一次整包只读预审的六项 P2 已经真实红测、窄修及同一代理限定复核关闭。最后 runtime 修补 `658db6f0de17d4a0f42c21043505b03506b83e6b` 定向 20/20；测试补强后的冻结提交 `c739c3d2c4e5a537149662653d5546abe7c602fa` 定向 5/5，完整后端 **855 run / 845 pass / 9 loader import ERROR / 1 skipped**（3467.382 秒），不是全绿。九个 offsite 模块在全量执行上下文无法加载既有 cryptography/b2sdk 子模块；同一 SHA、解释器和依赖路径在现有普通受支持上下文仅补该九模块 **176/176**（1729.143 秒）。未安装或更换依赖、未重跑全量，不合成一次全绿。跳过的是旧 Formation v9 恢复夹具的硬编码相邻工位路径不存在，未改夹具掩盖；本包 current-v11 与 pinned-v10→v11 真实加密恢复已通过。两轮起止 SHA/clean 均一致，其后只更新本文件和唯一审查记录。累计 patch、原始红绿日志、预审/限定复核及逐版本差异随审查包交回；无 push/PR/merge/生产启用，仍 NOT APPROVED。详细范围和限制见 [F2_3_RECALL_REVIEW.md](docs/whole-mind/F2_3_RECALL_REVIEW.md)。
 
 2026-09-30 F2-2 外部终审：原工位交回 HEAD `1307ffe2aaeaa8e66ce6e0feef35754bed9d55cc` 获准纯文档 PR 收尾；R1 FIXED / CLOSED，F2-2 APPROVED FOR PR CLOSEOUT、待合并，不代表 F2 整体完成或生产可用。R1 修补后证据仍只属于已测代码/测试 `111fa462ca94714acb5a6f20f36041c087c24998`：27/27 定向（含 3 个外部重复对照）及 148/148 相邻回归；R1 后未重跑完整后端。原 `0a9b6176984e8349c8203f1cb45616928179d1c9` 的 793 pass / 9 loader import errors 与同 SHA 单独 176/176 维持原归属，不能合成一次全绿。原 G3 阻点、预审 finding、R1 红测和夹具收敛失败均保留在下方历史与审查记录；本轮仅状态文档收尾，不修改代码或测试、不启用 production Active，PR 合并须 Mori 再授权。
 
