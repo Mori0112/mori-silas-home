@@ -229,6 +229,14 @@ def memory_candidate(view, accepted, query, request_id):
     with view.work.sql() if view.work is not None else nullcontext():
         manifest = DependencyRepository(view.connection).get(pin)
         CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
+    return render_memory_candidate(record,commit,manifest,query,request_id)
+
+
+def render_memory_candidate(record,commit,manifest,query,request_id):
+    """Pure encoding only. Calling this function does not authorize disclosure."""
+    from .recall import digest, signals, METHOD
+    signal=signals(query,record['id'],record['content'],record[query.time_field])
+    require(signal is not None,'Historical candidate does not match accepted query')
     # Bounded content is explicit; it never changes the canonical owner content.
     raw = record['content'].encode('utf-8')
     source = dict(kind='memory', id=record['id'], version=record['version'], contract=record['contract'])

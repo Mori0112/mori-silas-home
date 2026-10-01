@@ -77,6 +77,7 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_memory_versions').fetchone()[0],1)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM mind_subjective_commits').fetchone()[0],1)
         BudgetRepository(self.c).audit_recovery_state()
+        self.assertEqual(RecallRepository(self.c).audit_recovery_state(),(1,len(events)))
 
     async def test_zero_proposal_and_rejected_issuer_do_not_read_or_supply(self):
         received=[]
@@ -113,4 +114,5 @@ class RecallRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(phrase,item['body'][1])
             self.assertEqual(item['lineage'][0], 'expression-occurrence-only' if source=='accepted_silas_reply' else 'existing-evidence-root')
             self.assertEqual(counts(),before)
+            RecallRepository(self.c).audit_recovery_state()
             await asyncio.sleep(1.05)

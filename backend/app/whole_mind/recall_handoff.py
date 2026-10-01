@@ -10,6 +10,35 @@ from .scene import canonical, require
 from .recall import METHOD, RESULT, digest
 
 
+def context_metadata(request, page, number, source):
+    from .recall import SOURCES
+    return dict(scope=request['scope'],query=request['output']['query'],
+        accepted_at=request['accepted_at'],snapshot=request['snapshot'],method=METHOD,
+        request=request['id'],page=number,attempt=page['attempt'],
+        not_searched=[s for s in SOURCES if s!=source],
+        omissions=page['body']['metadata']['omitted'],continuation='new-authorized-same-chain-call')
+
+
+def resolver_wire(reference, selection, value, output_limit):
+    """Pure bounded encoder shared with independent historical readback."""
+    raw=canonical(value).encode()
+    require(len(raw)<=16384,'Resolver metadata exceeds supported bound')
+    start=selection['offset']
+    require(type(start) is int and 0<=start<len(raw) and
+            (start==0 or (raw[start]&0xC0)!=0x80),'Invalid resolver byte cursor')
+    chunk=raw[start:start+output_limit].decode('utf-8',errors='ignore')
+    while chunk:
+        end=start+len(chunk.encode())
+        result=dict(v='recall-resolver-v1',ref=reference,page=selection['page'],section=selection['section'],
+            candidate=selection['candidate'],range=[start,end],total=len(raw),digest=hashlib.sha256(raw).hexdigest(),
+            data=chunk,next=end if end<len(raw) else None)
+        encoded=canonical(result).encode()
+        if len(encoded)<=output_limit:
+            return encoded,dict(result_digest=hashlib.sha256(raw).hexdigest(),total=len(raw),range=[start,end])
+        chunk=chunk[:-1]
+    raise ValueError('Resolver cannot progress within output bound')
+
+
 def matching_slice(candidate, maximum=72):
     """UTF-8 range around the match, without modifying canonical source text."""
     text = candidate['content']

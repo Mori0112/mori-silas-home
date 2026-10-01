@@ -14,7 +14,7 @@ from .read_boundary import MAX_READ_LIFETIME_MS
 from .recall_repository import RecallRepository
 from .recall_scan import SearchWork, SearchLimits, scan_memory, final_memory_candidates
 from .recall_sources import MemoryReadView
-from .recall_handoff import make_handoff
+from .recall_handoff import make_handoff, context_metadata, resolver_wire
 
 
 class RecallAdapter(ControlledFixedAdapter):
@@ -170,6 +170,8 @@ class RecallDispatcher:
         attempt='recall:'+request['id']+':'+str(number)
         prior=[v for v in events if v['stage']=='supplied' and v['kind']=='search']
         after=prior[-1]['body']['next_cursor'] if prior else None
+        require(resolve is not None or not prior or after is not None,
+                'Recall range already ended; no implicit restart or free replay')
         kind='resolve' if resolve else 'search'
         body=dict(contract='recall-dispatch-v1',request=request['id'],scope=request['scope'],query=query.value(),
             attempt=attempt,kind=kind,after=after,resolve=resolve,configuration=p.configuration,
@@ -262,11 +264,7 @@ class RecallDispatcher:
         page=supplied[selection['page']]
         if selection['section']=='context':
             require(selection['candidate'] is None,'Context resolver has no candidate')
-            value=dict(scope=request['scope'],query=request['output']['query'],
-                accepted_at=request['accepted_at'],snapshot=request['snapshot'],method=recall.METHOD,
-                request=request['id'],page=selection['page'],attempt=page['attempt'],
-                not_searched=[s for s in recall.SOURCES if s!=query.source],
-                omissions=page['body']['metadata']['omitted'],continuation='new-authorized-same-chain-call')
+            value=context_metadata(request,page,selection['page'],query.source)
         else:
             n=selection['candidate']; items=page['body']['metadata']['candidates']
             require(type(n) is int and 0<=n<len(items),'Candidate was not supplied')
@@ -293,29 +291,11 @@ class RecallDispatcher:
                     value=found[0] if found else None
             if value is None:
                 # Caller commits owner denial, not a content read or rollback.
-                raw=canonical(dict(v='recall-resolver-v1',ref=request['id'],denied=reason)).encode()
-                return raw,dict(selection=selection,denied=reason,work=view.work.value())
-            require(value['source']==next(v for v in page['body']['qualified'] if v['source']['id']==item['source'][1])['source'],
-                    'Resolver exact candidate binding changed')
+                raw=canonical(dict(v='recall-resolver-v1',ref=request['id'],denied='owner_denied')).encode()
+                return raw,dict(selection=selection,denied='owner_denied',work=view.work.value())
             value=dict(value); value.pop('content')
-        raw=canonical(value).encode()
-        require(len(raw)<=16384,'Resolver metadata exceeds supported bound')
-        start=selection['offset']
-        require(start<len(raw) and (start==0 or (raw[start]&0xC0)!=0x80),'Invalid resolver byte cursor')
-        # Construct one bounded page, including JSON escaping. This is BEFORE
-        # supply, not clipping already-produced external consumption. Every
-        # excluded byte is addressed by an explicit metered continuation.
-        chunk=raw[start:start+output_limit].decode('utf-8',errors='ignore')
-        while chunk:
-            end=start+len(chunk.encode())
-            result=dict(v='recall-resolver-v1',ref=request['id'],page=selection['page'],section=selection['section'],
-                candidate=selection['candidate'],range=[start,end],total=len(raw),digest=hashlib.sha256(raw).hexdigest(),
-                data=chunk,next=end if end<len(raw) else None)
-            encoded=canonical(result).encode()
-            if len(encoded)<=output_limit:
-                break
-            chunk=chunk[:-1]
-        require(bool(chunk),'Resolver cannot progress within output bound')
-        require(len(encoded)<=output_limit,'Resolver output cannot fit before supply')
-        return encoded,dict(selection=selection,result_digest=hashlib.sha256(raw).hexdigest(),
-                            total=len(raw),range=[start,end],work=view.work.value())
+            original=next(v for v in page['body']['qualified'] if v['source']['id']==item['source'][1])
+            value['competing']=original['competing']
+            require(value==original,'Resolver exact candidate binding changed')
+        encoded,evidence=resolver_wire(request['id'],selection,value,output_limit)
+        return encoded,dict(selection=selection,**evidence,work=view.work.value())

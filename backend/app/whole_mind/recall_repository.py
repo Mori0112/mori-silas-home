@@ -162,6 +162,24 @@ class RecallRepository:
                         and item['lineage'][:3]==[record['commit'],commit['cause'],commit['cause_version']],
                         'Changed Recall source provenance')
                 text=record['content']
+            elif kind=='mori_evidence':
+                from .raw_evidence import RawEvidenceId
+                from .raw_evidence_repository import RawEvidenceRepository
+                record=RawEvidenceRepository(self.connection).get_by_id(RawEvidenceId.from_database(identity))
+                require(record.subject_id==subject and version<=record.current_head_version,'Foreign historical Recall Evidence')
+                from ..db.repositories import MessageRepository
+                row=MessageRepository(self.connection).get(record.source_ref.to_database())
+                require(row is not None and item['provenance']==[record.source_turn_id,row.id], 'Changed Evidence provenance')
+                text=row.original_content if row.status=='recalled' else row.content
+            elif kind=='accepted_silas_reply':
+                from ..db.reply_acceptance import read_completion, message_value, digest as acceptance_digest
+                acceptance,batch=read_completion(self.connection,item['provenance'][0])
+                row=next((r for r in batch if r['id']==identity),None)
+                require(row is not None and 1<=version<=row['version']
+                        and item['provenance'][1]==acceptance_digest(acceptance),'Changed historical Recall reply')
+                from .reply_source import _producer
+                _producer(self.connection,subject,acceptance)
+                text=message_value(row)['content']
             else:
                 raise ValueError('Recall historical source reader not installed')
             bounds,stored,sha,source_digest=item['body']
@@ -172,3 +190,187 @@ class RecallRepository:
             require(hashlib.sha256(raw).hexdigest()==sha,'Changed historical Recall slice')
             item['body'][1]=raw.decode('utf-8')
         return value
+
+    def historical_candidates(self, qualified, request):
+        """Rebuild metadata from canonical owners, without asserting current use."""
+        from .recall_sources import render_memory_candidate
+        from .dependency_repository import DependencyRepository
+        from .dependency import decode_pin, pin_value
+        from .source_lineage import EvidenceVersionPin
+        from .raw_evidence import RawEvidenceId
+        from .raw_evidence_repository import RawEvidenceRepository
+        from ..db.repositories import MessageRepository
+        from ..db.reply_acceptance import read_completion, message_value, digest as acceptance_digest
+        from .reply_source import _producer
+        subject=SubjectId.from_database(request['subject'])
+        query=recall.RecallQuery.parse(request['output']['query'])
+        values=[]
+        for item in qualified:
+            source=item['source']; identity=source['id']; version=source['version']
+            require(source['kind']==query.source,'Historical candidate changed source class')
+            if query.source=='memory':
+                from . import memory
+                pin=OwnerPin('memory',uuid.UUID(identity),version,memory.CONTRACT,subject)
+                repo=MemoryRepository(self.connection); record=repo.record(pin)
+                require(record is not None,'Missing qualified Recall Memory')
+                commit=repo.commit_for_scene(SceneId(uuid.UUID(record['scene'])))
+                require(commit is not None,'Missing qualified Memory producer')
+                value=render_memory_candidate(record,commit,DependencyRepository(self.connection).get(pin),query,request['id'])
+            else:
+                if query.source=='mori_evidence':
+                    evidence=RawEvidenceRepository(self.connection)
+                    record=evidence.get_by_id(RawEvidenceId.from_database(identity))
+                    pin=decode_pin(item['exact_pin']); actual=EvidenceVersionPin.of(record)
+                    require(type(pin) is EvidenceVersionPin and record.subject_id==subject
+                            and record.source_session_id==request['scope']['session']
+                            and pin.validity_version==version<=actual.validity_version
+                            and pin.lineage_version<=actual.lineage_version
+                            and (pin_value(pin)|dict(version=actual.validity_version,lineage=actual.lineage_version))==pin_value(actual),
+                            'Corrupt qualified Evidence pin')
+                    row=MessageRepository(self.connection).get(record.source_ref.to_database())
+                    require(row is not None,'Missing qualified Home source')
+                    text=row.original_content if row.status=='recalled' else row.content
+                    provenance=dict(turn=record.source_turn_id,message=row.id)
+                    support=dict(kind='existing-evidence-root',ref=identity)
+                    stamp=record.ingested_at_ms; exact_pin=pin_value(pin)
+                else:
+                    acceptance,batch=read_completion(self.connection,item['provenance']['turn'])
+                    row=next((r for r in batch if r['id']==identity),None)
+                    require(row is not None and row['session_id']==request['scope']['session']
+                            and type(version) is int and 1<=version<=row['version'],'Missing qualified reply/version')
+                    producer=_producer(self.connection,subject,acceptance)
+                    text=message_value(row)['content']
+                    provenance=dict(turn=row['turn_id'],message=identity,acceptance=acceptance_digest(acceptance))
+                    support=dict(kind='expression-occurrence-only',producer=producer['status'],scene=producer['scene'],
+                                 snapshot=producer['snapshot'],commit=producer['commit']['id'] if producer['commit'] else None)
+                    stamp=acceptance['completed_at_ms']; exact_pin=None
+                signal=recall.signals(query,identity,text,stamp if query.time_field=='accepted_at_ms' else None)
+                require(signal is not None,'Historical source does not match accepted query')
+                value=dict(id=digest([request['id'],query.source,identity,version]),source=source,
+                    provenance=provenance,support=support,exact_pin=exact_pin,signals=signal,content=text,
+                    content_digest=digest(text),method=recall.METHOD,eligibility=query.purpose,competing=[])
+            values.append(value)
+        values=recall.rank(values)
+        require([{k:v for k,v in item.items() if k!='content'} for item in values]==qualified,
+                'Qualified Recall metadata diverges from canonical owner history')
+        return values
+
+    def audit_request(self,identity):
+        """Finite independent readback. No live grant or spending is required."""
+        import hashlib
+        from .budget import UNIT
+        from .recall_scan import SearchLimits
+        value=self.read(identity)
+        require(value is not None,'Missing Recall audit request')
+        state=SceneRepository(self.connection).read(SceneId(uuid.UUID(value['scene'])))
+        events=self.events(identity)
+        starts={}; supplied=set(); pages=[]
+        for event in events:
+            body=event['body']; attempt=event['attempt']
+            if event['stage']=='started':
+                keys(body,'reservation input payload allowance at')
+                require(attempt not in starts and len(starts)<4 and
+                        attempt=='recall:'+identity+':'+str(len(starts)),'Recall attempt sequence mismatch')
+                require(body['allowance']==vars(SearchLimits()),'Unknown/changed Recall engineering allowance')
+                wire=canonical(body['input']).encode()
+                require(hashlib.sha256(wire).hexdigest()==body['payload'],'Recall measured input changed')
+                request=body['input']
+                keys(request,'contract request scope query attempt kind after resolve configuration capability output_limit unit scene')
+                require(request['contract']=='recall-dispatch-v1' and request['request']==identity
+                        and request['attempt']==attempt and request['kind']==event['kind']
+                        and request['query']==value['output']['query'] and request['capability']==recall.CAPABILITY
+                        and request['configuration']==state['configuration'] and request['unit']==UNIT,
+                        'Recall invocation changed accepted request')
+                from .recall_runtime import validate_scope
+                validate_scope(request['scope'],request['query'],state,value['chain'])
+                require(request['scope']['issued']<=body['at']<request['scope']['expires'],'Recall handoff outside issued lifetime')
+                reservation=BudgetRepository(self.connection).read(body['reservation'])
+                require(reservation is not None and reservation['id']==issued('reservation',[value['chain'],attempt])
+                        and reservation['subject']==value['subject'] and reservation['state'] in ('handed_off','unknown','settled')
+                        and reservation['binding']['payload']==body['payload'] and reservation['binding']['input']==len(wire)
+                        and reservation['binding']['output']==request['output_limit'],'Missing exact Recall handoff consumption')
+                credential=request['scene']
+                row=self.connection.execute("SELECT * FROM mind_scene_events WHERE scene_id=? "
+                    "AND json_extract(state_json,'$.attempt')=? AND json_extract(state_json,'$.fence')=? "
+                    "AND json_extract(state_json,'$.status')='running' LIMIT 1",
+                    (value['scene'],credential['attempt'],credential['fence'])).fetchone()
+                require(row is not None,'Recall handoff has no accepted live Scene credential')
+                starts[attempt]=(event,reservation)
+            elif event['stage']=='supplied':
+                require(attempt in starts and attempt not in supplied,'Orphan/duplicate Recall supply')
+                start,reservation=starts[attempt]
+                require(event['kind']==start['kind'] and body['reservation']==reservation['id']
+                        and reservation['state']=='settled' and reservation['usage']==[
+                            1,reservation['binding']['input'],body['output_bytes']], 'Recall supply/settlement mismatch')
+                require(body['output_bytes']<=reservation['binding']['output'],'Recall output exceeded declared ceiling')
+                require(type(body['work']) is dict and set(body['work'])=={'rows','bytes','vm','gates'}
+                        and all(type(body['work'][k]) is int and 0<=body['work'][k]<=getattr(SearchLimits(),k)+
+                                (100 if k=='vm' else 0) for k in body['work']), 'Recall work counters exceed accepted bound')
+                if event['kind']=='search':
+                    keys(body,'metadata checked denials unchecked qualified next_cursor work wire_digest output_bytes at reservation')
+                    require(type(body['checked']) is list and len(body['checked'])<=512
+                            and body['metadata']['scan'][0]==len(body['checked'])
+                            and body['metadata']['scan'][1]==digest(body['checked']), 'Incomplete Recall checked range')
+                    restored=self.historical_wire(body['metadata'],SubjectId.from_database(value['subject']))
+                    raw=canonical(restored).encode()
+                    require(len(raw)==body['output_bytes'] and hashlib.sha256(raw).hexdigest()==body['wire_digest'],
+                            'Recall historical wire cannot be reconstructed')
+                    require(restored['ref']==identity and restored['source']==value['output']['query']['source']
+                            and restored['use']==value['output']['query']['purpose'],'Changed historical Recall use')
+                    require(len(body['qualified'])<=8 and len(body['denials'])<=512,'Recall source evidence exceeds bound')
+                    candidates=self.historical_candidates(body['qualified'],value)
+                    from .recall_handoff import compact_candidate
+                    for item in restored['candidates']:
+                        require(any(compact_candidate(q)==item for q in candidates), 'Supplied source not in qualified set')
+                    require(restored['page']==len(pages) and restored['cursor']==body['next_cursor'],
+                            'Changed Recall page continuation')
+                    pages.append(event)
+                else:
+                    selection=body['selection']; keys(selection,'page section candidate offset')
+                    require(selection==start['body']['input']['resolve'] and type(selection['page']) is int
+                            and 0<=selection['page']<len(pages),'Resolver lacks previously supplied page')
+                    page=pages[selection['page']]
+                    from .recall_handoff import context_metadata, resolver_wire
+                    if body.get('denied'):
+                        keys(body,'selection denied work wire_digest output_bytes at reservation')
+                        require(body['denied']=='owner_denied' and selection['section']=='candidate','Unknown resolver denial')
+                        raw=canonical(dict(v='recall-resolver-v1',ref=identity,denied=body['denied'])).encode()
+                    else:
+                        keys(body,'selection result_digest total range work wire_digest output_bytes at reservation')
+                        if selection['section']=='context':
+                            require(selection['candidate'] is None,'Context cannot select a source')
+                            content=context_metadata(value,page,selection['page'],value['output']['query']['source'])
+                        else:
+                            require(selection['section']=='candidate' and type(selection['candidate']) is int,
+                                    'Unknown resolver selection')
+                            items=page['body']['metadata']['candidates']; n=selection['candidate']
+                            require(0<=n<len(items),'Resolver names an unsupplied candidate')
+                            content=next((q for q in page['body']['qualified'] if
+                                [q['source'][k] for k in ('kind','id','version')]==items[n]['source']),None)
+                            require(content is not None,'Missing exact resolver source')
+                        raw,proof=resolver_wire(identity,selection,content,reservation['binding']['output'])
+                        require(all(body[k]==v for k,v in proof.items()),'Resolver metadata/range changed')
+                    require(len(raw)==body['output_bytes'] and hashlib.sha256(raw).hexdigest()==body['wire_digest'],
+                            'Resolver wire cannot be reconstructed')
+                supplied.add(attempt)
+            else:
+                raise ValueError('Unsupported Recall terminal event')
+        if state['status']=='completed':
+            require(value['output']['query'] is None or any(e['stage']=='supplied' and e['kind']=='search' for e in events),
+                    'Completed Recall Scene lacks supplied page')
+            if state['home_turn']:
+                from ..db.reply_acceptance import read_completion, message_value
+                from ..turn_service import _normalize_provider_output
+                _,rows=read_completion(self.connection,state['home_turn'])
+                actual=[dict(role=r['role'],type=r['type'],content=message_value(r)['content'],metadata=message_value(r)['metadata']) for r in rows]
+                expected=[dict(role='silas',type=m.type,content=m.content,metadata=m.metadata)
+                          for m in _normalize_provider_output(value['output']['reply'])]
+                require(actual==expected,'Recall ordinary reply does not match accepted output')
+        return value,events
+
+    def audit_recovery_state(self):
+        requests=events=0
+        for row in self.connection.execute('SELECT id FROM mind_recall_requests ORDER BY id'):
+            _,history=self.audit_request(row[0]); requests+=1; events+=len(history)
+        require(events==self.connection.execute('SELECT COUNT(*) FROM mind_recall_events').fetchone()[0], 'Orphan Recall event')
+        return requests,events
