@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-09-30
-> 当前施工：F1 有限工程 COMPLETE；F2-1 Memory Core 已由 PR #40 合入固定 main `b0515019ef35b39a75c2bb951e852107f942a39e`。F2-2 实现终审通过，APPROVED FOR PR CLOSEOUT、等待合并（尚非 COMPLETE）；F2-2-R1 FIXED / CLOSED。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；后续包未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1 COMPLETE；F2-2 已由 PR #41 合入固定 main `b9ffff6e6c89876972a83496ad53586b8168f788`，COMPLETE，R1 FIXED / CLOSED。F2-3 Recall / Active Search 在独立工位完成 B1/B2 本地实现，正在定向验证与整包预审，NOT APPROVED / 待外部终审；F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2-4/F3 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,7 +9,7 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-2。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-3。
 
 ## 现在在哪
 
@@ -81,7 +81,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前停止点：F2-2 实现终审通过，APPROVED FOR PR CLOSEOUT；只允许推送现有分支并创建指向 main 的 PR，合并须 Mori 再授权。不启用生产、不开始后续包。下面保留既有阶段顺序说明；其旧“尚未开始 / 待合并”字样不覆盖上方已核实状态。
+当前边界：F2-3 本地 B1/B2 验证与预审，最终交回 NOT APPROVED；不 push/PR/merge、不启用生产、不开始 F2-4/F3。下方旧阶段说明及上方历次交回记录保留原版本归属，其旧“尚未开始 / 待合并”不覆盖现行已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
