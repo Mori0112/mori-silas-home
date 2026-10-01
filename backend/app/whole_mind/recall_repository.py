@@ -238,10 +238,13 @@ class RecallRepository:
                     require(row is not None and row['session_id']==request['scope']['session']
                             and type(version) is int and 1<=version<=row['version'],'Missing qualified reply/version')
                     producer=_producer(self.connection,subject,acceptance)
+                    from .recall_chat_sources import reply_version_witness
+                    witness=reply_version_witness(self.connection,subject,row,version,item['support'].get('version_witness'))
                     text=message_value(row)['content']
                     provenance=dict(turn=row['turn_id'],message=identity,acceptance=acceptance_digest(acceptance))
                     support=dict(kind='expression-occurrence-only',producer=producer['status'],scene=producer['scene'],
-                                 snapshot=producer['snapshot'],commit=producer['commit']['id'] if producer['commit'] else None)
+                                 snapshot=producer['snapshot'],commit=producer['commit']['id'] if producer['commit'] else None,
+                                 version_witness=witness)
                     stamp=acceptance['completed_at_ms']; exact_pin=None
                 signal=recall.signals(query,identity,text,stamp if query.time_field=='accepted_at_ms' else None)
                 require(signal is not None,'Historical source does not match accepted query')
@@ -282,6 +285,13 @@ class RecallRepository:
                         'Recall invocation changed accepted request')
                 from .recall_runtime import validate_scope
                 validate_scope(request['scope'],request['query'],state,value['chain'])
+                require({k:v for k,v in request['scope'].items() if k not in ('issued','expires')}==
+                        {k:v for k,v in value['scope'].items() if k not in ('issued','expires')},
+                        'Historical Recall scope expanded')
+                require(request['after']==(pages[-1]['body']['next_cursor'] if pages else None),
+                        'Recall continuation does not follow accepted page')
+                require(event['kind']!='search' or not pages or request['after'] is not None,
+                        'Recall restarted an exhausted range')
                 require(request['scope']['issued']<=body['at']<request['scope']['expires'],'Recall handoff outside issued lifetime')
                 reservation=BudgetRepository(self.connection).read(body['reservation'])
                 require(reservation is not None and reservation['id']==issued('reservation',[value['chain'],attempt])
@@ -319,9 +329,23 @@ class RecallRepository:
                             and restored['use']==value['output']['query']['purpose'],'Changed historical Recall use')
                     require(len(body['qualified'])<=8 and len(body['denials'])<=512,'Recall source evidence exceeds bound')
                     candidates=self.historical_candidates(body['qualified'],value)
-                    from .recall_handoff import compact_candidate
-                    for item in restored['candidates']:
-                        require(any(compact_candidate(q)==item for q in candidates), 'Supplied source not in qualified set')
+                    from .recall_handoff import make_handoff
+                    keys(restored,'v ref page use method source candidates ambiguity omitted scan cursor partial failures')
+                    require(type(restored['scan']) is list and len(restored['scan'])==4
+                            and restored['scan'][2] in ('range_end','row_limit','byte_limit','source_time_unknown')
+                            and type(body['unchecked']) is int and body['unchecked']>=0,
+                            'Unknown Recall scan/result shape')
+                    reason=restored['scan'][2]
+                    query=recall.RecallQuery.parse(value['output']['query'])
+                    require(reason!='source_time_unknown' or (query.source!='memory' and
+                        query.time_field=='occurred_at_ms' and (query.start is not None or query.end is not None)
+                        and not body['checked'] and not candidates and body['next_cursor'] is None),
+                        'Invalid unknown-time result')
+                    expected=make_handoff(identity,len(pages),query,
+                        dict(cursor=body['next_cursor'],exhausted=reason=='range_end',
+                             checked=body['checked'],reason=reason),candidates,body['denials'],body['unchecked'],
+                        output_limit=reservation['binding']['output'])
+                    require(expected==raw,'Recall wire differs from independently derived closed handoff')
                     require(restored['page']==len(pages) and restored['cursor']==body['next_cursor'],
                             'Changed Recall page continuation')
                     pages.append(event)

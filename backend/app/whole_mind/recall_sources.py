@@ -36,7 +36,9 @@ class MemoryReadView:
         require(enabled is True and type(subject) is SubjectId
                 and subject == CANONICAL_SILAS_SUBJECT_ID and callable(authorize), 'Memory read view disabled/foreign')
         self.connection, self.subject, self.authorize, self.enabled = connection, subject, authorize, enabled
-        self.repository = MemoryRepository(connection)
+        from .recall_scan import SearchReadConnection
+        self.read_connection = SearchReadConnection(work) if work is not None else connection
+        self.repository = MemoryRepository(self.read_connection)
         self.work = work
         require(work is None or work.connection is connection, 'Foreign search work counter')
         self.operation = uuid.uuid4()
@@ -54,6 +56,13 @@ class MemoryReadView:
                 and self.authorize(pin, purpose) is True)
 
     def read(self, pin, purpose):
+        from .recall_scan import SearchByteLimit
+        try:
+            return self._read(pin,purpose)
+        except SearchByteLimit:
+            return None,'recall_byte_limit'
+
+    def _read(self, pin, purpose):
         self.result = None
         require(type(pin) is OwnerPin and pin.owner == 'memory' and self.permitted(pin, purpose),
                 'Memory read not issued')
@@ -72,7 +81,7 @@ class MemoryReadView:
                     return None, decision.reason
             else:
                 require(purpose == 'historical_only', 'Unknown Memory read purpose')
-                if not historical_disclosure(self.connection,pin,self.subject):
+                if not historical_disclosure(self.read_connection,pin,self.subject):
                     return None,'historical_source_disclosure_denied'
         self.result = MemoryRead(canonical(record), canonical(self.saved), purpose)
         return self.result, 'eligible' if purpose == 'current_use' else 'historical_only'
@@ -82,7 +91,7 @@ class MemoryReadView:
                 'Foreign expression validation')
         if not self.permitted(self.target, 'current_use'):
             return False
-        value, source = ReplySourceRepository(connection).read(str(pin.identity), self.subject)
+        value, source = ReplySourceRepository(self.read_connection).read(str(pin.identity), self.subject)
         ReplySourceReader._lifecycle(source, 'semantic-reuse' if pin.use == 'semantic-reuse' else 'historical-expression')
         return True
 
@@ -203,7 +212,7 @@ class _MaterialReadOwner:
         v = self.view
         require(connection is v.connection and pin.subject == v.subject and v.target is not None
                 and v.permitted(v.target, 'current_use'), 'Unissued material ancestor validation')
-        value = FormationMaterialRepository(connection).read(pin)
+        value = FormationMaterialRepository(v.read_connection).read(pin)
         return OwnerHeader(pin, value['manifest'], True) if value else None
 
 

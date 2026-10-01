@@ -65,6 +65,9 @@ def matching_slice(candidate, maximum=72):
     # may exceed the slice; its full matching range stays in the resolver signal.
     start = len(text[:max(0, char_start-8)].encode('utf-8'))
     raw = text.encode('utf-8')
+    hit = len(text[:char_start].encode('utf-8'))
+    if hit-start+len(text[char_start:char_start+1].encode('utf-8')) > maximum:
+        start = hit
     fragment = raw[start:start+maximum].decode('utf-8', errors='ignore')
     end = start+len(fragment.encode('utf-8'))
     return dict(range=[start,end], text=fragment,
@@ -108,16 +111,22 @@ def make_handoff(request_ref, page, query, scan, candidates, denials, unchecked,
         # Detailed owner reasons live in the page reference. The wire uses a
         # closed code so a normal long denial cannot overflow metadata and
         # rollback restrictions in the surrounding accepting transaction.
-        failures=['owner_denied'] if denials else [])
+        failures=(['owner_denied'] if denials else [])+
+                 (['source_time_unknown'] if scan['reason']=='source_time_unknown' else []))
     # Work/authority/config/lifetime/query/actual-attempt identities are in the
     # exact request and page ref, not duplicated on each candidate. Missing ref
     # or reader is an error, not permission to expand or silently ignore fields.
     require(len(canonical(envelope).encode('utf-8')) <= output_limit, 'Recall metadata cannot fit')
     for candidate in candidates:
-        item = compact_candidate(candidate)
-        envelope['candidates'].append(item)
+        envelope['candidates'].append(None)
         envelope['omitted'][0] -= 1
-        if len(canonical(envelope).encode('utf-8')) > output_limit:
+        # Measure the final escaped JSON, not just the raw source bytes. Keep a
+        # useful hit even when control characters expand sixfold on the wire.
+        for size in (72,64,48,32,24,16,8,4):
+            envelope['candidates'][-1] = compact_candidate(candidate,slice_bytes=size)
+            if len(canonical(envelope).encode('utf-8')) <= output_limit:
+                break
+        else:
             envelope['candidates'].pop()
             envelope['omitted'][0] += 1
             break

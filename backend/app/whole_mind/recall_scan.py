@@ -10,6 +10,42 @@ import sqlite3
 from .recall import RecallQuery, digest, signals, rank
 from .scene import require
 from . import memory
+from .dependency_gate import _OperationRefused
+
+
+class SearchByteLimit(_OperationRefused):
+    """Finite read work refusal, never a permanent source restriction."""
+
+
+class SearchReadConnection:
+    """Recall-local owner adapter; underlying SQLite policy is unchanged.
+
+    Before exposing source/owner payload columns to a reader, sum their stored
+    UTF-8 sizes on the SAME read/acceptance snapshot. This includes repeated
+    reads, recursive owner calls, complete Home batches and final/resolver reads.
+    Counters measure payload bytes, not database pages, tokens or provider cost.
+    Header-only SQL is covered by the separate cumulative VM bound.
+    """
+    PAYLOADS=frozenset(('data_json','state_json','snapshot_json','content','original_content',
+                        'metadata_json','request_json','response_json','manifest_json'))
+
+    def __init__(self,work): self.work=work
+
+    def __getattr__(self,name): return getattr(self.work.connection,name)
+
+    def execute(self,sql,parameters=()):
+        c=self.work.connection
+        cursor=c.execute(sql,parameters)
+        names=[d[0] for d in cursor.description or () if d[0] in self.PAYLOADS]
+        if names:
+            require(c.in_transaction,'Metered source read requires fixed snapshot')
+            expression='+'.join('coalesce(length(CAST("'+name+'" AS BLOB)),0)' for name in set(names))
+            size=c.execute('SELECT coalesce(sum('+expression+'),0) FROM ('+sql.rstrip().rstrip(';')+')',parameters).fetchone()[0]
+            if self.work.bytes+size>self.work.limits.bytes:
+                cursor.close()
+                raise SearchByteLimit('recall_byte_limit')
+            self.work.bytes+=size
+        return cursor
 
 
 @dataclass(frozen=True)
@@ -109,7 +145,8 @@ Pagination is a changed/partial live scan, not a fictional global snapshot.
                     reason = 'byte_limit'
                     break
                 rows = view.repository.recall_rows(view.subject, query, cursor, count)
-                work.bytes += sum(len(r['data_json'].encode('utf-8')) for r in rows)
+                # The Recall-local owner connection has already charged these
+                # exact rows before exposing bodies. Do not charge them twice.
                 work.rows += len(rows)
                 for row in rows:
                     record = view.repository.value(row)

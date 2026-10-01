@@ -10,7 +10,7 @@ from .recall import signals, METHOD, rank
 from .source_lineage import EvidenceUse, EvidenceUsePurpose, EvidenceVersionPin
 from .raw_evidence import RawEvidenceId
 from .raw_evidence_repository import RawEvidenceRepository
-from .reply_source import _producer
+from .reply_source import _producer, ReplySourceRepository, ReplyReference
 from .dependency import pin_value
 
 
@@ -18,6 +18,27 @@ from .dependency import pin_value
 class ChatMatch:
     reference: str
     source_digest: str
+
+
+def reply_version_witness(connection,subject,row,version,witness=None):
+    """Exact initial acceptance, observed current version, or existing capture.
+
+    The immutable Recall acceptance may retain its actual observed version;
+    numeric membership between 1 and today's version is never a witness.
+    """
+    require(type(version) is int and 1<=version<=row['version'],'Invalid reply version')
+    if witness is None:
+        if version==1: return dict(basis='home-initial',observed=1)
+        if version==row['version']: return dict(basis='recall-observed',observed=version)
+        ReplySourceRepository(connection).reference(subject,ReplyReference(row['turn_id'],row['id'],version))
+        return dict(basis='existing-capture',observed=version)
+    require(type(witness) is dict and set(witness)=={'basis','observed'}
+            and type(witness['observed']) is int and witness['observed']==version,'Invalid reply version witness')
+    if witness['basis']=='home-initial': require(version==1,'Not initial Home acceptance')
+    elif witness['basis']=='existing-capture':
+        ReplySourceRepository(connection).reference(subject,ReplyReference(row['turn_id'],row['id'],version))
+    else: require(witness['basis']=='recall-observed','Unknown reply version witness')
+    return witness
 
 
 class ChatReadView:
@@ -28,7 +49,9 @@ class ChatReadView:
                 'Recall chat source scope not issued')
         self.connection,self.subject,self.session,self.query=connection,subject,session,query
         self.guard,self.work=guard,work
-        self.home=MessageRepository(connection)
+        from .recall_scan import SearchReadConnection
+        self.reader=SearchReadConnection(work)
+        self.home=MessageRepository(self.reader)
 
     @staticmethod
     def lifecycle(row,purpose):
@@ -36,10 +59,17 @@ class ChatReadView:
                 (row['deleted_at_ms'] is None or (purpose=='historical_only' and row['delete_reason']=='regenerated')))
 
     def read(self,identity,*,current=False):
+        from .recall_scan import SearchByteLimit
+        try:
+            return self._read(identity,current=current)
+        except SearchByteLimit:
+            return None,'recall_byte_limit'
+
+    def _read(self,identity,*,current=False):
         require(self.guard() is True,'Recall source authority lost')
         q=self.query
         if q.source=='mori_evidence':
-            record=RawEvidenceRepository(self.connection).get_by_id(RawEvidenceId.from_database(identity))
+            record=RawEvidenceRepository(self.reader).get_by_id(RawEvidenceId.from_database(identity))
             require(record.subject_id==self.subject and record.source_session_id==self.session,'Foreign Recall Evidence')
             message_id=record.source_ref.to_database()
         else:
@@ -74,10 +104,15 @@ class ChatReadView:
         else:
             if self.connection.execute('SELECT 1 FROM home_reply_acceptances WHERE turn_id=?',(row['turn_id'],)).fetchone() is None:
                 return None,'accepted_reply_witness_missing'
-            acceptance,batch=read_completion(self.connection,row['turn_id'])
+            acceptance,batch=read_completion(self.reader,row['turn_id'])
             source=next((r for r in batch if r['id']==identity),None)
             require(source is not None and source['version']==row['version'],'Changed accepted Recall reply')
-            producer=_producer(self.connection,self.subject,acceptance)
+            producer=_producer(self.reader,self.subject,acceptance)
+            selected=q.exact_version if old_expression else source['version']
+            try:
+                witness=reply_version_witness(self.reader,self.subject,source,selected)
+            except ValueError:
+                return None,'source_version_unavailable'
             # Existing producer lineage is a reference, never a newly admitted
             # independent root. This view has expression authority only.
             value=dict(kind=q.source,id=identity,version=q.exact_version if old_expression else source['version'],accepted_version=1,
@@ -85,7 +120,7 @@ class ChatReadView:
                 provenance=dict(turn=source['turn_id'],message=identity,acceptance=acceptance_digest(acceptance)),
                 support=dict(kind='expression-occurrence-only',producer=producer['status'],
                              scene=producer['scene'],snapshot=producer['snapshot'],
-                             commit=producer['commit']['id'] if producer['commit'] else None),
+                             commit=producer['commit']['id'] if producer['commit'] else None,version_witness=witness),
                 accepted_at=acceptance['completed_at_ms'])
         require(q.exact_version is None or value['version']==q.exact_version,'Source exact version changed')
         return value,'eligible' if q.purpose=='current_use' else 'historical_only'
@@ -93,6 +128,8 @@ class ChatReadView:
     def scan(self,after=None):
         require(self.guard() is True and not self.connection.in_transaction,'Unissued Recall scan')
         w=self.work; matches=[]; checked=[]; rejected=[]; cursor=after; exhausted=False; reason='row_limit'
+        if self.query.time_field=='occurred_at_ms' and (self.query.start is not None or self.query.end is not None):
+            return dict(matches=[],checked=[],rejected=[],cursor=None,exhausted=False,reason='source_time_unknown')
         with w.snapshot(), w.sql():
             while w.rows<w.limits.rows:
                 require(self.guard() is True,'Recall scan authority lost')
@@ -101,7 +138,7 @@ class ChatReadView:
                 for row in headers:
                     # One maximum Home body allowance before fetching content.
                     # Limits are finite across batches, not per result matches.
-                    if w.bytes+131072>w.limits.bytes:
+                    if w.bytes+458752>w.limits.bytes:
                         return dict(matches=matches,checked=checked,rejected=rejected,cursor=cursor,
                                     exhausted=False,reason='byte_limit')
                     w.rows+=1
@@ -110,8 +147,10 @@ class ChatReadView:
                         rejected.append(dict(id=row['source_id'],version=row['source_version'],reason=denial))
                         checked.append([row['source_id'],row['source_version'],None])
                     else:
-                        raw=canonical(value).encode(); require(len(raw)<=131072,'Home source exceeds supported Recall shape')
-                        w.bytes+=len(raw)
+                        # Home permits 65536 characters, not 65536 UTF-8 bytes.
+                        # Sixfold JSON escaping plus bounded provenance fits this
+                        # source shape; the cumulative 8MiB allowance is unchanged.
+                        raw=canonical(value).encode(); require(len(raw)<=458752,'Home source exceeds supported Recall shape')
                         checked.append([value['id'],value['version'],digest(value)])
                         stamp=value['accepted_at'] if self.query.time_field=='accepted_at_ms' else None
                         if signals(self.query,value['id'],value['content'],stamp) is not None:
