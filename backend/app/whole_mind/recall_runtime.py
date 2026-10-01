@@ -191,6 +191,7 @@ class RecallDispatcher:
         require(p.configuration==request['scope']['configuration'] and len(wire)<=p.request_limit
                 and p.output_limit>=512,'Recall final dispatch cannot fit approved bounds')
         r=None
+        e.composition.phase_hook('recall_before_handoff')
         with immediate_transaction(self.connection):
             if e.accepting('recall_handoff') and current(kind):
                 require(self.repository.events(request['id'])==events,'Competing Recall page accepted')
