@@ -32,8 +32,8 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         result = initialize_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17))
-        self.assertEqual(result.current_version, 17)
+        self.assertEqual(result.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18))
+        self.assertEqual(result.current_version, 18)
 
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
@@ -176,7 +176,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         first = initialize_database(self.database_path)
         second = initialize_database(self.database_path)
 
-        self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17))
+        self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18))
         self.assertEqual(second.applied_versions, ())
 
         connection = connect_database(self.database_path)
@@ -224,7 +224,7 @@ class DatabaseMigrationTests(unittest.TestCase):
 
         result = upgrade_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17))
+        self.assertEqual(result.applied_versions, (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18))
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         self.assertEqual(
@@ -512,7 +512,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(lambda _: run_upgrade(), range(2)))
 
-        self.assertEqual(sorted(results), [(), (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)])
+        self.assertEqual(sorted(results), [(), (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)])
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         self.assertEqual(

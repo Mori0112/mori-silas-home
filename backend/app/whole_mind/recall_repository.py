@@ -307,7 +307,8 @@ class RecallRepository:
                         and all(type(body['work'][k]) is int and 0<=body['work'][k]<=getattr(SearchLimits(),k)+
                                 (100 if k=='vm' else 0) for k in body['work']), 'Recall work counters exceed accepted bound')
                 if event['kind']=='search':
-                    keys(body,'metadata checked denials unchecked qualified next_cursor work wire_digest output_bytes at reservation')
+                    keys(body,'metadata grant checked denials unchecked qualified next_cursor work wire_digest output_bytes at reservation')
+                    require(body['grant']==start['body']['input']['scope'],'Supplied page changed invocation grant')
                     require(type(body['checked']) is list and len(body['checked'])<=512
                             and body['metadata']['scan'][0]==len(body['checked'])
                             and body['metadata']['scan'][1]==digest(body['checked']), 'Incomplete Recall checked range')

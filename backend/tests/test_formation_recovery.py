@@ -56,7 +56,7 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(read_restore_boundary(target))
         with closing(connect_existing_database(target)) as c:
             self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM mind_subjective_commits')],before)
-            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],17)
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],18)
         _,revision=create_clean_test_checkout(root)
         self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
 

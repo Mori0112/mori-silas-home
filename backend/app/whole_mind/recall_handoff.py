@@ -12,7 +12,7 @@ from .recall import METHOD, RESULT, digest
 
 def context_metadata(request, page, number, source):
     from .recall import SOURCES
-    return dict(scope=request['scope'],query=request['output']['query'],
+    return dict(scope=page['body']['grant'],query=request['output']['query'],
         accepted_at=request['accepted_at'],snapshot=request['snapshot'],method=METHOD,
         request=request['id'],page=number,attempt=page['attempt'],
         not_searched=[s for s in SOURCES if s!=source],
@@ -87,8 +87,9 @@ def make_handoff(request_ref, page, query, scan, candidates, denials, unchecked,
     envelope = dict(v=RESULT, ref=request_ref, page=page, use=query.purpose,
         method=METHOD, source=query.source, candidates=[], ambiguity='unresolved' if len(candidates)>1 else 'not_assessed',
         omitted=[len(candidates), len(denials), unchecked],
-        scan=[len(scan['checked']),digest(scan['checked']),scan['reason'],'live-range'],
-        cursor=cursor, partial=not scan['exhausted'] or bool(denials or unchecked),
+        scan=[len(scan['checked']),digest(scan['checked']),scan['reason'],
+              'live-range-continuation' if page else 'single-read-snapshot'],
+        cursor=cursor, partial=page>0 or not scan['exhausted'] or bool(denials or unchecked),
         # Detailed owner reasons live in the page reference. The wire uses a
         # closed code so a normal long denial cannot overflow metadata and
         # rollback restrictions in the surrounding accepting transaction.

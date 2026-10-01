@@ -51,6 +51,11 @@ class ChatReadView:
                 and row['role']==('mori' if q.source=='mori_evidence' else 'silas'),'Foreign Recall Home reference')
         if not self.lifecycle(row,q.purpose):
             return None,'source_disclosure_denied'
+        actual_version=record.current_head_version if q.source=='mori_evidence' else row['version']
+        old_expression=(q.source=='accepted_silas_reply' and q.purpose=='historical_only'
+                        and q.exact_version is not None and 1<=q.exact_version<=actual_version)
+        if q.exact_version is not None and q.exact_version!=actual_version and not old_expression:
+            return None,'source_version_unavailable'
         if q.source=='mori_evidence':
             before=EvidenceVersionPin.of(record)
             if current and q.purpose=='current_use':
@@ -75,7 +80,7 @@ class ChatReadView:
             producer=_producer(self.connection,self.subject,acceptance)
             # Existing producer lineage is a reference, never a newly admitted
             # independent root. This view has expression authority only.
-            value=dict(kind=q.source,id=identity,version=source['version'],accepted_version=1,
+            value=dict(kind=q.source,id=identity,version=q.exact_version if old_expression else source['version'],accepted_version=1,
                 content=message_value(source)['content'],
                 provenance=dict(turn=source['turn_id'],message=identity,acceptance=acceptance_digest(acceptance)),
                 support=dict(kind='expression-occurrence-only',producer=producer['status'],
@@ -88,7 +93,7 @@ class ChatReadView:
     def scan(self,after=None):
         require(self.guard() is True and not self.connection.in_transaction,'Unissued Recall scan')
         w=self.work; matches=[]; checked=[]; rejected=[]; cursor=after; exhausted=False; reason='row_limit'
-        with w.sql():
+        with w.snapshot(), w.sql():
             while w.rows<w.limits.rows:
                 require(self.guard() is True,'Recall scan authority lost')
                 count=min(w.limits.batch,w.limits.rows-w.rows)

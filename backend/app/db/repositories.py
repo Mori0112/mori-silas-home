@@ -1000,8 +1000,8 @@ class MessageRepository:
             identity,version,stamp='m.id','m.version','t.completed_at_ms'
         if query.exact is not None:
             where.append(identity+'=?'); parameters.append(query.exact)
-        if query.exact_version is not None:
-            where.append(version+'=?'); parameters.append(query.exact_version)
+        # A known but stale exact reference must be denied by its owner, not
+        # silently filtered into a false "not found" result.
         if query.start is not None or query.end is not None:
             # Chat acceptance time is known, but event time claimed INSIDE the
             # text is not. Never relabel acceptance as that unknown event time.

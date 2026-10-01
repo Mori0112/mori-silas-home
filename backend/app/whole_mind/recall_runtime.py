@@ -231,7 +231,7 @@ class RecallDispatcher:
                             if query.source=='memory' else view.candidates(scan,request['id']))
                         encoded=make_handoff(request['id'],len(prior),query,scan,candidates,denials,unchecked,
                                              output_limit=p.output_limit)
-                        evidence=dict(metadata=self.repository.evidence_wire(decode(encoded.decode(),10000)),
+                        evidence=dict(metadata=self.repository.evidence_wire(decode(encoded.decode(),10000)),grant=scope,
                             checked=scan['checked'],denials=denials,unchecked=unchecked,
                             qualified=[{k:v for k,v in item.items() if k!='content'} for item in candidates],
                             next_cursor=list(scan['cursor']) if not scan['exhausted'] and scan['cursor'] else None,

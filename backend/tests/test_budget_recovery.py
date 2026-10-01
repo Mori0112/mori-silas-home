@@ -31,7 +31,7 @@ class BudgetRecoveryTests(unittest.TestCase):
             if int(source.name[:4]) <= 11:
                 shutil.copy2(source, old / source.name)
         self.assertEqual(initialize_database(self.path, migrations_dir=old).current_version,11)
-        self.assertEqual(upgrade_database(self.path).applied_versions,(12,13, 14, 15, 16, 17))
+        self.assertEqual(upgrade_database(self.path).applied_versions,(12,13, 14, 15, 16, 17, 18))
         self.assertEqual(upgrade_database(self.path).applied_versions,())
         source=MIGRATIONS_DIR / "0012_budget_runtime.sql"
         self.assertNotIn(b"\r",source.read_bytes())

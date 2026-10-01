@@ -62,6 +62,17 @@ unknown attempts. These local counters cannot replenish that durable allowance.
     def value(self):
         return dict(rows=self.rows, bytes=self.bytes, vm=self.vm, gates=self.gates)
 
+    @contextmanager
+    def snapshot(self):
+        """One finite read snapshot, never a long writer lock or reuse grant."""
+        require(not self.connection.in_transaction,'Search snapshot cannot nest a writer')
+        self.connection.execute('BEGIN')
+        try:
+            yield
+        finally:
+            if self.connection.in_transaction:
+                self.connection.rollback()
+
 
 @dataclass(frozen=True)
 class ScannedMemory:
@@ -89,7 +100,7 @@ Pagination is a changed/partial live scan, not a fictional global snapshot.
     # Reserve final owner checks within the same cumulative VM allowance. An
     # interrupted read is never called a complete page and never advances cursor.
     try:
-        with work.sql():
+        with work.snapshot(), work.sql():
             while work.rows < work.limits.rows:
                 require(authorize_scan(query) is True, 'Search range revoked')
                 count = min(work.limits.batch, work.limits.rows-work.rows,

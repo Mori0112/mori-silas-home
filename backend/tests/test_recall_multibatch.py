@@ -146,7 +146,9 @@ class RecallMultiBatchTests(unittest.IsolatedAsyncioTestCase):
         first,last=probe.pages
         self.assertTrue(first['wire']['partial'])
         self.assertEqual(first['work']['rows'],128)
-        self.assertFalse(last['wire']['partial'])
+        self.assertTrue(last['wire']['partial'])  # Different read snapshots, not a global completeness claim.
+        self.assertEqual(last['wire']['scan'][3],'live-range-continuation')
+        self.assertTrue(last['scan']['exhausted'])
         self.assertEqual(last['work']['rows'],65)
         self.assertNotEqual(first['scan']['cursor'],last['scan']['cursor'])
         self.assertFalse(last['wire']['candidates'])
