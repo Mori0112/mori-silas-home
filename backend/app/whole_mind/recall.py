@@ -13,9 +13,6 @@ ACCEPTANCE = 'recall-acceptance-v1'
 SOURCES = ('memory', 'mori_evidence', 'accepted_silas_reply')
 DEEPEN = ('original_words', 'evidence_check', 'finer_time_context',
           'memory_insufficient', 'inspect_basis')
-PAGE_SIZE = 64
-MAX_PAGES = 32
-MAX_CANDIDATES = 16
 
 
 def validate_output(value):

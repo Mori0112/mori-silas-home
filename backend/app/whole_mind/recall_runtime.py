@@ -132,7 +132,14 @@ def deliver(e,result):
     wire=dispatcher.run(result)
     consumer=e.composition.recall.handoff
     if consumer is not None:
-        consumer(wire,lambda selection:dispatcher.run(result,resolve=selection))
+        def continuation(selection):
+            # Same issued request, exact scope and live Scene. A continuation is
+            # an actual paid call, not a cursor/metadata bypass or new proposal.
+            if type(selection) is dict and selection.get('operation')=='search_next':
+                keys(selection,'operation')
+                return dispatcher.run(result)
+            return dispatcher.run(result,resolve=selection)
+        consumer(wire,continuation)
 
 
 class RecallDispatcher:
