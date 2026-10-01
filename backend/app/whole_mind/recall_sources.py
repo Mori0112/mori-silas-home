@@ -1,5 +1,6 @@
 """Narrow owner read views. No Memory writer and no source admission/backfill."""
 from dataclasses import dataclass
+from contextlib import contextmanager, nullcontext
 import uuid
 
 from . import memory
@@ -31,11 +32,13 @@ class MemoryReadView:
     proposal. Ancestor validation can inspect retained lineage but never returns
     a second result body or grants a broad search of candidates/materials.
     """
-    def __init__(self, connection, subject, authorize, *, enabled=False):
+    def __init__(self, connection, subject, authorize, *, enabled=False, work=None):
         require(enabled is True and type(subject) is SubjectId
                 and subject == CANONICAL_SILAS_SUBJECT_ID and callable(authorize), 'Memory read view disabled/foreign')
         self.connection, self.subject, self.authorize, self.enabled = connection, subject, authorize, enabled
         self.repository = MemoryRepository(connection)
+        self.work = work
+        require(work is None or work.connection is connection, 'Foreign search work counter')
         self.operation = uuid.uuid4()
         self.target = self.saved = None
         self.result = None
@@ -43,8 +46,8 @@ class MemoryReadView:
             ('memory', memory.CONTRACT), ('memory-candidate', memory.CANDIDATE),
             ('memory-disposition', memory.DISPOSITION))}
         owners['formation-material'] = _MaterialReadOwner(self)
-        self.gate = DependencyGate(connection, owners=owners, cause_gate=CauseReceiptGate(),
-                                   formation=True, reply_authority=self.reply_authority)
+        self.gate = _RecallDependencyGate(connection, owners=owners, cause_gate=CauseReceiptGate(),
+                         formation=True, reply_authority=self.reply_authority, work=work)
 
     def permitted(self, pin, purpose):
         return (self.enabled is True and type(pin) is OwnerPin and pin.subject == self.subject
@@ -55,17 +58,20 @@ class MemoryReadView:
         require(type(pin) is OwnerPin and pin.owner == 'memory' and self.permitted(pin, purpose),
                 'Memory read not issued')
         require(self.connection.in_transaction, 'Final owner read needs accepting transaction')
-        record = self.repository.record(pin)
-        require(record is not None, 'Missing Memory owner record')
-        self.saved = self.repository.commit_for_scene(SceneId(uuid.UUID(record['scene'])))
-        require(self.saved is not None, 'Missing Memory acceptance')
-        self.target = pin
-        if purpose == 'current_use':
-            decision = self.gate._use_in_transaction(self.operation, pin, preflight=True)
-            if not decision.allowed:
-                return None, decision.reason
-        else:
-            require(purpose == 'historical_only', 'Unknown Memory read purpose')
+        if self.work is not None:
+            self.work.gate()
+        with self.work.sql() if self.work is not None else nullcontext():
+            record = self.repository.record(pin)
+            require(record is not None, 'Missing Memory owner record')
+            self.saved = self.repository.commit_for_scene(SceneId(uuid.UUID(record['scene'])))
+            require(self.saved is not None, 'Missing Memory acceptance')
+            self.target = pin
+            if purpose == 'current_use':
+                decision = self.gate._use_in_transaction(self.operation, pin, preflight=True)
+                if not decision.allowed:
+                    return None, decision.reason
+            else:
+                require(purpose == 'historical_only', 'Unknown Memory read purpose')
         self.result = MemoryRead(canonical(record), canonical(self.saved), purpose)
         return self.result, 'eligible' if purpose == 'current_use' else 'historical_only'
 
@@ -77,6 +83,35 @@ class MemoryReadView:
         value, source = ReplySourceRepository(connection).read(str(pin.identity), self.subject)
         ReplySourceReader._lifecycle(source, 'semantic-reuse' if pin.use == 'semantic-reuse' else 'historical-expression')
         return True
+
+
+class _RecallDependencyGate(DependencyGate):
+    """Keep F1's local traversal limits AND Recall's aggregate VM allowance.
+
+    The existing gate deliberately owns SQLite's single progress callback. This
+    narrow composition restores our callback after each gate phase; installing
+    only an outer callback would silently lose it after the first dependency.
+    No change to F1 gate decisions, roles, restriction or recovery semantics.
+    """
+    def __init__(self, *args, work=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.work = work
+
+    @contextmanager
+    def _budget(self, traversal):
+        if self.work is None:
+            with super()._budget(traversal):
+                yield
+            return
+        require(self.work.active, 'Dependency check outside aggregate search budget')
+        def progress():
+            local, aggregate = traversal.progress(), self.work.progress()
+            return int(bool(local or aggregate))
+        self.connection.set_progress_handler(progress, 100)
+        try:
+            yield
+        finally:
+            self.connection.set_progress_handler(self.work.progress, 100)
 
 
 class _MemoryReadOwner:
@@ -148,8 +183,9 @@ def memory_candidate(view, accepted, query, request_id):
     if signal is None:
         return None
     commit = decode(current.commit, 131072)
-    manifest = DependencyRepository(view.connection).get(pin)
-    CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
+    with view.work.sql() if view.work is not None else nullcontext():
+        manifest = DependencyRepository(view.connection).get(pin)
+        CauseRepository(view.connection).bound(CauseReceiptId.parse(commit['cause']))
     # Bounded content is explicit; it never changes the canonical owner content.
     raw = record['content'].encode('utf-8')
     source = dict(kind='memory', id=record['id'], version=record['version'], contract=record['contract'])

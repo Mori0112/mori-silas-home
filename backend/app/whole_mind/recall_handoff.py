@@ -1,0 +1,76 @@
+"""Compact, closed Recall wire. References are not content-access permits.
+
+The context reference identifies the exact request/grant/config/chain record.
+The source reference identifies original owner history; it is NOT a new fact.
+Large metadata is only expanded by a separately authorized metered resolver.
+"""
+import hashlib
+
+from .scene import canonical, require
+from .recall import METHOD, RESULT, digest
+
+
+def matching_slice(candidate, maximum=72):
+    """UTF-8 range around the match, without modifying canonical source text."""
+    text = candidate['content']
+    signal = candidate['signals']
+    positions = ([signal['phrase']] if signal['phrase'] >= 0 else
+                 [p for p in signal['positions'] if p >= 0])
+    char_start = min(positions) if positions else 0
+    # At most 8 characters of context before a hit. A very long matching phrase
+    # may exceed the slice; its full matching range stays in the resolver signal.
+    start = len(text[:max(0, char_start-8)].encode('utf-8'))
+    raw = text.encode('utf-8')
+    fragment = raw[start:start+maximum].decode('utf-8', errors='ignore')
+    end = start+len(fragment.encode('utf-8'))
+    return dict(range=[start,end], text=fragment,
+                digest=hashlib.sha256(fragment.encode('utf-8')).hexdigest())
+
+
+def compact_candidate(candidate, *, slice_bytes=72):
+    part = matching_slice(candidate, slice_bytes)
+    # Positional fields are a versioned wire encoding, not a mixed score:
+    # source ID/version; Commit/Scene; dependency/Cause/version/interpretation;
+    # literal exact/phrase/hits/positions/span/time. Long IDs are not reissued.
+    s = candidate['signals']
+    return dict(source=[candidate['source']['kind'],candidate['source']['id'],candidate['source']['version']],
+        provenance=[candidate['provenance']['commit'],candidate['provenance']['scene']],
+        lineage=[candidate['dependency'],candidate['cause'],candidate['cause_version'],candidate['interpretation']],
+        signals=[s['exact'],s['phrase'],s['terms'],s['positions'],s['span'],s['time']],
+        body=[part['range'],part['text'],part['digest'],candidate['content_digest']])
+
+
+def make_handoff(request_ref, page, query, scan, candidates, denials, unchecked, *, output_limit):
+    """Build the actual complete bounded wire before supplying any candidates.
+
+    Every omitted qualified result is counted; tie status includes undisclosed
+    candidates. The result states live-scan scope, not global completeness.
+    Full scanned-pin/denial traces belong to the referenced accepted page fact;
+    expanding that reference is an authorized metered operation, never a cache.
+    """
+    require(type(request_ref) is str and len(request_ref) == 64 and type(page) is int
+            and page >= 0 and type(output_limit) is int and output_limit >= 512,
+            'Unsupported Recall handoff bound')
+    cursor = list(scan['cursor']) if scan['cursor'] is not None and not scan['exhausted'] else None
+    envelope = dict(v=RESULT, ref=request_ref, page=page, use=query.purpose,
+        method=METHOD, source=query.source, candidates=[], ambiguity='unresolved' if len(candidates)>1 else 'not_assessed',
+        omitted=[len(candidates), len(denials), unchecked],
+        scan=[len(scan['checked']),digest(scan['checked']),scan['reason'],'live-range'],
+        cursor=cursor, partial=not scan['exhausted'] or bool(denials or unchecked),
+        failures=sorted(set(d['reason'] for d in denials)))
+    # Work/authority/config/lifetime/query/actual-attempt identities are in the
+    # exact request and page ref, not duplicated on each candidate. Missing ref
+    # or reader is an error, not permission to expand or silently ignore fields.
+    require(len(canonical(envelope).encode('utf-8')) <= output_limit, 'Recall metadata cannot fit')
+    for candidate in candidates:
+        item = compact_candidate(candidate)
+        envelope['candidates'].append(item)
+        envelope['omitted'][0] -= 1
+        if len(canonical(envelope).encode('utf-8')) > output_limit:
+            envelope['candidates'].pop()
+            envelope['omitted'][0] += 1
+            break
+    envelope['partial'] = envelope['partial'] or envelope['omitted'][0] > 0
+    wire = canonical(envelope).encode('utf-8')
+    require(len(wire) <= output_limit, 'Recall handoff changed bound')
+    return wire

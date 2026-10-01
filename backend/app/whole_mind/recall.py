@@ -33,6 +33,7 @@ class RecallQuery:
     time_field: str = 'accepted_at_ms'
     start: int | None = None
     end: int | None = None
+    exact_version: int | None = None
 
     def __post_init__(self):
         require(type(self.terms) is tuple and len(self.terms) <= 8
@@ -52,17 +53,20 @@ class RecallQuery:
         require(self.start is None or self.end is None or self.start <= self.end, 'Inverted time range')
         require(self.exact is None or (type(self.exact) is str and 0 < len(self.exact) <= 128),
                 'Invalid exact reference')
+        require(self.exact_version is None or (self.exact is not None and
+                1 <= integer(self.exact_version) <= 2**31-1), 'Invalid exact version')
         require(bool(self.terms or self.phrase or self.exact or self.start is not None or self.end is not None),
                 'Empty search proposal')
 
     def value(self):
         return dict(terms=list(self.terms), phrase=self.phrase, match=self.match, source=self.source,
                     purpose=self.purpose, reason=self.reason, exact=self.exact,
-                    time_field=self.time_field, start=self.start, end=self.end)
+                    time_field=self.time_field, start=self.start, end=self.end,
+                    exact_version=self.exact_version)
 
     @classmethod
     def parse(cls, value):
-        keys(value, 'terms phrase match source purpose reason exact time_field start end')
+        keys(value, 'terms phrase match source purpose reason exact time_field start end exact_version')
         require(type(value['terms']) is list, 'Typed search terms required')
         return cls(**{**value, 'terms': tuple(value['terms'])})
 

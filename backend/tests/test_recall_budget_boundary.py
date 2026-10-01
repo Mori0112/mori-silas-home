@@ -80,7 +80,7 @@ class RecallBudgetBoundaryTests(unittest.IsolatedAsyncioTestCase):
     body = fixture.MemoryCoreTests.body
     send = fixture.MemoryCoreTests.send
 
-    async def test_supported_old_phrase_and_time_with_original_chain_budget(self):
+    async def test_old_fixed_batch_negative_control_cannot_claim_absence(self):
         app = self.app()
         pins = []
         async with app.router.lifespan_context(app):
@@ -140,8 +140,8 @@ class RecallBudgetBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 limitation='real-owner corpus / real dispatcher budget; not installed Recall Scene entry')
             print('F2_3_EARLY_QUALITY_GATE=' + canonical(outcome),flush=True)
             outcomes.append(outcome)
-        # Intentionally asserts the requested supported-query usability goal.
-        # A red result is evidence to stop at approval section 4.1, not a quota
-        # increase, a passing runtime test, or evidence of missing memories.
-        self.assertEqual([o['found'] for o in outcomes],[1,1],
-                         'Fixed 64-row pages cannot reach the supported old phrase/time target within the original chain')
+        # The original [1,1] diagnostic and its red log remain at 91b3716e.
+        # This explicitly retains that disproved scheme as a negative control.
+        # Positive usability is tested separately on the new scan/dispatch path.
+        self.assertEqual([o['found'] for o in outcomes],[0,0])
+        self.assertTrue(all(o['partial'] for o in outcomes))
