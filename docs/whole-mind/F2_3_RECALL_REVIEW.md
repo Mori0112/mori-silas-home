@@ -31,4 +31,96 @@ dependencies (FastAPI 0.139.2, Pydantic 2.13.4, Uvicorn 0.51.0,
 cryptography 50.0.1, b2sdk 2.12.0). No dependencies installed or changed.
 All test Homes are disposable synthetic file databases, never private stores.
 
-No tests or search quality claims have yet been accepted for this implementation.
+## B1 early measurements (2026-10-01)
+
+**B1/B2 are not complete. This is an early quality/budget checkpoint, not the
+final implementation review or an authorization to merge.** No 0018 migration,
+v11 recovery format, Recall Scene/issuer, request/page authority, public endpoint,
+Evidence/accepted-reply search, or consumer handoff has been installed.
+
+Implemented so far: closed literal query/signals/ranking values; a Memory-only
+owner read view and shared structural header readback; real-owner feasibility
+fixtures. The old Memory writer still passes its explicit pending acceptance
+pair. The new read view has no pending-write bypass and is not installed in
+application composition. Its injected exact scope in tests is not proof of the
+future issuer or final Scene gate.
+
+|Evidence|Frozen implementation|Result and limits|
+|---|---|---|
+|`b1-literal-first.log`|No reliable SHA in first runner output|4 passed but Git sandbox ownership prevented provenance capture; **not accepted as version-bound evidence**. Original retained.|
+|`b1-literal-verified.log`|`9f649741ce733173b6aef6093f932f51337e5d9f`|4/4. Strict runner verifies clean HEAD before and after.|
+|`b1-feasibility-first.log`|`2a8e4b9a91b4cae58a58130679d3fd79c980be0f`|11/11: 4 literal, 4 existing Memory Core, 2 existing Memory revision, 1 combined early measurement. Not 11 independent search-quality scenarios.|
+|`b1-budget-boundary-first.log`|`91b3716ec8a1e549a1700aaf5c693682d9154f1e`|**1 test FAIL**, containing both supported-query usability checks. 193 real Home/Memory acceptances; old exact phrase and exact occurrence-time target remain unvisited after the original chain refuses the fourth search page.|
+
+The first combined measurement uses 65 synthetic Memory records accepted by real
+Home/Commit/Dependency/Cause owners in a disposable fully migrated file database.
+Short Chinese, verbatim phrase, two-term AND, two ambiguous same-name records,
+literal `%_\\`, and explicit occurrence time work over two pages. `降水` does not
+match `雨`: a disclosed synonym limitation, not a claim of semantic recall.
+Measured query processing was about 20–35 ms in this small fixture; this excludes
+real Recall entry/issuer and is not a production latency claim. Unknown event
+time stays unknown. The oldest target was on page two.
+
+One actual Memory candidate was 776 bytes; a **partial proposed** one-candidate
+result was 908 UTF-8 bytes. It did not yet include every required request-level
+trace, grant, lifecycle, and continuation field. Therefore it does **not** prove
+the eventual complete handoff fits the existing 1000-byte output bound.
+
+### Paid-page boundary result
+
+The unchanged existing controlled policy is `controlled-byte-config-v1`:
+chain `[4,100000,10000]`, Home pool `[8,1000000,100000]`, background pool
+`[2,10000,1000]`, request ceiling 10000 bytes, output ceiling 1000 bytes,
+window 1000 ms. These are existing controlled-fixture limits, not a new product
+price/token/normal-use policy.
+
+The later witness creates **193** actual accepted Memory records, puts the known
+target at position 193 in the explicit newest-first catalogue, then executes one
+proposal plus search pages through the real MeteredDispatcher/Budget owner.
+Each search page examines 64 real source records. Both exact phrase
+`门口的小雨` and occurrence-time `[1234,1234]` produce:
+
+- 4 actual dispatches: one proposal and three pages; all four settle once.
+- 192 checked, zero matches, target not checked; next page reservation refused
+  with `Budget exhausted`, no fifth dispatch/reservation.
+- Target remains present; `partial` is mandatory, not “no such memory”.
+- No quota increase, new retry root, refund, source removal, or skipped gate.
+  The two different diagnostic queries have different work identities; neither
+  renews a failed query. Real waiting permits the existing shared window to turn.
+
+This is a **design-feasibility diagnostic**, not a failure of Budget's correct
+hard ceiling and not an installed F2-3 end-to-end result. It uses a trusted test
+binding and the existing controlled-provider fixture capability; it must never
+be described as issuing a production Recall scope. Its response is a bounded
+match/scan report, not the full candidate handoff. The assertion deliberately
+tests whether the naive paid-page design reaches the known supported-query
+target; the red test remains unchanged as evidence of that rejected design.
+
+### Consequence and narrow remedy to review before completing the surface
+
+Following approval §4.1, pause expansion of migration/recovery/Scene wiring and
+report this concrete early result. **Do not infer that any implementation needs
+more money, FTS, or a new product decision.** The 64/16/32 values were engineering
+starting points, not frozen product requirements.
+
+Recommended engineering adjustment within the original scope:
+
+1. Exact identity/version lookup must go directly to the owner key; explicit
+   Subject/time/range predicates should narrow enumeration before page charging.
+   Measure the minimum ordinary indexes in candidate 0018, without changing old
+   migrations or promising that a leading-wildcard LIKE uses such an index.
+2. Separate bounded internal scan batches from a paid output page. A local
+   dispatch may process multiple finite batches under an explicit row/byte/SQL
+   work ceiling, retaining all source checks, and stop with truthful partial
+   progress. Do not merely raise 64 indefinitely or silently run uncharged pages.
+3. Measure a complete compact handoff, using explicit request references for
+   common context and bounded source slices—not removing provenance or required
+   checks. Preserve ambiguity and unscanned/unsupplied omissions separately.
+4. Re-run the same 193-record supported cases and maximum-shape/concurrency
+   negatives through the eventual actual Recall entry. The current probe alone
+   cannot certify that adjustment; a fixed probe is not a substitute for B2.
+
+No FTS, embedding, tokenizer, new dependency, production setting, budget cap, F0,
+or old migration was changed. Full backend regression is **not run**, because
+B1's early design check has not converged and B2 is not implemented. There is no
+claim of a final all-green suite or completed real encrypted v11 recovery.
