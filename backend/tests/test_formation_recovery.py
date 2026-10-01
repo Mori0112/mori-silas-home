@@ -67,7 +67,7 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
     send=fixture.FormationRuntimeTests.send
     work=fixture.FormationRuntimeTests.work
 
-    def test_pinned_v9_encrypted_restore_then_explicit_forward_migration(self):
+    async def test_pinned_v9_encrypted_restore_then_explicit_forward_migration(self):
         configured=os.environ.get('HOME_FORMATION_V9_CHECKOUT')
         old=Path(configured) if configured else Path(__file__).resolve().parents[2].parent/'f2-1-memory-core'
         if not configured and not old.is_dir():self.skipTest('Pinned v9 checkout is not installed in this environment')
@@ -99,8 +99,20 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
             for table,rows in before.items():
                 self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+table)],rows)
             self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],18)
-            self.assertTrue(BudgetRepository(c).read('control')['quarantined'])
         _,revision=create_clean_test_checkout(root)
+        self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
+        # Migration preserves the restore marker; the real admitted startup
+        # consumes it into the Budget control projection, not the migrator.
+        self.path=target
+        app=self.app(fixture.PacketResponder('no_proposal'))
+        async with app.router.lifespan_context(app):
+            _,response=await self.send(app,self.body('v9 restore cannot issue fresh spend authority'))
+            self.assertNotEqual(response['data']['turn']['status'],'completed')
+        self.assertEqual(self.adapter.calls,0)
+        with closing(connect_existing_database(target)) as c:
+            self.assertTrue(BudgetRepository(c).read('control')['quarantined'])
+            for table,rows in before.items():
+                self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+table)],rows)
         self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
         self.assertEqual(verified_v9_checkout(old),(old,pinned_revision,pinned_tree))
 
