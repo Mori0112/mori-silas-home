@@ -448,3 +448,164 @@ No full suite, new migration/recovery run, G1/search expansion or B2 was execute
 Original 30/30 remains at `20c28c2`; it is not combined with 39/39 into a new total.
 **C1 FAILED / B1 PARTIAL / NOT APPROVED.** production durable Active BLOCKED;
 Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. Stop here for external review.
+
+## 2026-10-02 — limited recent-disclosure candidate: V1 STOP / NOT APPROVED
+
+This append does not supersede any earlier failed C1 result. T1/T2 remain externally
+closed; C1 stays frozen/FAILED and H1/H2/M1/M2/M3 remain OPEN. The current controlled
+candidate has **not** established trusted coverage. V2 and V3 are NOT RUN. No B2,
+full backend, G1, production activation, push, PR or merge occurred.
+
+### Exact authority, versions and implemented subset
+
+Authorization: `F2-4_近期阅读替代_限定候选实施包_2026-10-02.zip`, 23970 bytes.
+`F2-4_近期阅读替代_限定候选实施授权_2026-10-02.md` SHA-256
+`13367eccdd29e3ff2a12830c45aea74acc921f31719b06ef4a70b707e2d7272f`.
+All supplied manifest member bytes/hashes were checked and retained outside Git.
+
+- Original worktree `.worktrees/f2-4-current-context`; branch
+  `agent/whole-mind-f2-4-current-context-20261002`.
+- Start `ff0165ed9121497ed969e3b45c575e1988a9b728`, tree
+  `e67b8f7795673d3576c3465c3e4651abb10a6862`.
+- Real remote main at start and closeout readback:
+  `676665600934ac2119db036c808d5a51ae338dfc` (no fetch or branch switch).
+- Latest runtime/SQL repair `5df4f3f41a1fa975d2dbfa08f1c016d71e1dd490`.
+- Latest tested source/test snapshot `170b76425ff744a0c96efba871606541de9fecc2`;
+  after the runtime repair it adds only two failing V1 tests plus their helper.
+  Subsequent closeout is documentation only; final SHA is in package git-state.
+
+Approved narrow F0 Transactions and Typed Interfaces additions were committed
+before the candidate implementation. They distinguish disclosure-for-this-use
+from factual/authority qualification; no Flags change or broad Off exception.
+Those clauses authorize a conditional design, not evidence this code meets it.
+
+Candidate changes: new forward `0021_recent_disclosure.sql` and LF attribute,
+`recent_disclosure.py`, two narrow Context read/accept bridges, one test module.
+0001–0020 unchanged; 0021 is new/unreleased and its intermediate versions are in
+the local commits and patches, not silently checksum-relabelled installed DBs.
+Only disposable synthetic Home DBs were migrated. No actual user DB was opened.
+
+Implemented experimental responsibilities: body-free Home change journal;
+conservative Home/lineage/controlled restriction projection; canonical call/use
+and legacy `controlled-provider-v1` direct-input view, coverage and edges;
+bounded 64-child propagation cursor, reached restrictions and guarded closure.
+Input bodies remain in Home; no transitive body store. New G0 profile is selected
+only by app-owned Context composition, default off; no HTTP activation entry.
+Existing Scene/fence, current input gate, Budget and final Home accepting TX remain.
+No new path uses the C1 proof service or falls back to it (real entry witness).
+
+This is incomplete: profile/purpose still needs explicit persisted/wire version
+binding rather than the current internal flag alone. Independent scoped owner
+audit, trustworthy complete legacy coverage, prior validity/quarantine absorption,
+all mutation paths, actual bounded SQL accounting, and cross-page acceptance
+coverage have not closed. Do not install 0021 in an existing Home on this evidence.
+
+### Actual tests and failure history (do not sum into a final total)
+
+Supported existing Python 3.12.14 / SQLite 3.53.1, existing dependencies; no install.
+Every named run uses real migrated temporary file SQLite and real Home/Scene/
+Budget owners plus controlled responder. Logs contain command and tested SHA.
+
+| SHA / log | Result and exact meaning |
+|---|---|
+| `294213d…` / `v1-entry-red.log` | 1 FAIL: initial real G0 still reached frozen C1; kept as feature red. |
+| `abc5fc8…` / `v1-entry-first.log` | 1/1: candidate actual entry avoids C1; one controlled call, zero legacy fallback. |
+| `536ec73…` / `v1-closure-first.log` | 5/5: small closure, same-TX race, forged update/replace, foreign Subject, clean new input. Not full V1. |
+| `8bdc389…` / `v1-old-history-first.log` | 7 run / 6 pass / 1 fixture ERROR: ORDER BY 2 on one-column table. |
+| `f665ad5…` / `v1-old-history-fixture-corrected.log` | 1 fixture FAIL: sorted migration rows compared by prefix. |
+| `06caa6b…` / `v1-old-history-identity-corrected.log` | 1/1: real nonempty v20 upgrade, injected migration failure whole rollback, unchanged old rows, repeated upgrade, old soft-delete barrier. |
+| `2ede2c8…` / `v1-reviewer-source-red-verified.log` | 2 real FAIL: forged future Home projection and favorite+group change both leak indirect B/C in actual wire and complete Home. |
+| `5df4f3f…` / `v1-reviewer-source-remediation.log` | 9/9: narrow SQL origin binding, readback comparison and favorite exemption repair; both indirect leak IDs now absent. No V2/V3 conclusion. |
+| `170b764…` / `v1-remaining-blockers-red.log` | 2 real FAIL: untrusted first coverage insert; pre-journal quarantine actually disclosed by G0. V1 STOP. |
+
+`v1-reviewer-source-red.log` is retained separately: tests did execute/fail, but
+Git SHA/status capture was blocked by sandbox identity (`dubious ownership`).
+Its printed empty HEAD/clean claim is **not reliable version evidence**. The
+verified repeat above is authoritative for that red. External runner now aborts
+on failed Git capture; no global safe.directory or connection strategy changed.
+
+Independent-tail strengthening for this limited witness: A is a 5000-byte input,
+B genuinely consumed A, C is a 2500-byte input. Under the unchanged 10000 request
+limit, C's full suffix contains B but excludes A's large complete turn. Tests
+assert actual indexed A→B and B→C, and absence of direct A→C before attacking.
+They then inspect the actual adapter wire and Home sink. No private text, fake
+normal owner results, increased quota, lease, global graph limit or source pruning.
+Oracle limit from the independent follow-up: the A/B/C input relation is asserted
+against the candidate edge table, not an independent complete wire-input catalogue.
+The helper asserts no B/C disclosure and zero legacy calls; Home completion and
+one controlled call are observed in these logs, not asserted for every variant.
+Thus this is not yet the full independent V1/V3 oracle required by the package.
+
+The small initial closure observed 3 propagation pages / 4 reached nodes / 3 replies.
+These are not long-chat costs. 24/96 rounds, process restart, time/release matrices,
+complete SQL/row/byte measurements are **NOT RUN**. The code's `sql_vm=0` placeholder
+is not a measurement or evidence of bounded zero work. No cost improvement over C1
+is claimed. Current synchronization uses broad integrity queries; scalability is
+unproven. Do not reinterpret 9 passing cases as the candidate's full acceptance.
+
+### One independent review, targeted repairs, explicit remaining stop
+
+Plato performed one read-only V1 review, then confined follow-up to findings and
+repair evidence. Report records and limited follow-ups are included in the package
+(links normalized to repository-relative locations; follow-up advice condensed);
+the reviewer did not run tests or edit files. Initial findings: two blocker,
+two high, one medium oracle gap. Not a general whole-package approval.
+
+1. Projection origin collision: reproduced; SQL now binds original source/time
+   and insert boundary, runtime detects conflicting pre-existing Home/lineage
+   projections. Limited independent follow-up recognizes this original counterexample
+   as repaired, with two-path evidence in the 9/9 run; no blanket projection approval.
+2. **OPEN blocker — coverage acceptance is still bypassable.** On an actual v20
+   Home accepted provider reply, its synthetic source is removed before upgrade.
+   In v21 `DisclosureRepository.cover()` rejects `Missing influencing source`.
+   A direct first INSERT with canonical-view-consistent values nevertheless succeeds
+   with every schema trigger intact: coverage=1, pending=0. This is a real accepting
+   boundary violation, not merely a hash mismatch during later audit. The new red
+   proves this write/pending violation; it does not claim to have additionally
+   reproduced the reviewer's longer corrupted-grandancestor wire scenario.
+3. **OPEN high — pre-journal quarantine is not absorbed.** Real Evidence owner
+   quarantines a changed group/fingerprint in v20 while Home message remains sent.
+   Actual migrator upgrades to v21. New real Home G0 receives both the old root and
+   its reply, calls the controlled adapter once and accepts the reply. No legacy
+   provider call occurs. Known ambiguous old restriction became implicit permission.
+4. Favorite exemption omitted identity fields: reproduced; client/reply-to/group
+   are now compared. Limited independent follow-up recognizes this counterexample
+   as repaired along with finding 1.
+5. Oracle gap: pure indirect and initial-insert counterexamples added. It is only
+   partially addressed; full V1 cross-page/legacy acceptance remains unproven.
+
+Per authorization §4 V1 and §6, trusted write/independent readback did not close:
+**stop here rather than build V2/V3 on this false allowance basis**. This is a
+failure of the submitted candidate, not a claim that all bounded alternatives
+are impossible. Current code and red tests are retained, not reset/cleaned.
+
+Smallest next repair direction, NOT implemented: inductive parent-before-child
+coverage; exact complete owner input universe; same-TX independent canonical owner
+validation required even for first direct SQL insert; atomic full edge insertion
+and pending removal. Merely checking parent coverage exists is insufficient.
+Existing Python owner digest/Scene/Home/Budget checks could be forced by a
+connection-local read-only trigger callback, but function registration is a new
+explicit trusted connection boundary, not a self-issued persistent certificate.
+Missing/untrusted callback must fail closed; old weak coverage must not be treated
+as a trusted root. This needs concrete acceptance/restart/readback evidence before
+proceeding, not a wider permission statement or Mori choosing SQL columns.
+Legacy validity/quarantine must also map conservatively from exact owner facts,
+without upgrading basis-only correction into blanket disclosure denial or release.
+
+### Old C1/recovery and final boundary
+
+Actual recovery still invokes `ContextCheckAudit` in `backend/app/recovery/audit.py`.
+Nothing disabled or filled its mandatory reader. Its unresolved failures are not
+fixed by the new path avoiding it. Scoped full new-record owner audit and complete
+recovery compatibility/encrypted restore remain unverified; no claim that ordinary
+entry tests prove them. No old-backup quarantine or production gate is lifted.
+
+Final artifact is a **failed V1 candidate checkpoint**, despite the required
+candidate-review ZIP name. It contains limited/cumulative patches (old unapproved
+C1 is separately identified), exact git state, unchanged migration identities,
+raw red/green logs, independent review, test-version diffs and hashes. Final
+documentation does not cause another runtime test run.
+
+**V1 FAILED / V2 NOT RUN / V3 NOT RUN; B1 PARTIAL / NOT APPROVED; C1 frozen;
+B2 NOT AUTHORIZED; production durable Active BLOCKED; Stage 2D INCOMPLETE;
+D-1C deferred to Move-in Gate.** No push, PR, merge or later-stage work.

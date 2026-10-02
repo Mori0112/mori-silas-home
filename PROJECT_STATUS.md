@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-10-02
-> 当前施工：F1 有限工程 COMPLETE；F2-1 COMPLETE；F2-2 已由 PR #41 合入固定 main `b9ffff6e6c89876972a83496ad53586b8168f788`，COMPLETE，R1 FIXED / CLOSED。F2-3 Recall / Active Search 的 B1/B2 本地实现、验证与整包预审已交回，NOT APPROVED / 待外部终审；F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F2-4/F3 未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 近期阅读限定候选在 V1 可信覆盖门槛失败，已保留红测并停止：B1 PARTIAL / NOT APPROVED；C1 冻结；V2/V3 NOT RUN；B2 未授权。F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F3 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,11 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-3。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-4 限定候选，已在 V1 停点交回。
 
 ## 现在在哪
+
+2026-10-02 F2-4 近期阅读限定候选：按获准窄合同差异建立 G0 试验路径、0021 与小样本 V1；不调用 C1。一次只读预审发现两个 blocker、两个 high 和一项 oracle 缺口。Home 限制投影错绑、收藏混入身份变更已先红后修，`5df4f3f` 为 9/9 定向；`170b764` 新增的两个真实负例仍 FAIL：owner 拒绝缺失旧来源，但直接 SQL 首插 coverage 清除了 pending；迁移前 Evidence quarantine 在升级后仍进入实际 G0 wire。按授权 V1 停止条件交回，不以旧绿数覆盖失败。V2/V3、长聊/进程重启和完整恢复未验证；未跑全量、未 push/PR/merge/启用生产。详见 [唯一实施记录](docs/whole-mind/F2_4_CONTEXT_REVIEW.md) 新增末节。下方历次状态保留历史归属，不覆盖本条。
 
 2026-10-02 F2-3 FINAL-R1/R2 限定交回：在原送审 `92c7d33` 运行代码上，以测试提交 `eca4e586` 真实 Home create→合法 revise→historical Recall 同页供给 v1/v2，记录 v1 成功/v2 绑定错误的 1 FAIL。FINAL-R1 仅改 resolver 的 class＋ID＋version 唯一关联，保留 owner 再读及严格内容/出处比较。FINAL-R2 test-only 指定 clean 的 v9 工位 `191cc679`（与 F2-1 合并 `b0515019` 同树），真实 age 恢复→0018 升级→Home startup 零派发/quarantine/历史保持与严格审计通过；不再跳过。首轮新断言时机错误保留为 5 run/4 pass/1 FAIL；修正后 `edfbb354` 为 5/5。相关回归同提交 42 run/41 pass/1 FAIL：旧非聊天夹具跨真实预算窗口后合法 accepted，与预期同窗不足不符；仅固定该夹具可信预算时钟，不改 runtime/额度，`2880da15ecd4f8d69d491012b7c2eaea5dd61e2d` 六项限定补验 6/6（含前述五项重叠），不冒称新42/42。原预算193条真实入口及 v10/v11 恢复等在42项中通过。一次只读限定复核及该夹具差异跟进无剩余必须修补项；本轮仅一处运行代码修改、三个测试文件与两份文档，无 SQL/迁移/F0/生产配置变化。旧855 run/845 pass/9 loader errors/1 skip与176/176仍只属c739；原“v9夹具无关”表述过宽，该夹具最新迁移断言受本包影响，现已单独补证。未重跑全量；之后仅文档收尾，交回限定及累计patch/红绿日志/哈希。仍 **NOT APPROVED / 待外部限定复核**，未 push/PR/merge/启用生产或开始F2-4/F3。
 
