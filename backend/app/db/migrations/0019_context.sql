@@ -53,16 +53,18 @@ BEGIN SELECT RAISE(ABORT,'Immutable Recall event'); END;
 CREATE TABLE mind_context_calls (
  scene_id TEXT NOT NULL REFERENCES mind_scenes(id),
  phase TEXT NOT NULL CHECK(phase IN ('g0','g1')),
+ attempt INTEGER NOT NULL CHECK(typeof(attempt)='integer' AND attempt BETWEEN 1 AND 129),
  subject_id TEXT NOT NULL REFERENCES mind_subjects(id),
  data_json TEXT NOT NULL CHECK(json_valid(data_json) AND length(CAST(data_json AS BLOB))<=65536),
  digest TEXT NOT NULL CHECK(length(digest)=64),
- PRIMARY KEY(scene_id,phase),
+ PRIMARY KEY(scene_id,phase,attempt),
  CHECK(COALESCE(json_extract(data_json,'$.contract')='context-call-v1'
   AND json_extract(data_json,'$.scene')=scene_id AND json_extract(data_json,'$.phase')=phase
+  AND json_extract(data_json,'$.home_attempt')=attempt
   AND json_extract(data_json,'$.subject')=subject_id,0))
 ) WITHOUT ROWID;
 CREATE TRIGGER mind_context_calls_no_replace BEFORE INSERT ON mind_context_calls
-WHEN EXISTS(SELECT 1 FROM mind_context_calls WHERE scene_id=NEW.scene_id AND phase=NEW.phase)
+WHEN EXISTS(SELECT 1 FROM mind_context_calls WHERE scene_id=NEW.scene_id AND phase=NEW.phase AND attempt=NEW.attempt)
 BEGIN SELECT RAISE(ABORT,'Immutable Context call'); END;
 CREATE TRIGGER mind_context_calls_no_update BEFORE UPDATE ON mind_context_calls
 BEGIN SELECT RAISE(ABORT,'Immutable Context call'); END;

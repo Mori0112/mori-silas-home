@@ -107,6 +107,9 @@ class ScenePermit:
 
 def context_declarations(capability):
     critical = ["current_scene", "current_sources", "current_capability", "budget"]
+    if capability == 'controlled-context-v1':
+        return {'required':['accepted_batch'], 'optional':{'recent':'named-current-grant','recall':'query-only'},
+                'authority_critical':critical}
     if capability == "controlled-action-v1":
         critical += ["current_action_grant", "named_scope_constraints", "decision_freshness", "exact_delivery_delegation"]
     return {"required": ["accepted_batch"], "optional": {"history": "not_installed"}, "authority_critical": critical}
@@ -160,7 +163,7 @@ def transition(command, old):
         for name in ("entry", "key", "work", "configuration", "capability", "holder"):
             text(args[name])
         require(args["entry"] in ("chat", "controlled_nonchat"), "Unsupported Scene ingress")
-        require(args["capability"] in ("controlled-provider-v1", "controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1"), "Missing effect readers for unsupported capability")
+        require(args["capability"] in ("controlled-provider-v1", "controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1", "controlled-context-v1"), "Missing effect readers for unsupported capability")
         require(command["scene"] == scene_id(SubjectId.from_database(command["subject"]), args["entry"], args["key"]).encode(), "Invalid Scene issuance")
         if args["entry"] == "chat":
             require(str(uuid.UUID(args["home_turn"])) == args["home_turn"] and 0 < integer(args["home_attempt"]) <= MAX_ATTEMPTS,

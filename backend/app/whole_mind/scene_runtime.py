@@ -26,7 +26,7 @@ from .scene_repository import SceneAccess, SceneRepository
 
 
 class SceneComposition:
-    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None, recall=None):
+    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None, recall=None, context=None):
         require(type(lease_ms) is int and type(heartbeat_ms) is int
                 and 10 <= lease_ms <= 300000 and 1 <= heartbeat_ms <= lease_ms // 3, "Invalid Scene liveness policy")
         self.enabled, self.lease_ms, self.heartbeat_ms = enabled, lease_ms, heartbeat_ms
@@ -37,6 +37,7 @@ class SceneComposition:
         self.memory = memory
         self.formation = formation
         self.recall = recall
+        self.context = context
 
     def startup(self, connection, budget):
         require(self.enabled is True and budget.enabled is True and budget.epoch is not None, "Scene startup not admitted")
@@ -44,6 +45,8 @@ class SceneComposition:
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
         self.capability = budget.adapter.capability
+        if self.capability == 'controlled-context-v1':
+            require(self.context is not None and self.context.enabled is True, 'Context readers not installed')
         if self.capability == 'controlled-recall-v1':
             require(self.recall is not None and self.recall.enabled is True,'Recall owner/readers not installed')
         if self.capability == 'controlled-formation-v1':
@@ -387,6 +390,9 @@ class HomeSceneRuntime:
 
     def execution(self, turn):
         implementation = SceneExecution
+        if self.composition.capability == 'controlled-context-v1':
+            from .context_runtime import ContextExecution
+            implementation = ContextExecution
         if self.composition.capability == 'controlled-formation-v1':
             from .formation_runtime import FormationExecution
             implementation = FormationExecution
@@ -414,6 +420,11 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
+                if execution.access.capability == 'controlled-context-v1':
+                    from .context_runtime import run_context
+                    run_context(execution, home, begin.snapshot.mori_messages, evidence)
+                    snapshot = home.snapshot(turn.session_id,turn.client_turn_id)
+                    return TurnOperationResult(snapshot,False,snapshot.turn.status=='pending',created)
                 subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1")
                 output = commit = None
                 if subjective:

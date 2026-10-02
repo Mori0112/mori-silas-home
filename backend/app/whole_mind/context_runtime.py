@@ -1,0 +1,141 @@
+"""Explicitly installed bounded Context composition. Not production activation."""
+import json
+import uuid
+
+from ..db.connection import immediate_transaction
+from .budget_dispatch import BudgetExecution, ControlledFixedAdapter, FrozenRequest
+from .budget import UNIT
+from .scene import canonical, require
+from .scene_runtime import SceneExecution
+from .context_input import RecentReader
+from .context_repository import ContextRepository, CAPABILITY
+
+OUTPUT='controlled-context-output-v1'
+PREFIX='原话保留说话者和时间；旧表达不是现行事实证明。只使用获准材料，不把缺口说成不存在。'
+
+
+def direct_reply(text='我在。'):
+    return dict(contract=OUTPUT,branch='direct_reply',reply=[dict(role='silas',type='text',content=text,metadata={})])
+
+
+def validate_output(value, phase):
+    require(type(value) is dict and value.get('contract')==OUTPUT,'Unknown Context output')
+    if value.get('branch')=='direct_reply':
+        require(set(value)=={'contract','branch','reply'},'Mixed Context reply effect')
+        from ..turn_service import _normalize_provider_output
+        _normalize_provider_output(value['reply'])
+    else:
+        require(phase=='g0' and set(value)=={'contract','branch','query'} and value['branch']=='recall_proposal',
+                'Unapproved Context branch/loop')
+        from .recall import RecallQuery
+        require(value['query'] is not None,'Empty search proposal')
+        RecallQuery.parse(value['query'])
+    return value
+
+
+class ContextAdapter(ControlledFixedAdapter):
+    """Fixed controlled byte responder, not a real model or fidelity claim."""
+    capability=CAPABILITY
+
+    def __init__(self, output=None):
+        output=direct_reply() if output is None else output
+        validate_output(output,'g0')
+        super().__init__(output)
+        self.received=[]
+
+    def prepare(self, context, kind, policy):
+        require(kind in ('g0','g1') and type(context) is dict,'Unknown Context dispatch')
+        require(len(self.output)<=policy.output_limit,'Controlled output cannot fit before dispatch')
+        return FrozenRequest(canonical(dict(messages=context['messages'],omission=context['omission'],
+            recall=context.get('recall'),prefix=PREFIX,kind=kind,tools=[],output_limit=policy.output_limit,
+            configuration=policy.configuration,capability=CAPABILITY,unit=UNIT)).encode())
+
+    def dispatch(self, request):
+        self.received.append(json.loads(request.wire))
+        return super().dispatch(request)
+
+
+class ContextComposition:
+    def __init__(self, authorize, *, enabled=False):
+        require(callable(authorize),'Named Context authority required')
+        self.authorize,self.enabled=authorize,enabled
+
+    def permits(self,e,operation):
+        return (self.enabled is True and e.access.capability==CAPABILITY and e.home is not None
+                and self.authorize(e.connection,e.access.subject,e.permit.scene,operation) is True)
+
+
+class ContextExecution(SceneExecution):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.reader=None; self.material=None; self.refs=None; self.omission=None
+        self.phase='g0'; self.read_stats=None; self.last_denial=None
+
+    def accepting(self,action):
+        if not self.composition.context.permits(self,action) or not super().accepting(action):
+            return False
+        if action in ('admit','cancel') or self.refs is None: return True
+        try:
+            values,self.read_stats=self.reader.validate(self.refs)
+            require(values==self.material['messages'],'Changed assembled sources')
+            return True
+        except (ValueError,RuntimeError) as error:
+            # Normal denial commits synchronized source restrictions. SQLite
+            # errors (including an interrupted transaction) are never resumed.
+            self.last_denial=str(error)
+            self.composition.phase_hook('context_denied:'+str(error))
+            return False
+
+    def request_scope(self):
+        return dict(scene=self.permit.scene.encode(),attempt=self.permit.attempt.encode(),fence=self.permit.fence,
+                    snapshot=self.repo.read(self.permit.scene)['sealed'],configuration=self.access.configuration)
+
+    def read_material(self):
+        self.reader=RecentReader(self)
+        p=self.dispatcher.composition.policy
+        def fits(messages):
+            # Reserve the declared Recall result space before optional history.
+            # All real wrappers and the Scene binding are measured, not guessed.
+            request=self.dispatcher.composition.adapter.prepare(dict(messages=messages,omission=None,recall=None),'g0',p)
+            body=json.loads(request.wire); body['scene']=self.request_scope()
+            return len(canonical(body).encode())+p.output_limit+1000<=p.request_limit
+        self.refs,messages,self.omission=self.reader.capture(fits)
+        self.material=dict(messages=messages,omission=self.omission,recall=None)
+        with immediate_transaction(self.connection):
+            allowed=self.accepting('context_read')
+        require(allowed,'Context initial source check refused: '+str(self.last_denial))
+        return self.material
+
+    def validate_request(self,request):
+        e=self
+        require(e.connection.in_transaction,'Context use outside final transaction')
+        actual=json.loads(request.wire)
+        expected=json.loads(e.dispatcher.composition.adapter.prepare(e.material,e.phase,e.dispatcher.composition.policy).wire)
+        expected['scene']=self.request_scope()
+        require(canonical(actual)==canonical(expected),'Changed final Context payload')
+        ContextRepository(e.connection).bind_call(e,e.phase,e.refs,e.omission,request,e.read_stats)
+
+    def generate(self,messages,evidence):
+        binding=BudgetExecution(uuid.UUID(self.home.id),self.access.subject,self.access.work,'home-turn-v1',
+            'context:'+self.phase+':'+str(self.home.attempt_no),self.phase,self.authority,
+            prior_home_attempts=self.home.attempt_no-1,context_phase=self.phase,accepting_guard=self.accepting,
+            request_validator=self.validate_request,request_scope=self.request_scope)
+        return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
+
+
+def run_context(e,home,messages,evidence):
+    """Early B1 vertical slice; search is fail-closed until its real port lands."""
+    from ..turn_service import _normalize_provider_output
+    output=validate_output(e.generate(messages,evidence),'g0')
+    require(output['branch']=='direct_reply','Context search path not installed yet')
+    final=_normalize_provider_output(output['reply'])
+    e.composition.phase_hook('context_before_reply')
+    with immediate_transaction(e.connection):
+        allowed=e.accepting('reply')
+        if allowed:
+            done=home.complete(e.home.id,e.home.attempt_no,final,_scene_guard=lambda c,r,op:e.accepting('reply'))
+            require(done.applied,'Context reply not accepted')
+            ContextRepository(e.connection).accept_reply(e,[['g0',e.home.attempt_no]])
+            e.repo.advance(e.access,e.permit,'finish',dict(reason='context_reply_accepted'))
+    require(allowed,'Context final source authority refused: '+str(e.last_denial))
+    e.composition.phase_hook('completed')

@@ -131,6 +131,7 @@ class BudgetExecution:
     prior_scene_attempts: tuple[str, ...] = ()
     request_validator: object = None
     parent_chain: object = None
+    context_phase: str | None = None
 
 
 class BudgetComposition:
@@ -143,7 +144,7 @@ class BudgetComposition:
     production composition/environment switch installs this authority.
     """
     def __init__(self, policy, adapter, deployment_check, *, enabled=False, clock=None):
-        require(adapter.capability in ("controlled-provider-v1", "controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1"), "Unsupported dispatch/retry contract")
+        require(adapter.capability in ("controlled-provider-v1", "controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1", "controlled-context-v1"), "Unsupported dispatch/retry contract")
         self.policy, self.adapter = policy, adapter
         self.deployment_check, self.enabled = deployment_check, enabled
         self.clock = clock or (lambda: time.time_ns() // 1000000)
@@ -190,7 +191,7 @@ class MeteredDispatcher:
     def dispatch(self, context, binding, *, on_admitted=None):
         c, p = self.composition, self.composition.policy
         require(c.enabled is True and type(binding) is BudgetExecution, "Budget dispatch disabled/unbound")
-        if c.adapter.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1"):
+        if c.adapter.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1", "controlled-context-v1"):
             require(binding.accepting_guard is not None and binding.request_scope is not None
                     and (binding.issuer == "home-turn-v1" or (c.adapter.capability == 'controlled-memory-v1'
                         and binding.issuer == 'controlled-scene-v1' and callable(binding.parent_chain))
@@ -204,6 +205,13 @@ class MeteredDispatcher:
                 and binding.issuer=='controlled-scene-v1' and callable(binding.parent_chain)), 'Unapproved budget parent binding')
         subject = SubjectIdentityRepository(self.connection).resolve_silas().id
         require(binding.subject == subject and type(binding.namespace) is uuid.UUID, "Foreign dispatch binding")
+        if binding.context_phase is not None:
+            require(c.adapter.capability == 'controlled-context-v1' and binding.issuer == 'home-turn-v1'
+                    and binding.context_phase in ('g0','g1') and binding.attempt ==
+                    'context:'+binding.context_phase+':'+str(binding.prior_home_attempts+1),
+                    'Unissued Context dispatch phase')
+        else:
+            require(c.adapter.capability != 'controlled-context-v1', 'Missing Context dispatch phase')
         pending = binding.guard
 
         def execute(action, args, stage, guard=pending):
@@ -248,6 +256,9 @@ class MeteredDispatcher:
         if binding.prior_home_attempts:
             require(binding.issuer == "home-turn-v1" and integer(binding.prior_home_attempts) <= MAX_RETRY_HISTORY, "Retry history work bound exceeded")
             prior_attempts = tuple(str(n) for n in range(1,binding.prior_home_attempts + 1))
+            if binding.context_phase is not None:
+                # Closed two-phase lookup; the Home history bound remains 128.
+                prior_attempts = tuple('context:'+phase+':'+n for n in prior_attempts for phase in ('g0','g1'))
         if prior_attempts:
             require(pending(), "Retry recovery authority lost")
             chain_id = issued("chain", [subject.to_database(), binding.issuer, binding.work])
