@@ -59,6 +59,8 @@ class ContextComposition:
     def __init__(self, authorize, *, enabled=False):
         require(callable(authorize),'Named Context authority required')
         self.authorize,self.enabled=authorize,enabled
+        from .context_checks import CheckRuntime
+        self.checks=CheckRuntime()
 
     def permits(self,e,operation):
         return (self.enabled is True and e.access.capability==CAPABILITY and e.home is not None
@@ -101,6 +103,7 @@ class ContextExecution(SceneExecution):
             return len(canonical(body).encode())+p.output_limit+1000<=p.request_limit
         self.refs,messages,self.omission=self.reader.capture(fits)
         self.material=dict(messages=messages,omission=self.omission,recall=None)
+        self.reader.prepare(self.refs)
         with immediate_transaction(self.connection):
             allowed=self.accepting('context_read')
         require(allowed,'Context initial source check refused: '+str(self.last_denial))

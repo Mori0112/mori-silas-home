@@ -1,5 +1,27 @@
 # F2-4 Current Context — implementation / review record
 
+## 2026-10-02 C1 candidate authorization (in progress, NOT APPROVED)
+
+Start: `c128f232e76a24e456fe6643245aff3a76df9673`, clean. Remote main checked:
+`676665600934ac2119db036c808d5a51ae338dfc`. The supplied candidate authorization
+is 13942 bytes, SHA256 `dae1fd57b0cb65308c426f6d9583b213b3a7229c68ddff4f769e7f8c79a8fce9`;
+design SHA256 `81e675f87d12b3b6bc58cde25f9892d76b3e91410453514c2fda8f15edd55a2d`;
+review SHA256 `69b75a26818e69193f241aac80bd8054a5e028084dd865312c364d841607d675`.
+All input member lengths/hashes match the supplied manifest.
+
+T1/T2 are externally CLOSED for the previous limited difference. C1 remains
+unproved. This authorization permits only a controlled C1 candidate, its bounded
+structural records/barriers/recheck and necessary local persistence verification.
+The two approved F0 Transactions paragraphs are applied before runtime changes;
+the other five F0 documents and default recursive GateLimits remain unchanged.
+Profile: accepted `controlled-context-v1` G0 calls and the installed
+`controlled-provider-v1` producer with admitted Mori Evidence leaves only.
+No implicit profile extension to G1, Recall, Memory, Action or production.
+No B2, full backend run, push/PR/merge or later package is authorized.
+
+This section records implementation as it happens; it does not replace any red
+test or acceptance history below. Historical statuses remain tied to their SHA.
+
 Status: B1 PARTIAL / C1 EARLY GATE OPEN / NOT APPROVED. Stopped at the authorized
 early feasibility gate; no production activation. This is not package completion.
 

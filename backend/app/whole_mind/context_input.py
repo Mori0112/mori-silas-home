@@ -191,6 +191,8 @@ class RecentReader:
         upper=max((m['created_at_ms'],m['id']) for m in snapshot['messages'])
         self.grant=RecentGrant(e.access.subject.to_database(),e.permit.scene.encode(),e.permit.attempt.encode(),
             e.permit.fence,e.home.session_id,e.home.id,now,now+300000,upper,e.access.configuration,snapshot['chain'])
+        from .context_checks import CheckService
+        self.check_service=CheckService(self)
 
     def authority(self):
         e,g=self.e,self.grant
@@ -256,7 +258,14 @@ class RecentReader:
         selected=sorted(current+[item for group in units for item in group],key=lambda p:(p[1]['at'],p[1]['id']))
         return [r for r,_ in selected],[v for _,v in selected],omission
 
+    def prepare(self, refs):
+        return self.check_service.prepare(refs)
+
     def validate(self, refs):
+        return self.check_service.validate(refs)
+
+    def validate_recursive(self, refs):
+        # Original T1/T2 checker remains an explicit bounded reference path.
         self.authority()
         e=self.e
         require(e.connection.in_transaction,'Final source check requires accepting transaction')
