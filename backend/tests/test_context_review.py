@@ -114,6 +114,8 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_t1_recent_mori_final_read_uses_fresh_composition_clock(self):
         adapter = await self.accepted(future=True)
         prior_turn = self.turn
+        app = fixture.SceneDispatchTests.app(self, adapter=adapter, scene=SceneComposition(
+            enabled=True,context=ContextComposition(lambda *args: True,enabled=True)))
         capture = RecentReader.capture
         observations = []
         def cross(reader, fits):
@@ -122,8 +124,8 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
             reader.e.composition.clock = lambda: self.after
             return result
         with patch.object(RecentReader, 'capture', cross):
-            async with self.app_instance.router.lifespan_context(self.app_instance):
-                _, result = await self.send(self.app_instance, self.body('新的当前输入'))
+            async with app.router.lifespan_context(app):
+                _, result = await self.send(app, self.body('新的当前输入'))
         self.assertEqual(len(observations), 1)
         self.assertTrue(any(r['turn']==prior_turn and r['role']=='mori' for r in observations[0]))
         self.assertEqual(result['data']['turn']['status'], 'failed', result)
