@@ -191,8 +191,13 @@ class RecentReader:
         upper=max((m['created_at_ms'],m['id']) for m in snapshot['messages'])
         self.grant=RecentGrant(e.access.subject.to_database(),e.permit.scene.encode(),e.permit.attempt.encode(),
             e.permit.fence,e.home.session_id,e.home.id,now,now+300000,upper,e.access.configuration,snapshot['chain'])
-        from .context_checks import CheckService
-        self.check_service=CheckService(self)
+        if getattr(e.composition.context, 'recent_disclosure', False) is True:
+            from .recent_disclosure import DisclosureService
+            self.check_service=DisclosureService(self)
+            self.check_service.maintain()
+        else:
+            from .context_checks import CheckService
+            self.check_service=CheckService(self)
 
     def authority(self):
         e,g=self.e,self.grant
@@ -203,6 +208,9 @@ class RecentReader:
     def reference(self, row):
         self.authority()
         e,g=self.e,self.grant
+        if getattr(e.composition.context, 'recent_disclosure', False) is True:
+            with immediate_transaction(e.connection):
+                self.check_service.header(row)
         require(row['session_id']==g.session and (row['created_at_ms'],row['id'])<=g.upper
                 and row['role'] in ('mori','silas') and row['type'] in ('text','link')
                 and row['status']=='sent' and row['deleted_at_ms'] is None and row['recalled_at_ms'] is None,

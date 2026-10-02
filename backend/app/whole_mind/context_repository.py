@@ -76,4 +76,9 @@ class ContextRepository:
                    turn=e.home.id,acceptance=home_digest(accepted),phases=phases)
         self.connection.execute('INSERT INTO mind_context_uses VALUES(?,?,?,?)',
             (value['scene'],value['subject'],canonical(value),digest(value)))
+        if getattr(e.composition.context,'recent_disclosure',False) is True:
+            from .recent_disclosure import DisclosureRepository
+            _, rows=read_completion(self.connection,e.home.id)
+            for row in rows:
+                DisclosureRepository(self.connection).cover(row['id'],value['subject'])
         return self.use(value['scene'])
