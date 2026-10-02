@@ -10,18 +10,19 @@ from app.db.connection import connect_existing_database, immediate_transaction
 from app.db import migrator
 from app.whole_mind.recent_disclosure import DisclosureRepository
 from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
-from tests.test_recent_disclosure import RecentDisclosureTests
+from tests import test_recent_disclosure as disclosure_fixture
 
 
 class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
-    setUp=RecentDisclosureTests.setUp
-    body=RecentDisclosureTests.body
-    send=RecentDisclosureTests.send
-    app=RecentDisclosureTests.app
-    old_source=RecentDisclosureTests.old_source
-    indirect_chain=RecentDisclosureTests.indirect_chain
-    no_indirect_disclosure=RecentDisclosureTests.no_indirect_disclosure
-    restrict=RecentDisclosureTests.restrict
+    setUp=disclosure_fixture.RecentDisclosureTests.setUp
+    body=disclosure_fixture.RecentDisclosureTests.body
+    send=disclosure_fixture.RecentDisclosureTests.send
+    app=disclosure_fixture.RecentDisclosureTests.app
+    old_source=disclosure_fixture.RecentDisclosureTests.old_source
+    chain=disclosure_fixture.RecentDisclosureTests.chain
+    indirect_chain=disclosure_fixture.RecentDisclosureTests.indirect_chain
+    no_indirect_disclosure=disclosure_fixture.RecentDisclosureTests.no_indirect_disclosure
+    restrict=disclosure_fixture.RecentDisclosureTests.restrict
 
     def values(self,reply):
         return tuple(self.c.execute('SELECT target,subject_id,scene_id,call_digest,count(*) '
@@ -132,3 +133,65 @@ class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(reply,{m['id'] for m in self.adapter.received[-1]['messages']})
         self.assertEqual(self.counts(reply),(1,1,1,0))
         print('RD_V1_22_UPGRADE=nonempty weak21 preserved; failed migration rolled back; strict not auto-filled; legitimate readback accepted',flush=True)
+
+    async def test_weak_missing_owner_never_authorizes_actual_home(self):
+        _,reply=await self.old_source(missing=True,version=21,upgrade=False)
+        # Preserve the actual weak-v21 defect as an installed preimage. The old
+        # SQL accepts it although the real source owner cannot read its input.
+        self.c.execute('INSERT INTO mind_recent_coverage VALUES(?,?,?,?,?)',self.values(reply))
+        migrator.upgrade_database(self.path)
+        before=self.counts(reply)
+        self.assertEqual(before,(0,1,1,1))
+        repo=DisclosureRepository(self.c)
+        with self.assertRaises(sqlite3.DatabaseError):
+            with immediate_transaction(self.c):self.insert_strict(self.c,self.values(reply))
+        self.assertEqual(self.counts(reply),before)
+        app=self.app()
+        async with app.router.lifespan_context(app):_,result=await self.send(app,self.body('弱覆盖不能授权'))
+        self.assertEqual(result['data']['turn']['status'],'failed',result)
+        self.assertEqual((self.adapter.calls,self.provider.calls),(0,0))
+        self.assertEqual(result['data']['silas_messages'],[])
+        self.assertEqual(self.counts(reply),before)
+
+    async def test_parent_before_child_and_no_recursive_ancestor_rescan(self):
+        _,replies=await self.chain()
+        repo=DisclosureRepository(self.c)
+        before=[self.counts(r) for r in replies]
+        # Deliberate fixture corruption in a rolled-back transaction: remove
+        # ONLY the new verified projection, keep genuine call/use/Home owners
+        # and weak edges. It must not become a trusted induction base.
+        trigger=self.c.execute("SELECT sql FROM sqlite_schema WHERE name='recent_owner_no_delete'").fetchone()[0]
+        self.c.execute('BEGIN IMMEDIATE')
+        try:
+            self.c.execute('DROP TRIGGER recent_owner_no_delete')
+            self.c.execute('DELETE FROM mind_recent_owner_coverage')
+            self.c.execute(trigger)
+            for child in replies[1:]:
+                with self.assertRaises(sqlite3.DatabaseError):self.insert_strict(self.c,self.values(child))
+                self.assertEqual(self.counts(child)[0],0)
+            for target in replies:
+                with patch.object(repo,'_owner_inputs',wraps=repo._owner_inputs) as reads:
+                    repo.cover(target,SUBJECT.to_database())
+                actual_parents={r[0] for r in self.c.execute("SELECT e.source FROM mind_recent_expected_edges e JOIN messages m ON m.id=e.source WHERE e.target=? AND m.role='silas'",(target,))}
+                # Each of cover preflight + SQL callback visits just this
+                # owner's direct inputs and direct producing parents once.
+                self.assertEqual(len(reads.call_args_list),2*(1+len(actual_parents)))
+                self.assertEqual({c.args[0] for c in reads.call_args_list},{target,*actual_parents})
+                self.assertEqual(self.counts(target)[0],1)
+        finally:self.c.rollback()
+        self.assertEqual([self.counts(r) for r in replies],before)
+
+    async def test_filtered_input_cannot_disappear_from_pending_or_acceptance(self):
+        _,reply=await self.old_source(missing=False,quarantine=False)
+        values=self.values(reply);before=self.counts(reply)
+        DisclosureRepository(self.c)
+        self.c.execute('BEGIN IMMEDIATE')
+        try:
+            # Corrupt the derived view, not the real owner inputs. This models
+            # the filtered-input gap; strict acceptance cannot trust the view.
+            self.c.execute('DROP VIEW mind_recent_expected_edges')
+            self.c.execute('CREATE VIEW mind_recent_expected_edges AS SELECT subject_id,target,source,source_version,scene_id,call_digest,ordinal,reference_json FROM (SELECT NULL AS subject_id,NULL AS target,NULL AS source,NULL AS source_version,NULL AS scene_id,NULL AS call_digest,NULL AS ordinal,NULL AS reference_json) WHERE 0')
+            self.assertEqual(self.counts(reply),before)
+            with self.assertRaises(sqlite3.DatabaseError):self.insert_strict(self.c,values)
+            self.assertEqual(self.counts(reply),before)
+        finally:self.c.rollback()
