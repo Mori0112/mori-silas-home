@@ -239,7 +239,12 @@ class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
                     self.c.execute(guard)
                     triggers=[tuple(r) for r in self.c.execute("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?",(table,))]
                     for name,_ in triggers:self.c.execute('DROP TRIGGER "'+name+'"')
-                    self.c.execute('UPDATE '+table+' SET data_json=? WHERE '+key+'=?',('{}',value))
+                    if table.startswith('mind_context_'):
+                        # Keep the SQL closed header shape, corrupt its owner
+                        # digest; do not disable CHECK constraints for a test.
+                        self.c.execute('UPDATE '+table+' SET digest=? WHERE '+key+'=?',('0'*64,value))
+                    else:
+                        self.c.execute('UPDATE '+table+' SET data_json=? WHERE '+key+'=?',('{}',value))
                     for _,sql in triggers:self.c.execute(sql)
                     with self.assertRaises(sqlite3.DatabaseError):self.insert_strict(self.c,values)
                     self.assertEqual(self.counts(target)[0],0)
