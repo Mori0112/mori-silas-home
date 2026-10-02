@@ -39,6 +39,21 @@ BEGIN SELECT RAISE(ABORT,'Immutable Home change'); END;
 CREATE TRIGGER home_recent_change_no_replace BEFORE INSERT ON home_recent_changes
 WHEN EXISTS(SELECT 1 FROM home_recent_changes WHERE sequence=NEW.sequence)
 BEGIN SELECT RAISE(ABORT,'Immutable Home change'); END;
+CREATE TRIGGER home_recent_turn_update AFTER UPDATE ON turns
+WHEN OLD.status='completed'
+BEGIN
+ INSERT INTO home_recent_changes(message_id,old_version,new_version,kind)
+ SELECT id,version,version,'restriction' FROM messages WHERE turn_id=OLD.id;
+END;
+CREATE TRIGGER home_recent_turn_delete BEFORE DELETE ON turns
+BEGIN
+ INSERT INTO home_recent_changes(message_id,old_version,new_version,kind)
+ SELECT id,version,NULL,'restriction' FROM messages WHERE turn_id=OLD.id;
+END;
+-- Existing lifecycle restrictions predate this journal, not the restriction.
+INSERT INTO home_recent_changes(message_id,old_version,new_version,kind)
+ SELECT id,version,version,'restriction' FROM messages
+ WHERE deleted_at_ms IS NOT NULL OR recalled_at_ms IS NOT NULL OR status='recalled';
 
 -- Authoritative前像 stays in Context/Home. This view includes every G0 input,
 -- not a substring, selected premise, or generated reply's word overlap.
@@ -54,7 +69,17 @@ JOIN home_reply_acceptances a ON a.turn_id=json_extract(u.data_json,'$.turn')
 JOIN json_each(a.data_json,'$.batch') b
 JOIN json_each(c.data_json,'$.refs') r
 WHERE json_array_length(json_extract(u.data_json,'$.phases'))=1
- AND json_extract(u.data_json,'$.phases[0][0]')='g0';
+ AND json_extract(u.data_json,'$.phases[0][0]')='g0'
+UNION ALL
+SELECT s.subject_id,json_extract(b.value,'$.id'),json_extract(i.value,'$.pin.source'),
+ json_extract(i.value,'$.pin.version'),s.id,json_extract(s.data_json,'$.sealed'),i.key,i.value
+FROM mind_scenes s JOIN mind_scene_inputs sn ON sn.scene_id=s.id
+JOIN home_reply_acceptances a ON a.turn_id=json_extract(s.data_json,'$.home_turn')
+JOIN json_each(a.data_json,'$.batch') b
+JOIN json_each(json_extract(sn.data_json,'$.manifest'),'$.inputs') i
+WHERE json_extract(s.data_json,'$.capability')='controlled-provider-v1'
+ AND json_extract(s.data_json,'$.status')='completed'
+ AND json_extract(i.value,'$.pin.kind')='evidence';
 
 CREATE TABLE mind_recent_coverage (
  target TEXT PRIMARY KEY,
@@ -107,6 +132,14 @@ CREATE TRIGGER recent_use_registered AFTER INSERT ON mind_context_uses
 BEGIN
  INSERT INTO mind_recent_pending_coverage
  SELECT DISTINCT target FROM mind_recent_expected_edges WHERE scene_id=NEW.scene_id;
+END;
+CREATE TRIGGER recent_legacy_registered AFTER UPDATE ON mind_scenes
+WHEN json_extract(NEW.data_json,'$.capability')='controlled-provider-v1'
+ AND json_extract(NEW.data_json,'$.status')='completed'
+ AND json_extract(OLD.data_json,'$.status')<>'completed'
+BEGIN
+ INSERT INTO mind_recent_pending_coverage
+ SELECT DISTINCT target FROM mind_recent_expected_edges WHERE scene_id=NEW.id;
 END;
 CREATE TRIGGER recent_coverage_no_update BEFORE UPDATE ON mind_recent_coverage
 BEGIN SELECT RAISE(ABORT,'Immutable coverage'); END;

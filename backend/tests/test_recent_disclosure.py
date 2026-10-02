@@ -11,6 +11,7 @@ from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
 from app.whole_mind.recent_disclosure import DisclosureRepository, DisclosureChange
 from app.whole_mind.context_runtime import ContextAdapter, ContextComposition
 from app.whole_mind.scene_runtime import SceneComposition
+from app.db.repositories import MessageRepository
 from tests import test_scene_dispatch as fixture
 
 
@@ -139,3 +140,69 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         parents={r[0] for r in self.c.execute('SELECT source FROM mind_recent_edges WHERE target=?',(target,))}
         self.assertEqual(parents,{result['data']['mori_messages'][0]['id']})
         self.assertTrue(all(self.c.execute('SELECT 1 FROM messages WHERE id=?',(r,)).fetchone() for r in replies))
+
+    async def test_v1_legacy_provider_ancestry_is_not_an_independent_leaf(self):
+        legacy = fixture.SceneDispatchTests.app(self)
+        async with legacy.router.lifespan_context(legacy):
+            _, result = await self.send(legacy, self.body('旧 provider 的真实来源 A'))
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        root = result['data']['mori_messages'][0]['id']
+        old_reply = result['data']['silas_messages'][0]['id']
+        app = self.app()
+        async with app.router.lifespan_context(app):
+            _, result = await self.send(app,self.body('B 实际看过旧回复'))
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertIn(old_reply,{m['id'] for m in self.adapter.received[-1]['messages']})
+        reply = result['data']['silas_messages'][0]['id']
+        key=self.restrict(root)
+        repo=DisclosureRepository(self.c)
+        with immediate_transaction(self.c):
+            for _ in range(12):
+                if repo.page() is None: break
+            else: self.fail('Finite closure did not finish')
+        self.assertTrue({root,old_reply,reply} <= {r[0] for r in self.c.execute(
+            'SELECT node FROM mind_recent_walk WHERE restriction_id=?',(key,))})
+
+    async def test_v1_nonempty_upgrade_rollback_and_old_home_restriction(self):
+        from app.db import migrator
+        from pathlib import Path
+        import shutil
+        old_dir=Path(self.tmp.name)/'old-migrations'; old_dir.mkdir()
+        for migration in migrator.MIGRATIONS_DIR.glob('*.sql'):
+            if int(migration.name[:4])<=20: shutil.copy2(migration,old_dir/migration.name)
+        self.c.close()
+        self.path=Path(self.tmp.name)/'old.sqlite3'
+        load=migrator.load_migrations
+        with patch.object(migrator,'load_migrations',side_effect=lambda directory=migrator.MIGRATIONS_DIR:
+                          load(old_dir if directory==migrator.MIGRATIONS_DIR else directory)):
+            migrator.initialize_database(self.path)
+            self.c=connect_existing_database(self.path); self.addCleanup(self.c.close)
+            app=fixture.SceneDispatchTests.app(self)
+            async with app.router.lifespan_context(app):
+                _, result=await self.send(app,self.body('旧库已有的合法真实接受'))
+            self.assertEqual(result['data']['turn']['status'],'completed',result)
+            root=result['data']['mori_messages'][0]['id']
+            MessageRepository(self.c).soft_delete(root)
+        def old_state():
+            tables=[r[0] for r in self.c.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+            return {name:[tuple(r) for r in self.c.execute('SELECT * FROM "'+name+'" ORDER BY 1,2')] for name in tables}
+        before=old_state()
+        bad=Path(self.tmp.name)/'bad'; shutil.copytree(migrator.MIGRATIONS_DIR,bad)
+        sql=bad/'0021_recent_disclosure.sql'
+        sql.write_bytes(sql.read_bytes()+b'\nSELECT deliberate_failure;\n')
+        with self.assertRaises(migrator.MigrationError):
+            migrator.upgrade_database(self.path,migrations_dir=bad)
+        self.assertEqual(old_state(),before)
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,))
+        after=old_state()
+        for name, rows in before.items():
+            self.assertEqual(after[name][:len(rows)] if name=='schema_migrations' else after[name],rows,name)
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,())
+        app=self.app()
+        async with app.router.lifespan_context(app):
+            _, next_result=await self.send(app,self.body('全新合法输入'))
+        self.assertEqual(next_result['data']['turn']['status'],'completed',next_result)
+        self.assertEqual([m['content'] for m in self.adapter.received[-1]['messages']],['全新合法输入'])
+        old_reply=result['data']['silas_messages'][0]['id']
+        self.assertIsNotNone(self.c.execute('SELECT 1 FROM mind_recent_walk WHERE node=?',(old_reply,)).fetchone())
+        print('V1_MIGRATION=real nonempty v20; atomic failed upgrade; old restrictions retained; unchanged old rows',flush=True)

@@ -89,11 +89,28 @@ class DisclosureRepository:
                 'Missing or foreign actual input coverage')
         repo = ContextRepository(self.c)
         use = repo.use(expected[0]['scene_id'])
-        require(use is not None and len(use['phases']) == 1 and use['phases'][0][0] == 'g0', 'Unsupported producer')
-        call = repo.call(expected[0]['scene_id'], *use['phases'][0])
-        require(len(call['refs']) == len(expected), 'Missing actual input')
-        for r, ref in zip(expected, call['refs']):
+        if use is not None:
+            require(len(use['phases']) == 1 and use['phases'][0][0] == 'g0', 'Unsupported producer')
+            call = repo.call(expected[0]['scene_id'], *use['phases'][0])
+            inputs = call['refs']
+        else:
+            from .reply_source import _producer
+            from .identity import SubjectId
+            turn = self.c.execute('SELECT turn_id FROM messages WHERE id=?', (target,)).fetchone()
+            require(turn is not None, 'Missing legacy reply')
+            acceptance, _ = read_completion(self.c, turn[0])
+            producer = _producer(self.c, SubjectId.from_database(subject), acceptance)
+            require(producer['status'] == 'complete', 'Unknown producing input')
+            inputs = json.loads(producer['manifest'])['inputs']
+            require(all(i['pin']['kind'] == 'evidence' for i in inputs), 'Uninstalled legacy input owner')
+        require(len(inputs) == len(expected), 'Missing actual input')
+        for r, ref in zip(expected, inputs):
             require(json.loads(r['reference_json']) == ref, 'Changed actual input')
+            source = self.c.execute('SELECT role FROM messages WHERE id=?', (r['source'],)).fetchone()
+            require(source is not None, 'Missing influencing source')
+            if source['role'] == 'silas':
+                require(self.c.execute('SELECT 1 FROM mind_recent_expected_edges WHERE target=? LIMIT 1',
+                                      (r['source'],)).fetchone(), 'Uninstalled influencing producer')
         old = self.c.execute('SELECT * FROM mind_recent_coverage WHERE target=?', (target,)).fetchone()
         values = (target, subject, expected[0]['scene_id'], expected[0]['call_digest'], len(expected))
         if old is None:
