@@ -87,7 +87,7 @@ CREATE TABLE mind_context_checks (
  AND json_extract(data_json,'$.id')=id AND json_extract(data_json,'$.scope')=scope
  AND json_extract(data_json,'$.node')=node AND json_extract(data_json,'$.subject')=subject_id,0))
 ) WITHOUT ROWID;
-CREATE INDEX mind_context_checks_lookup ON mind_context_checks(scope,node);
+CREATE INDEX mind_context_checks_lookup ON mind_context_checks(scope,node,json_extract(data_json,'$.checked') DESC,id DESC);
 CREATE INDEX mind_context_checks_producer ON mind_context_checks(json_extract(data_json,'$.producer.scene'));
 CREATE TRIGGER c1_existing_dependency_edge AFTER INSERT ON mind_dependency_edges
 WHEN EXISTS(SELECT 1 FROM mind_dependency_manifests m JOIN mind_context_checks p
@@ -99,6 +99,9 @@ BEGIN UPDATE mind_context_revision SET revision=revision+1 WHERE singleton=1; EN
 CREATE TRIGGER c1_subject_update AFTER UPDATE ON mind_subjects
 BEGIN UPDATE mind_context_revision SET revision=revision+1 WHERE singleton=1; END;
 CREATE TRIGGER c1_subject_delete AFTER DELETE ON mind_subjects
+BEGIN UPDATE mind_context_revision SET revision=revision+1 WHERE singleton=1; END;
+CREATE TRIGGER c1_subject_replace BEFORE INSERT ON mind_subjects
+WHEN EXISTS(SELECT 1 FROM mind_subjects WHERE id=NEW.id OR subject_key=NEW.subject_key OR rowid=NEW.rowid)
 BEGIN UPDATE mind_context_revision SET revision=revision+1 WHERE singleton=1; END;
 CREATE TABLE mind_context_check_edges (
  check_id TEXT NOT NULL REFERENCES mind_context_checks(id),

@@ -91,7 +91,7 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1","controlled-recall-v1"),"Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1","controlled-recall-v1","controlled-context-v1"),"Unknown recovery capability")
     action_capability = state["capability"] == "controlled-action-v1"
     formation_capability = state['capability'] == 'controlled-formation-v1'
     memory_capability = state['capability'] in ('controlled-memory-v1','controlled-formation-v1')
@@ -101,6 +101,20 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     recall_result = None
     recall_events = []
     delivery = None
+    if state['capability']=='controlled-context-v1':
+        from .context_repository import ContextRepository
+        context=ContextRepository(connection)
+        uses=context.use(state['id'])
+        require(state['status']!='completed' or uses is not None,'Missing completed Context use')
+        calls=[]
+        for row in connection.execute('SELECT phase,attempt FROM mind_context_calls WHERE scene_id=? ORDER BY phase,attempt',
+                                      (state['id'],)):
+            require(row['phase']=='g0','Context recovery profile not installed')
+            call=context.call(state['id'],*tuple(row)); calls.append(call['reservation'])
+        observations.append(EffectReadback('context_calls','context-call-v1',state['id'],True,
+                            'present' if calls else 'verified_absent',tuple(calls)))
+        observations.append(EffectReadback('context_use','context-use-v1',state['id'],True,
+                            'present' if uses else 'verified_absent',(uses['scene'],) if uses else ()))
     if state['capability']=='controlled-recall-v1':
         from .recall_repository import RecallRepository
         owner=RecallRepository(connection)
@@ -256,6 +270,8 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(snapshot is None or (chain is not None and snapshot["chain"]==chain_id),"Missing Scene budget chain")
     reservations = []
     attempts=tuple(attempts)+tuple(v['attempt'] for v in recall_events if v['stage']=='started')
+    if state['capability']=='controlled-context-v1':
+        attempts=tuple('context:g0:'+str(n) for n in range(1,count+1))
     for attempt in attempts:
         r = budget.read(issued("reservation",[chain_id,attempt]))
         if r is None:

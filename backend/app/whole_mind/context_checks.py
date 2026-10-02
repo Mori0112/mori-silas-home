@@ -141,7 +141,11 @@ def load_call(c, subject, desc):
 
 def proof_row(row):
     v=json.loads(row['data_json'])
-    require(canonical(v)==row['data_json'] and digest(v)==row['digest'] and v['contract']=='c1-check-v1'
+    require(set(v)=={'contract','id','scope','node','subject','barrier','producer','call_digest','inputs','checked','until','height'}
+            and set(v['barrier'])=={'profile','home','mind','runtime','subject','configuration'}
+            and set(v['producer'])=={'scene','turn','use','acceptance','kind'}
+            and v['id']==digest(dict(v,id=''))
+            and canonical(v)==row['data_json'] and digest(v)==row['digest'] and v['contract']=='c1-check-v1'
             and v['id']==row['id'] and v['scope']==row['scope'] and v['node']==row['node']
             and v['subject']==row['subject_id'] and digest(v['barrier'])==v['scope']
             and digest(v['producer'])==v['node'] and 1<=len(v['inputs'])<=32
@@ -159,9 +163,9 @@ class ProofReader:
     def get(self, desc):
         node=digest(desc)
         if node in self.memo: return self.memo[node]
-        rows=self.c.execute('SELECT * FROM mind_context_checks WHERE scope=? AND node=?',
+        rows=self.c.execute('SELECT * FROM mind_context_checks WHERE scope=? AND node=? '
+                            "ORDER BY json_extract(data_json,'$.checked') DESC,id DESC LIMIT 1",
                             (self.scope,node)).fetchall()
-        require(len(rows)<=32,'C1 proof history per scope limit')
         self.reads+=1
         valid=[]
         for row in rows:
@@ -259,6 +263,19 @@ class CheckService:
                 current=self.barrier(meter,now)
                 if barrier is None: barrier=current
                 require(current==barrier,'C1 barrier changed during recheck; no mixed progress')
+                if sequence>1:
+                    # Persisted cursor, not local RAM, is the next slice's index.
+                    previous=meter.execute('SELECT * FROM mind_context_rechecks WHERE id=? AND sequence=?',
+                                           (job,sequence-1)).fetchone()
+                    require(previous is not None,'Missing C1 continuation')
+                    state=json.loads(previous['data_json'])
+                    require(digest(state)==previous['digest'] and canonical(state)==previous['data_json']
+                            and state['barrier']==barrier and state['roots']==roots
+                            and state['scene']==self.e.permit.scene.encode()
+                            and state['attempt']==self.e.permit.attempt.encode()
+                            and state['fence']==self.e.permit.fence and state['status']=='pending',
+                            'Stale/corrupt C1 continuation')
+                    root,stack=state['root'],state['frontier']
                 proofs=ProofReader(meter,self.e.access.subject,barrier,now)
                 # Traversal-local only: immutable producer readback is shared
                 # across child discovery in this one transaction, never a grant.
