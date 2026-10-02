@@ -141,3 +141,131 @@ evidence in the 30-test run. No real registered database checksum was rewritten.
 Start/end remote main: `676665600934ac2119db036c808d5a51ae338dfc`.
 Final handoff is an early-gate checkpoint, not a completed F2-4 final review.
 No push, PR, merge, production activation or next package. Existing work is kept.
+
+## 2026-10-02 limited continuation — T1/T2 repaired, C1 still blocked
+
+This section supersedes the *current* open-finding status above, not its history.
+Start `14b7d3931ac5da7fbe9d97c06b562fb7d70e148f`, clean; remote main still
+`676665600934ac2119db036c808d5a51ae338dfc`. Authorization: Mori's pasted
+“B1 早期复核与限定续工”: only T1/T2 and one C1 alternative within existing authority;
+stop if a new persistent eligibility authority or changed disclosure rule is needed.
+No such new authority has been implemented. B2 is NOT authorized by this checkpoint.
+
+### Red → repair → bounded regression (no stitched all-green claim)
+
+| Revision | Log | Actual result |
+|---|---|---|
+| `79a9125021e56988cdf5dacab0077a12ee1c705c` | limited-t1-t2-red.log | 4 FAIL: T2 real accounting failure; three T1 fixture preparation failures, **not** T1 reproduction |
+| `e93bb72d8b3c8f1f5c264c3974b7ea1e87f95b88` | limited-t1-setup-diagnostic.log | 1 FAIL; exposed fixture SQLite connection used in ASGI worker thread |
+| `0d56050cb46484bf6550e10bd1b4e39e38961ae3` | limited-t1-t2-real-red.log | 4 genuine FAIL: three expired-time permissions wrongly allowed; legacy height 0/nodes 1/edges 1 instead of 1/3/3 |
+| `712e185cf99debb8b254537749009ac72c225dec` | limited-t1-t2-first-green.log | Same 4/4 PASS after runtime repair |
+| `5a43f42ae8ad0c5b7321635512980a7ab8aecabf` | limited-t1-t2-expanded.log | 8 PASS / 1 fixture ERROR: tried to restart already-started Budget composition |
+| `82efa60256046fd65f8697495808ec31daf5f8d2` | limited-targeted-regression.log | 39/39 PASS, including 9 new narrow tests, 2 early Context positives, existing Budget/BUD-R1/Scene/Recall/FINAL-R1 |
+| same `82efa602` | limited-c1-still-red.log | 1 FAIL: original 24-round positive still stops at round 17 |
+
+Fixture repairs use a separately opened/closed connection on its owning thread,
+and a new legitimately started app composition on the same temporary Home.
+No global connection policy, owner result, budget or permission was weakened.
+Each run used the original fixed interpreter/dependencies, a fully migrated
+temporary file Home and real owners; no private data or model. Logs contain exact
+commands, environment, start/end SHA, timestamps and clean status.
+
+T1: one trusted current time per SourceCheck, supplied afresh by Scene composition
+at each RecentReader.validate. Capture time remains unchanged historical evidence.
+Real A2/Home fixtures register a future semantic restriction **before** Scene/input
+capture, complete before it applies, then cross its boundary with the same pin.
+Direct Mori, Context-producing reply and old controlled-provider reply all now
+refuse. The recent-Mori test crosses the trusted clock between actual capture and
+validation in a second real Home request: no second adapter call, reservation or
+reply/use. The first call's settled history remains. Four other roles remain
+permitted by the deliberately semantic-only restriction; no role collapse.
+
+T2: both Home-reference nodes and exact manifest-input nodes use `_begin/_finish`
+for the same cumulative nodes/edges/depth limits. Legacy inputs call `check_input`
+with their original typed pin and role; subtree height is no longer zero.
+Home-reference and bare manifest-input views are distinct structural nodes when
+both occur; no invented Home body reference is attached to a manifest-only pin.
+Same-traversal Evidence permission reuse is keyed by `(exact pin, role)`, never
+shared across uses or checks. All incoming edges are charged before cache lookup.
+Tests cover old/new producer shapes, two replies sharing a real old producing call,
+five roles, the inclusive 256-edge bound and cached height at depth 16/17.
+`depth` retains its old visited-recursion meaning; new `graph_depth` includes cached
+subtree heights and is only a checked lower bound if traversal aborts. `evidence_reads`
+counts distinct successful/attempted Evidence current-use evaluations per pin/role,
+not all repository calls or SQL statements. `work` counts progress-handler callbacks
+per 100 VM instructions; `bytes` is unique materialized Home-message canonical bytes.
+None is a provider token or billing measure.
+
+### C1 assessment: why no safe shortcut was installed
+
+1. `ContextRepository.bind_call/accept_reply` preserves all exact G0 direct refs
+   and the final Home acceptance in `mind_context_calls/uses`; later display
+   trimming does not alter earlier call records. Its `call/use` readers prove
+   canonical records, producing Scene/Subject, Home acceptance and settled Budget
+   binding. They do **not** certify current ancestor eligibility or completed
+   invalidation propagation.
+2. `0010_dependency_integrity.sql:72–100` reacts to changed Evidence versions and
+   new owner manifests through registered `mind_dependency_edges` only.
+   `DependencyRepository.is_restricted` checks obligations, not a completion
+   watermark. Context's additional recent-input refs are JSON in call records,
+   not registered Context dependent manifests. The Scene manifest only covers its
+   original Mori batch. Absence of an obligation cannot certify the rest of G0.
+3. Even registering the direct Context edges would not itself solve this:
+   `dependency_gate._Traversal.walk` still recursively reads pinned ancestors;
+   timed restrictions can activate without another version event. A successful
+   current-use proof would need exact coverage, current change/permission scope,
+   time horizon, corruption/reader failure and restart/restore invalidation rules.
+   No existing Context owner record supplies that proof. F0 Transactions §4.2/4.4
+   forbids treating an unpropagated/absent restriction as permission.
+4. Same-producing-call memoization is safe only inside one bounded check. It can
+   save reads for multiple reply messages but does not shorten the one-reply-per-
+   turn graph. No alternative implementation was added merely to save SQL while
+   claiming that C1 had closed. Nor were expressions relabelled as independent
+   Evidence/causal roots or historical-only to evade semantic-use restrictions.
+
+Current measured result after T1/T2 and a strengthened independent sink oracle:
+
+| Round | Direct refs | Nodes | Edges | Checked graph depth | VM callbacks | Home bytes | Evidence evaluations |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 1 | 1 | 1 | 7 | 213 | 1 |
+| 8 | 15 | 15 | 64 | 8 | 76 | 3013 | 8 |
+| 16 | 31 | 31 | 256 | 16 | 155 | 6213 | 16 |
+| 17, refused | 31 | 32 | 257 | ≥16, unfinished | 154 | 6213 | 16 |
+
+The oracle now compares exact Home message ID/version/turn/order/content records,
+whole selected turn batches, and the immediately preceding accepted reply; it
+does not equate repeated text counts or “some Silas exists” with correctness.
+16 accepted dispatches/uses remain; failed round has zero Silas replies and no
+`context:g0:1` reservation, legacy provider zero. The original [4,100000,10000]
+chain policy and global traversal bounds are unchanged. This gives evidence for
+16 consecutive short rounds in this fixture, **not** a supported long-conversation
+range. The 24-round positive remains red, not expectedFailure/skip. A longer
+multi-eviction success run is NOT RUN because no safe new candidate exists.
+
+**Specific approval boundary / smallest next proposal (not implemented):** review
+whether the existing Context/Dependency owners may gain an explicit, auditable
+current-eligibility projection tied to complete direct-call provenance, source
+changes and time horizons, with recursive fallback whenever coverage is unknown.
+This would introduce durable authority/invalidation and recovery obligations,
+not just memoization; it therefore requires the additional decision named in this
+authorization. Benefits would be bounded reuse without erasing old inputs; risks
+are incomplete invalidation, time expiry and restore freshness. No schema or
+permission changes are made on this assumption. Alternatively changing disclosure
+semantics would be a separate product/contract decision, not an engineering fix.
+
+### Limited difference review and stop
+
+Local read-only diff review (not a new independent full-package review): runtime
+diff is confined to `context_input.py`; all memo state is traversal-local, role/time
+scoped; current rechecks still occur in accepting transactions; normal denials
+retain the existing `ContextExecution.accepting` return-false boundary. Old
+capture/pins and all prior records are unchanged. Tests add red/green witnesses and
+replace the weak recent-tail oracle. 0019, 0001–0018, F0, production config, global
+limits and Budget accounting are byte-for-byte unchanged from this turn's start.
+The original independent `limited-review.md` is retained and not restated as a new
+approval. T1/T2 are locally repaired with targeted evidence, pending external review.
+
+No full suite, new migration/recovery run, G1/search expansion or B2 was executed.
+Original 30/30 remains at `20c28c2`; it is not combined with 39/39 into a new total.
+**C1 FAILED / B1 PARTIAL / NOT APPROVED.** production durable Active BLOCKED;
+Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. Stop here for external review.
