@@ -70,7 +70,9 @@ No persisted allowed bit can replace this last accepting-transaction check.
 
     def check(self, ref, depth=1):
         self._spend(depth)
-        key = canonical(ref)
+        # Capture time is audit provenance, not a new canonical source version.
+        # Re-reading the same exact input in another round must deduplicate.
+        key = canonical({k:v for k,v in ref.items() if k!='captured_at'})
         require(key not in self.stack, 'Cyclic Context input')
         if key in self.seen:
             height, message = self.seen[key]
@@ -228,4 +230,5 @@ class RecentReader:
             values=[check.check(r)[0] for r in refs]
             return values,check.value()
         finally:
+            e.read_stats=check.value()
             e.connection.set_progress_handler(None,0)

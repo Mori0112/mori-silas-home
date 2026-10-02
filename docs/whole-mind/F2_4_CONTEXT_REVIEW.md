@@ -38,3 +38,17 @@ upgrade, injected rollback, FK and old immutable constraints passed. The fresh
 database test left a SQLite handle open: SQLite's transaction context does not
 close the connection on Windows. Fixture-only repair uses `contextlib.closing`;
 the original error log is retained. This is not reported as 2/2.
+
+`bd91ef85692142a221c4abc32193a717ecf5e106`: migration rerun 2/2.
+During B1, still-unreleased 0019 adds the actual Home attempt to the Context call
+key; only temporary fixture databases used the earlier candidate. The original
+candidate remains in `663c722`; no registered real Home database was rewritten.
+The updated 0019 must receive fresh migration evidence, not inherit 2/2.
+
+`ec356d45477efa3866c975264994d9321570536d`, `b1-context-first.log`:
+two actual Home rounds pass, 24-round gate fails on round 9 (`context_node_limit`).
+First diagnostic cause: the tentative dedup key included per-read capture time,
+so one exact source was counted repeatedly. Narrow repair removes capture time
+from traversal identity, retaining it in call evidence. No cap, source or gate
+was removed. The original failing test/log remain; longer-chain behavior still
+requires a new run.
