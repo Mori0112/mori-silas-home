@@ -52,6 +52,11 @@ class DisclosureChange:
     ends: int | None = None
 
 
+def install_owner_verifier(connection, repository):
+    """Internal trusted composition, not a request or persisted callback name."""
+    connection.create_function('recent_owner_verify', 5, repository._verify_insert)
+
+
 class DisclosureRepository:
     def __init__(self, connection, authorize=None):
         self.c = connection
@@ -59,7 +64,7 @@ class DisclosureRepository:
         # Trusted application code installs a read-only, same-connection verifier.
         # No data/request boolean is accepted. Missing/raising callbacks abort SQL.
         # This does not defend against an attacker controlling connection code.
-        self.c.create_function('recent_owner_verify', 5, self._verify_insert)
+        install_owner_verifier(self.c, self)
 
     def restrict(self, change):
         require(type(change) is DisclosureChange and callable(self.authorize), 'Named source authority required')

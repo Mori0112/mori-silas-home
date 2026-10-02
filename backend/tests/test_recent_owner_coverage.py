@@ -1,0 +1,134 @@
+"""RD-V1-1/2 limited acceptance regression. No V2/V3 scale or C1 fallback."""
+import json
+import sqlite3
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from app.db.connection import connect_existing_database, immediate_transaction
+from app.db import migrator
+from app.whole_mind.recent_disclosure import DisclosureRepository
+from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
+from tests.test_recent_disclosure import RecentDisclosureTests
+
+
+class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
+    setUp=RecentDisclosureTests.setUp
+    body=RecentDisclosureTests.body
+    send=RecentDisclosureTests.send
+    app=RecentDisclosureTests.app
+    old_source=RecentDisclosureTests.old_source
+    indirect_chain=RecentDisclosureTests.indirect_chain
+    no_indirect_disclosure=RecentDisclosureTests.no_indirect_disclosure
+    restrict=RecentDisclosureTests.restrict
+
+    def values(self,reply):
+        return tuple(self.c.execute('SELECT target,subject_id,scene_id,call_digest,count(*) '
+            'FROM mind_recent_expected_edges WHERE target=? GROUP BY target,subject_id,scene_id,call_digest',(reply,)).fetchone())
+
+    def insert_strict(self,c,values):
+        c.execute('INSERT INTO mind_recent_owner_coverage(target,subject_id,scene_id,call_digest,input_count) VALUES(?,?,?,?,?)',values)
+
+    def counts(self,reply):
+        return tuple(self.c.execute('SELECT count(*) FROM '+table+' WHERE target=?',(reply,)).fetchone()[0]
+                     for table in ('mind_recent_owner_coverage','mind_recent_coverage','mind_recent_edges','mind_recent_owner_pending'))
+
+    async def test_callback_missing_exception_false_and_normal_owner(self):
+        _,reply=await self.old_source(missing=False,quarantine=False)
+        values=self.values(reply)
+        before=self.counts(reply)
+        self.assertEqual(before,(0,0,0,1))
+        with closing(connect_existing_database(self.path)) as other:
+            for function in (None, lambda *args: (_ for _ in ()).throw(ValueError('reader unavailable')),lambda *args:0):
+                other.create_function('recent_owner_verify',5,function)
+                with self.assertRaises(sqlite3.DatabaseError):
+                    with immediate_transaction(other): self.insert_strict(other,values)
+                self.assertEqual(self.counts(reply),before)
+        # No supplied permission bool: the installed callback independently
+        # reads exact Home/Scene/Budget/Input owners even for direct SQL INSERT.
+        DisclosureRepository(self.c)
+        with immediate_transaction(self.c): self.insert_strict(self.c,values)
+        self.assertEqual(self.counts(reply),(1,1,1,0))
+        with self.assertRaises(sqlite3.DatabaseError):
+            with immediate_transaction(self.c): self.insert_strict(self.c,values)
+
+    async def test_failed_transaction_leaves_no_partial_coverage_or_edges(self):
+        _,reply=await self.old_source(missing=False,quarantine=False)
+        repo=DisclosureRepository(self.c);before=self.counts(reply)
+        with self.assertRaises(sqlite3.DatabaseError):
+            with immediate_transaction(self.c):
+                repo.cover(reply,SUBJECT.to_database())
+                self.assertEqual(self.counts(reply),(1,1,1,0))
+                self.c.execute('SELECT no_such_function()')
+        self.assertEqual(self.counts(reply),before)
+        # Wrong count/version binding never clears pending, even on a trusted connection.
+        wrong=list(self.values(reply)); wrong[-1]+=1
+        with self.assertRaises(sqlite3.DatabaseError):
+            with immediate_transaction(self.c): self.insert_strict(self.c,wrong)
+        self.assertEqual(self.counts(reply),before)
+        with immediate_transaction(self.c): repo.cover(reply,SUBJECT.to_database())
+        self.assertEqual(self.counts(reply),(1,1,1,0))
+
+    async def test_missing_verifier_fails_actual_entry_without_fallback(self):
+        _,reply=await self.old_source(missing=False,quarantine=False)
+        for missing in (True,False):
+            def install(c,repo):
+                if not missing:
+                    c.create_function('recent_owner_verify',5,lambda *args: (_ for _ in ()).throw(ValueError('reader failed')))
+            app=self.app()
+            with patch('app.whole_mind.recent_disclosure.install_owner_verifier',side_effect=install):
+                async with app.router.lifespan_context(app):
+                    _,result=await self.send(app,self.body('不得经过缺失的 reader'))
+            self.assertEqual(result['data']['turn']['status'],'failed',result)
+            self.assertEqual((self.adapter.calls,self.provider.calls),(0,0))
+            self.assertEqual(result['data']['silas_messages'],[])
+            self.assertEqual(self.counts(reply),(0,0,0,1))
+        app=self.app()
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body('合法连接可以继续'))
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
+
+    async def test_actual_indirect_quarantine_keeps_clean_new_input(self):
+        from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
+        from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+        a,b,c=await self.indirect_chain()
+        # Home journal is real too. A1 independently records the mismatch; its
+        # accepted event must not be rolled back when later reading is refused.
+        self.c.execute('UPDATE messages SET group_id=?,version=version+1 WHERE id=?',('changed',a))
+        owner=RawEvidenceRepository(self.c)
+        record=owner.get_by_source(SUBJECT,HomeTurnSubmitMoriMessageSourceRef.from_database(a))
+        updated=owner.synchronize_source_validity(record.id,expected_head_version=record.current_head_version)
+        self.assertEqual(updated.current_use_eligibility.value,'quarantined')
+        await self.no_indirect_disclosure({a,b,c})
+        self.assertEqual(owner.get_by_id(record.id),updated)
+        self.assertIsNotNone(self.c.execute("SELECT id FROM mind_recent_restrictions WHERE origin_key LIKE 'a1-validity:%'").fetchone())
+        self.assertEqual([m['content'] for m in self.adapter.received[-1]['messages']],['D'*2000])
+
+    async def test_nonempty_weak_21_forward_rollback_and_no_implicit_trust(self):
+        import shutil
+        _,reply=await self.old_source(missing=False,quarantine=False,version=21,upgrade=False)
+        # Genuine accepted legacy owner history; only its old weak projection
+        # is inserted by the exact 0021 SQL protocol. No domain result is forged.
+        self.c.execute('INSERT INTO mind_recent_coverage VALUES(?,?,?,?,?)',self.values(reply))
+        def snapshot():
+            names=[r[0] for r in self.c.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+            return {n:sorted((tuple(r) for r in self.c.execute('SELECT * FROM "'+n+'"')),key=repr) for n in names}
+        before=snapshot()
+        bad=Path(self.tmp.name)/'broken-22';shutil.copytree(migrator.MIGRATIONS_DIR,bad)
+        file=bad/'0022_recent_owner_coverage.sql';file.write_bytes(file.read_bytes()+b'\nSELECT deliberate_failure;\n')
+        with self.assertRaises(migrator.MigrationError):migrator.upgrade_database(self.path,migrations_dir=bad)
+        self.assertEqual(snapshot(),before)
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(22,))
+        after=snapshot()
+        for name,rows in before.items():
+            self.assertEqual([r for r in after[name] if r[0]<=21] if name=='schema_migrations' else after[name],rows,name)
+        self.assertEqual(self.counts(reply),(0,1,1,1))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,())
+        app=self.app()
+        async with app.router.lifespan_context(app):_,result=await self.send(app,self.body('合法旧来源正对照'))
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertIn(reply,{m['id'] for m in self.adapter.received[-1]['messages']})
+        self.assertEqual(self.counts(reply),(1,1,1,0))
+        print('RD_V1_22_UPGRADE=nonempty weak21 preserved; failed migration rolled back; strict not auto-filled; legitimate readback accepted',flush=True)

@@ -193,7 +193,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(migrator.MigrationError):
             migrator.upgrade_database(self.path,migrations_dir=bad)
         self.assertEqual(old_state(),before)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,22))
         after=old_state()
         for name, rows in before.items():
             self.assertEqual([r for r in after[name] if r[0]<=20] if name=='schema_migrations' else after[name],rows,name)
@@ -219,8 +219,17 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         a=results[0]['mori_messages'][0]['id']
         b=results[1]['silas_messages'][0]['id']
         c=results[2]['silas_messages'][0]['id']
-        parents=lambda target:{r[0] for r in self.c.execute('SELECT source FROM mind_recent_edges WHERE target=?',(target,))}
-        self.assertIn(a,parents(b)); self.assertIn(b,parents(c)); self.assertNotIn(a,parents(c))
+        # Independent of the new edge table: the adapter's actual frozen wire,
+        # plus the original call witness, define the expected complete input.
+        wires=self.adapter.received
+        self.assertEqual(len(wires),3)
+        b_inputs={m['id'] for m in wires[1]['messages']}
+        c_inputs={m['id'] for m in wires[2]['messages']}
+        self.assertIn(a,b_inputs); self.assertIn(b,c_inputs); self.assertNotIn(a,c_inputs)
+        for item,wire in zip(results,wires):
+            call=json.loads(self.c.execute("SELECT data_json FROM mind_context_calls WHERE json_extract(data_json,'$.turn')=?",
+                                           (item['turn']['id'],)).fetchone()[0])
+            self.assertEqual([r['id'] for r in call['refs']],[m['id'] for m in wire['messages']])
         return a,b,c
 
     async def no_indirect_disclosure(self, denied):
@@ -233,6 +242,9 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
               controlled_calls=self.adapter.calls,legacy_calls=self.provider.calls,leaked_ids=leaked)),flush=True)
         self.assertFalse(leaked,'Restricted ancestors disclosed through real G0 wire')
         self.assertEqual(self.provider.calls,0)
+        self.assertEqual(self.adapter.calls,1)
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertEqual(len(result['data']['silas_messages']),1)
 
     async def test_v1_forged_home_projection_cannot_shadow_real_event(self):
         a,b,c=await self.indirect_chain()
@@ -251,7 +263,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.c.execute('UPDATE messages SET is_favorite=1,group_id=?,version=version+1 WHERE id=?',('changed',a))
         await self.no_indirect_disclosure({b,c})
 
-    async def old_source(self, *, missing):
+    async def old_source(self, *, missing, quarantine=True, version=20, upgrade=True):
         from app.db import migrator
         from pathlib import Path
         import shutil
@@ -259,7 +271,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
         old=Path(self.tmp.name)/'owner-v20'; old.mkdir()
         for migration in migrator.MIGRATIONS_DIR.glob('*.sql'):
-            if int(migration.name[:4])<=20: shutil.copy2(migration,old/migration.name)
+            if int(migration.name[:4])<=version: shutil.copy2(migration,old/migration.name)
         self.c.close(); self.path=Path(self.tmp.name)/'old-source.sqlite3'
         load=migrator.load_migrations
         with patch.object(migrator,'load_migrations',side_effect=lambda directory=migrator.MIGRATIONS_DIR:
@@ -274,14 +286,15 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
             if missing:
                 # Negative legacy corruption predates the new Home journal.
                 self.c.execute('DELETE FROM messages WHERE id=?',(root,))
-            else:
+            elif quarantine:
                 self.c.execute('UPDATE messages SET group_id=?,version=version+1 WHERE id=?',('mismatched',root))
                 owner=RawEvidenceRepository(self.c)
                 record=owner.get_by_source(SUBJECT,HomeTurnSubmitMoriMessageSourceRef.from_database(root))
                 record=owner.synchronize_source_validity(record.id,expected_head_version=record.current_head_version)
                 self.assertEqual(record.current_use_eligibility.value,'quarantined')
                 self.assertEqual(self.c.execute('SELECT status FROM messages WHERE id=?',(root,)).fetchone()[0],'sent')
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,))
+        if upgrade:
+            self.assertEqual(migrator.upgrade_database(self.path).applied_versions,tuple(range(version+1,23)))
         return root,reply
 
     async def test_v1_first_coverage_insert_cannot_skip_owner_rejection(self):
@@ -316,3 +329,6 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         print('V1_OLD_QUARANTINE_SINK='+json.dumps(dict(status=result['data']['turn']['status'],
               controlled_calls=self.adapter.calls,legacy_calls=self.provider.calls,leaked_ids=leaked)),flush=True)
         self.assertFalse(leaked,'Ambiguous legacy quarantine was treated as disclosure permission')
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
+        self.assertEqual([m['content'] for m in self.adapter.received[-1]['messages']],['新的合法当前输入'])
