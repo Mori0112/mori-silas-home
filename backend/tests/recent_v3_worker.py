@@ -53,16 +53,20 @@ async def run(path, start, count):
     f=fixture.RecentDisclosureTests()
     f.path=Path(path); f.provider=RecordingProvider()
     f.c=connect_existing_database(f.path)
-    app=f.app(); expected=[]; observations=[]
+    app=f.app(); expected=[]; observations=[]; current_execution=[]
     original=ContextExecution.read_material
     def capture(e):
+        current_execution[:]=[e]
         active=Work.active;Work.active=False
         try: expected[:] = expected_suffix(e)
         finally: Work.active=active
         return original(e)
     def output(phase):
         if phase.startswith('context_denied:'):
-            print('V3_DENIAL='+phase,flush=True)
+            e=current_execution[0]
+            print('V3_DENIAL='+json.dumps(dict(reason=phase,pulse_lost=e.pulse.lost.is_set(),
+                now=e.composition.clock(),grant_issued=e.reader.grant.issued,
+                grant_expires=e.reader.grant.expires,pending=e.pending(e.connection))),flush=True)
     f.scene.phase_hook=output
     try:
         before=f.c.execute('SELECT count(*) FROM mind_recent_owner_coverage').fetchone()[0]

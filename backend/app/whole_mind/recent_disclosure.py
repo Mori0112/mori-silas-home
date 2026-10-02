@@ -4,6 +4,7 @@ Canonical inputs remain in Context/Home. SQL derives complete edges and exact
 bounded propagation pages. A self-described done/hash is never read authority.
 """
 from dataclasses import dataclass, replace
+from contextlib import contextmanager
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -61,10 +62,47 @@ class DisclosureRepository:
     def __init__(self, connection, authorize=None):
         self.c = connection
         self.authorize = authorize
+        self._read_depth = 0
+        self._reads = {}
+        self._read_changes = connection.total_changes
         # Trusted application code installs a read-only, same-connection verifier.
         # No data/request boolean is accepted. Missing/raising callbacks abort SQL.
         # This does not defend against an attacker controlling connection code.
         install_owner_verifier(self.c, self)
+
+    @contextmanager
+    def input_reads(self):
+        """Immutable owner preimages within one explicit checking transaction.
+
+        Never memoizes disclosure/authority/time decisions or crosses a scope.
+        Any same-connection mutation invalidates reads, including quarantine.
+        """
+        require(self.c.in_transaction, 'Owner read scope needs transaction')
+        if self._read_depth == 0:
+            self._reads.clear()
+        self._read_depth += 1
+        try:
+            yield
+        finally:
+            self._read_depth -= 1
+            if self._read_depth == 0:
+                self._reads.clear()
+
+    def _read_once(self, key, read):
+        if not self._read_depth:
+            return read()
+        require(self.c.in_transaction, 'Owner read scope lost transaction')
+        if self._read_changes != self.c.total_changes:
+            self._reads.clear()
+        self._read_changes = self.c.total_changes
+        if key not in self._reads:
+            if len(self._reads) >= 128:
+                self._reads.clear()  # finite optimization, not a new permission
+            value = read()
+            if self._read_changes == self.c.total_changes:
+                self._reads[key] = value
+            return value
+        return self._reads[key]
 
     def restrict(self, change):
         require(type(change) is DisclosureChange and callable(self.authorize), 'Named source authority required')
@@ -93,6 +131,9 @@ class DisclosureRepository:
         return identity
 
     def _owner_inputs(self, target, subject):
+        return self._read_once(('producer',target,subject),lambda:self._read_owner_inputs(target,subject))
+
+    def _read_owner_inputs(self, target, subject):
         require(self.c.in_transaction, 'Coverage needs accepting transaction')
         require(SubjectIdentityRepository(self.c).resolve_silas().id.to_database()==subject,'Foreign coverage Subject')
         target_row=self.c.execute('SELECT * FROM messages WHERE id=?',(target,)).fetchone()
@@ -157,6 +198,10 @@ class DisclosureRepository:
         return values
 
     def _historical_evidence(self,pin,subject,source):
+        return self._read_once(('evidence',pin,subject,source['id'],source['version']),
+                               lambda:self._read_historical_evidence(pin,subject,source))
+
+    def _read_historical_evidence(self,pin,subject,source):
         require(type(pin) is EvidenceVersionPin,'Uninstalled input type')
         owner=RawEvidenceRepository(self.c)
         record=owner.get_by_id(pin.evidence_id)
@@ -171,9 +216,19 @@ class DisclosureRepository:
                 'Input was not eligible at acceptance')
 
     def _verify_insert(self,target,subject,scene,call_digest,count):
-        return int(self._checked_values(target,subject)==(target,subject,scene,call_digest,count))
+        # A first INSERT always starts fresh at the SQL accepting boundary.
+        self._reads.clear()
+        try:
+            with self.input_reads():
+                return int(self._checked_values(target,subject)==(target,subject,scene,call_digest,count))
+        finally:
+            self._reads.clear()
 
     def cover(self, target, subject):
+        with self.input_reads():
+            return self._cover(target,subject)
+
+    def _cover(self, target, subject):
         values=self._checked_values(target,subject)
         strict=self.c.execute('SELECT * FROM mind_recent_owner_coverage WHERE target=?',(target,)).fetchone()
         if strict is None:
@@ -336,6 +391,11 @@ class DisclosureService:
         return self.maintain()
 
     def validate(self, refs):
+        repo=DisclosureRepository(self.e.connection)
+        with repo.input_reads():
+            return self._validate(refs,repo)
+
+    def _validate(self, refs, repo):
         c = self.e.connection
         require(c.in_transaction and 1 <= len(refs) <= 32, 'Bounded final disclosure transaction required')
         self.attest()
@@ -349,7 +409,7 @@ class DisclosureService:
                     'Recent source identity/lifecycle changed')
             self.header(row)
             if row['role'] == 'silas':
-                self.stats['direct_edges'] += DisclosureRepository(c).cover(row['id'], self.e.access.subject.to_database())
+                self.stats['direct_edges'] += repo.cover(row['id'], self.e.access.subject.to_database())
                 accepted, _ = read_completion(c, row['turn_id'])
                 require(home_digest(accepted) == ref['acceptance'], 'Changed reply acceptance')
             else:
