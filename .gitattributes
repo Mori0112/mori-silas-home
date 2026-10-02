@@ -10,3 +10,4 @@ backend/app/db/migrations/0016_memory_core.sql text eol=lf
 backend/app/db/migrations/0017_memory_formation.sql text eol=lf
 backend/app/db/migrations/0018_recall.sql text eol=lf
 backend/app/db/migrations/0019_context.sql text eol=lf
+backend/app/db/migrations/0020_context_checks.sql text eol=lf

@@ -242,7 +242,7 @@ class CheckService:
     def prepare(self, refs):
         """Before dispatch, not inside a consuming/long transaction. Durable frontier.
 
-        Two completed nodes per slice; discovery itself is separately bounded.
+        Discovery and completion are sliced; both have measured finite work.
         New requests may reuse completed same-epoch proofs but never an old grant.
         """
         c=self.e.connection
@@ -265,7 +265,9 @@ class CheckService:
                 calls={}
                 meter.set_progress_handler(meter.progress,100)
                 try:
-                    for _ in range(64):
+                    for _ in range(8):
+                        if time.perf_counter()-started>0.1:
+                            break  # yield the writer to the existing heartbeat
                         self.authority()
                         if not stack:
                             if root==len(roots): done=True; break
@@ -331,6 +333,7 @@ class CheckService:
             self.e.composition.phase_hook('context_recheck_step')
             if denied: raise ValueError(denied)
             if done: return
+            time.sleep(0.001)  # no lease extension here; let its actual owner run
         raise ValueError('C1 bounded preparation steps exhausted')
 
     def validate(self,refs):
