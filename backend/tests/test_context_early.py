@@ -65,11 +65,25 @@ class ContextEarlyTests(unittest.IsolatedAsyncioTestCase):
                     received=self.adapter.received[-1]
                     ids=[m['id'] for m in received['messages']]
                     self.assertEqual(len(ids),len(set(ids)))
-                    self.assertEqual(sum(m['content']=='这一轮我们聊门口的小雨。' for m in received['messages']),n+1
-                                     if n<4 else sum(m['role']=='mori' for m in received['messages']))
                     self.assertEqual(received['messages'][-1]['role'],'mori')
+                    # Independent Home sink oracle: exact full-turn suffix,
+                    # including the immediately previous accepted reply. Equal
+                    # texts never stand in for identity/version/order checks.
+                    from app.whole_mind.context_input import model_message
+                    current=result['data']['turn']['id']
+                    available=[model_message(r) for r in self.c.execute(
+                        "SELECT * FROM messages WHERE session_id=? ORDER BY created_at_ms,id",
+                        (result['data']['turn']['session_id'],))
+                        if not (r['turn_id']==current and r['role']=='silas')]
+                    expected=available[-len(received['messages']):]
+                    self.assertEqual(received['messages'],expected)
+                    selected_ids=set(ids)
+                    for turn in {m['turn'] for m in expected}:
+                        self.assertEqual({m['id'] for m in available if m['turn']==turn},
+                                         {m['id'] for m in expected if m['turn']==turn})
                     if n:
-                        self.assertIn('silas',[m['role'] for m in received['messages']])
+                        previous=[m for m in available if m['turn']!=current][-1]['turn']
+                        self.assertTrue({m['id'] for m in available if m['turn']==previous}<=selected_ids)
                     self.assertEqual(ids, [m['id'] for m in sorted(received['messages'],key=lambda m:(m['at'],m['id']))])
                     self.assertLessEqual(len(json.dumps(received,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())+1000,10000)
         self.assertEqual(errors,[])
