@@ -260,6 +260,9 @@ class CheckService:
                 if barrier is None: barrier=current
                 require(current==barrier,'C1 barrier changed during recheck; no mixed progress')
                 proofs=ProofReader(meter,self.e.access.subject,barrier,now)
+                # Traversal-local only: immutable producer readback is shared
+                # across child discovery in this one transaction, never a grant.
+                calls={}
                 meter.set_progress_handler(meter.progress,100)
                 try:
                     for _ in range(64):
@@ -270,7 +273,10 @@ class CheckService:
                         desc,index=stack[-1]
                         if proofs.get(desc) is not None:
                             stack.pop(); continue
-                        inputs,call_digest=load_call(meter,self.e.access.subject,desc)
+                        key=digest(desc)
+                        if key not in calls:
+                            calls[key]=load_call(meter,self.e.access.subject,desc)
+                        inputs,call_digest=calls[key]
                         children=[descriptor(r,self.e.access.subject) for r in inputs
                                   if desc['kind']=='context' and r['role']=='silas']
                         if index<len(children):
