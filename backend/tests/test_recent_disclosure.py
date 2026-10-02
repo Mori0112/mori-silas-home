@@ -196,7 +196,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,))
         after=old_state()
         for name, rows in before.items():
-            self.assertEqual(after[name][:len(rows)] if name=='schema_migrations' else after[name],rows,name)
+            self.assertEqual([r for r in after[name] if r[0]<=20] if name=='schema_migrations' else after[name],rows,name)
         self.assertEqual(migrator.upgrade_database(self.path).applied_versions,())
         app=self.app()
         async with app.router.lifespan_context(app):
