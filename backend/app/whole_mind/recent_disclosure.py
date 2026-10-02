@@ -3,7 +3,7 @@
 Canonical inputs remain in Context/Home. SQL derives complete edges and exact
 bounded propagation pages. A self-described done/hash is never read authority.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -17,10 +17,12 @@ from ..db.migrator import initialize_database
 from ..db.reply_acceptance import read_completion, digest as home_digest
 from .context_repository import ContextRepository
 from .context_input import model_message, MAX_READ_BYTES
-from .identity import SubjectIdentityRepository
+from .identity import SubjectIdentityRepository, SubjectId
 from .raw_evidence import HomeTurnSubmitMoriMessageSourceRef
 from .raw_evidence_repository import RawEvidenceRepository
 from .scene import digest, require
+from .dependency import decode_pin, InputManifest
+from .source_lineage import EvidenceVersionPin
 
 PROFILE = 'recent-conversation-disclosure-v1'
 MAX_PAGE = 64
@@ -54,6 +56,10 @@ class DisclosureRepository:
     def __init__(self, connection, authorize=None):
         self.c = connection
         self.authorize = authorize
+        # Trusted application code installs a read-only, same-connection verifier.
+        # No data/request boolean is accepted. Missing/raising callbacks abort SQL.
+        # This does not defend against an attacker controlling connection code.
+        self.c.create_function('recent_owner_verify', 5, self._verify_insert)
 
     def restrict(self, change):
         require(type(change) is DisclosureChange and callable(self.authorize), 'Named source authority required')
@@ -81,8 +87,13 @@ class DisclosureRepository:
                        (identity, subject, source, origin, key, starts, ends, boundary))
         return identity
 
-    def cover(self, target, subject):
+    def _owner_inputs(self, target, subject):
         require(self.c.in_transaction, 'Coverage needs accepting transaction')
+        require(SubjectIdentityRepository(self.c).resolve_silas().id.to_database()==subject,'Foreign coverage Subject')
+        target_row=self.c.execute('SELECT * FROM messages WHERE id=?',(target,)).fetchone()
+        require(target_row is not None and target_row['role']=='silas','Missing accepted target')
+        acceptance,batch=read_completion(self.c,target_row['turn_id'])
+        require(target in {r['id'] for r in batch},'Target outside acceptance')
         expected = self.c.execute('SELECT * FROM mind_recent_expected_edges WHERE target=? ORDER BY ordinal LIMIT 33',
                                   (target,)).fetchall()
         require(1 <= len(expected) <= 32 and all(r['subject_id'] == subject for r in expected),
@@ -93,34 +104,87 @@ class DisclosureRepository:
             require(len(use['phases']) == 1 and use['phases'][0][0] == 'g0', 'Unsupported producer')
             call = repo.call(expected[0]['scene_id'], *use['phases'][0])
             inputs = call['refs']
+            require(call['turn']==target_row['turn_id'] and use['turn']==target_row['turn_id'], 'Foreign producer turn')
         else:
             from .reply_source import _producer
-            from .identity import SubjectId
             turn = self.c.execute('SELECT turn_id FROM messages WHERE id=?', (target,)).fetchone()
             require(turn is not None, 'Missing legacy reply')
             acceptance, _ = read_completion(self.c, turn[0])
             producer = _producer(self.c, SubjectId.from_database(subject), acceptance)
             require(producer['status'] == 'complete', 'Unknown producing input')
             inputs = json.loads(producer['manifest'])['inputs']
+            InputManifest.decode(producer['manifest'])
             require(all(i['pin']['kind'] == 'evidence' for i in inputs), 'Uninstalled legacy input owner')
         require(len(inputs) == len(expected), 'Missing actual input')
-        for r, ref in zip(expected, inputs):
-            require(json.loads(r['reference_json']) == ref, 'Changed actual input')
-            source = self.c.execute('SELECT role FROM messages WHERE id=?', (r['source'],)).fetchone()
+        return expected,inputs,use
+
+    def _checked_values(self, target, subject):
+        expected,inputs,use=self._owner_inputs(target,subject)
+        for ordinal,(r, ref) in enumerate(zip(expected, inputs)):
+            require(r['ordinal']==ordinal and json.loads(r['reference_json']) == ref, 'Changed actual input')
+            source = self.c.execute('SELECT * FROM messages WHERE id=?', (r['source'],)).fetchone()
             require(source is not None, 'Missing influencing source')
+            if use is not None:
+                require(ref['id']==r['source'] and ref['role']==source['role'] and ref['session']==source['session_id']
+                        and ref['turn']==source['turn_id'] and type(ref['version']) is int
+                        and 1<=ref['version']<=source['version'], 'Changed source identity/version')
             if source['role'] == 'silas':
-                require(self.c.execute('SELECT 1 FROM mind_recent_expected_edges WHERE target=? LIMIT 1',
-                                      (r['source'],)).fetchone(), 'Uninstalled influencing producer')
-        old = self.c.execute('SELECT * FROM mind_recent_coverage WHERE target=?', (target,)).fetchone()
-        values = (target, subject, expected[0]['scene_id'], expected[0]['call_digest'], len(expected))
-        if old is None:
-            self.c.execute('INSERT INTO mind_recent_coverage VALUES(?,?,?,?,?)', values)
+                parent=self.c.execute('SELECT * FROM mind_recent_owner_coverage WHERE target=?',(r['source'],)).fetchone()
+                require(parent is not None and parent['protocol']=='recent-owner-coverage-v2', 'Unverified parent coverage')
+                pe,pi,pu=self._owner_inputs(r['source'],subject)
+                require(tuple(parent)[:5]==(r['source'],subject,pe[0]['scene_id'],pe[0]['call_digest'],len(pi)),
+                        'Parent acceptance binding changed')
+                accepted,_=read_completion(self.c,source['turn_id'])
+                require(ref['acceptance']==home_digest(accepted),'Changed pinned reply acceptance')
+                require(ref['producer']==(dict(scene=pe[0]['scene_id'],digest=digest(pu)) if pu else None),
+                        'Changed pinned producer')
+            else:
+                require(source['role']=='mori','Uninstalled source owner')
+                pin=decode_pin(ref['evidence'] if use is not None else ref['pin'])
+                self._historical_evidence(pin,subject,source)
+        values=(target,subject,expected[0]['scene_id'],expected[0]['call_digest'],len(expected))
+        old=self.c.execute('SELECT * FROM mind_recent_coverage WHERE target=?',(target,)).fetchone()
+        if old is not None:
+            require(tuple(old)==values,'Weak coverage differs from canonical owner')
+            actual=[tuple(r) for r in self.c.execute('SELECT ordinal,source,source_version FROM mind_recent_edges '
+                        'WHERE target=? ORDER BY ordinal',(target,))]
+            require(actual==[(r['ordinal'],r['source'],r['source_version']) for r in expected],'Incomplete weak edges')
+        return values
+
+    def _historical_evidence(self,pin,subject,source):
+        require(type(pin) is EvidenceVersionPin,'Uninstalled input type')
+        owner=RawEvidenceRepository(self.c)
+        record=owner.get_by_id(pin.evidence_id)
+        actual=EvidenceVersionPin.of(record)
+        require(record.subject_id.to_database()==subject and pin.source_ref.to_database()==source['id']
+                and record.source_turn_id==source['turn_id'] and record.source_session_id==source['session_id']
+                and pin.validity_version<=actual.validity_version and pin.lineage_version<=actual.lineage_version
+                and replace(pin,validity_version=actual.validity_version,lineage_version=actual.lineage_version)==actual,
+                'Unknown historical input pin')
+        events=owner.validity_events(pin.evidence_id)
+        require(len(events)>=pin.validity_version and events[pin.validity_version-1].to_use_eligibility.value=='eligible',
+                'Input was not eligible at acceptance')
+
+    def _verify_insert(self,target,subject,scene,call_digest,count):
+        return int(self._checked_values(target,subject)==(target,subject,scene,call_digest,count))
+
+    def cover(self, target, subject):
+        values=self._checked_values(target,subject)
+        strict=self.c.execute('SELECT * FROM mind_recent_owner_coverage WHERE target=?',(target,)).fetchone()
+        if strict is None:
+            # The trigger independently performs the same owner validation;
+            # direct INSERT cannot bypass it. Fill and pending removal are atomic.
+            self.c.execute('INSERT INTO mind_recent_owner_coverage(target,subject_id,scene_id,call_digest,input_count) '
+                           'VALUES(?,?,?,?,?)',values)
         else:
-            require(tuple(old) == values, 'Coverage does not match actual call')
-        edges = [tuple(r) for r in self.c.execute(
-            'SELECT ordinal,source,source_version FROM mind_recent_edges WHERE target=? ORDER BY ordinal', (target,))]
-        require(edges == [(r['ordinal'], r['source'], r['source_version']) for r in expected], 'Missing exact influence edge')
-        return len(expected)
+            require(tuple(strict)==values+('recent-owner-coverage-v2',),'Corrupt strict coverage')
+        return values[-1]
+
+    def ready(self):
+        return self.c.execute('SELECT p.target FROM mind_recent_owner_pending p WHERE NOT EXISTS('
+            'SELECT 1 FROM mind_recent_expected_edges e JOIN messages m ON m.id=e.source '
+            "WHERE e.target=p.target AND m.role='silas' AND NOT EXISTS("
+            'SELECT 1 FROM mind_recent_owner_coverage v WHERE v.target=e.source)) ORDER BY p.target LIMIT 1').fetchone()
 
     def page(self):
         require(self.c.in_transaction, 'Propagation requires short transaction')
@@ -162,6 +226,20 @@ class DisclosureService:
         c = self.e.connection
         repo = DisclosureRepository(c)
         subject = self.e.access.subject.to_database()
+        # A1 quarantine/lifecycle history already exists in older Homes. It is
+        # not a basis-only lineage correction and does not imply disclosure.
+        invalid=c.execute("SELECT id FROM mind_raw_evidence WHERE subject_id=? "
+                          "AND current_use_eligibility<>'eligible' ORDER BY id LIMIT 129",(subject,)).fetchall()
+        require(len(invalid)<=MAX_EVENTS,'A1 restriction synchronization bound')
+        from .raw_evidence import RawEvidenceId
+        owner=RawEvidenceRepository(c)
+        for entry in invalid:
+            record=owner.get_by_id(RawEvidenceId.from_database(entry['id']))
+            event=c.execute('SELECT id,to_use_eligibility FROM mind_raw_evidence_validity_events '
+                            'WHERE evidence_id=? AND to_head_version=?',(entry['id'],record.current_head_version)).fetchone()
+            require(event is not None and event['to_use_eligibility']==record.current_use_eligibility.value,
+                    'Missing A1 restriction history')
+            repo._event('controlled','a1-validity:'+event['id'],subject,record.source_ref.to_database())
         # A pre-existing row must not hide an unsynchronized real owner event.
         require(not c.execute("SELECT 1 FROM mind_recent_restrictions r LEFT JOIN home_recent_changes h "
             "ON r.origin_key=CAST(h.sequence AS TEXT) WHERE r.origin='home' AND "
@@ -205,12 +283,14 @@ class DisclosureService:
             with immediate_transaction(c):
                 self.reader.authority()
                 self.sync()
-                pending = c.execute('SELECT target FROM mind_recent_pending_coverage ORDER BY target LIMIT 1').fetchone()
                 repo = DisclosureRepository(c)
+                pending = repo.ready()
                 if pending:
                     self.stats['direct_edges'] += repo.cover(pending[0], self.e.access.subject.to_database())
                     count = 0
                 else:
+                    require(not c.execute('SELECT 1 FROM mind_recent_owner_pending LIMIT 1').fetchone(),
+                            'Incomplete/cyclic owner coverage; no ready parent')
                     count = repo.page()
                 self.stats['maintenance_pages'] += 1
                 if count is not None:
@@ -227,7 +307,7 @@ class DisclosureService:
         require(self.last_time is None or now >= self.last_time, 'Disclosure clock rollback')
         self.last_time = now
         self.sync()
-        require(not c.execute('SELECT 1 FROM mind_recent_pending_coverage LIMIT 1').fetchone(), 'Incomplete input coverage')
+        require(not c.execute('SELECT 1 FROM mind_recent_owner_pending LIMIT 1').fetchone(), 'Incomplete input coverage')
         # No cached grant: current interval and current closure at every supply.
         restrictions = c.execute('SELECT r.*,cl.restriction_id AS closed FROM mind_recent_restrictions r '
             'LEFT JOIN mind_recent_closed cl ON cl.restriction_id=r.id '
@@ -240,7 +320,7 @@ class DisclosureService:
                                    (event['id'],row['id'])).fetchone(), 'Current disclosure restricted')
             require(event['closed'] is not None or message[0] > event['home_boundary'], 'Disclosure propagation pending')
         if row['role'] == 'silas':
-            require(c.execute('SELECT 1 FROM mind_recent_coverage WHERE target=?', (row['id'],)).fetchone(),
+            require(c.execute('SELECT 1 FROM mind_recent_owner_coverage WHERE target=?', (row['id'],)).fetchone(),
                     'Uncovered/unsupported producing source')
         self.stats['owner_rows'] += 1 + len(restrictions)
 
