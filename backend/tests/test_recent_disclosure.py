@@ -185,7 +185,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
             MessageRepository(self.c).soft_delete(root)
         def old_state():
             tables=[r[0] for r in self.c.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-            return {name:[tuple(r) for r in self.c.execute('SELECT * FROM "'+name+'" ORDER BY 1,2')] for name in tables}
+            return {name:sorted((tuple(r) for r in self.c.execute('SELECT * FROM "'+name+'"')),key=repr) for name in tables}
         before=old_state()
         bad=Path(self.tmp.name)/'bad'; shutil.copytree(migrator.MIGRATIONS_DIR,bad)
         sql=bad/'0021_recent_disclosure.sql'
