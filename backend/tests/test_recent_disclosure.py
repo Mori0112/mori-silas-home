@@ -250,3 +250,69 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         a,b,c=await self.indirect_chain()
         self.c.execute('UPDATE messages SET is_favorite=1,group_id=?,version=version+1 WHERE id=?',('changed',a))
         await self.no_indirect_disclosure({b,c})
+
+    async def old_source(self, *, missing):
+        from app.db import migrator
+        from pathlib import Path
+        import shutil
+        from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
+        from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+        old=Path(self.tmp.name)/'owner-v20'; old.mkdir()
+        for migration in migrator.MIGRATIONS_DIR.glob('*.sql'):
+            if int(migration.name[:4])<=20: shutil.copy2(migration,old/migration.name)
+        self.c.close(); self.path=Path(self.tmp.name)/'old-source.sqlite3'
+        load=migrator.load_migrations
+        with patch.object(migrator,'load_migrations',side_effect=lambda directory=migrator.MIGRATIONS_DIR:
+                          load(old if directory==migrator.MIGRATIONS_DIR else directory)):
+            migrator.initialize_database(self.path)
+            self.c=connect_existing_database(self.path); self.addCleanup(self.c.close)
+            app=fixture.SceneDispatchTests.app(self)
+            async with app.router.lifespan_context(app):
+                _, result=await self.send(app,self.body('旧 owner 已接受的来源'))
+            self.assertEqual(result['data']['turn']['status'],'completed',result)
+            root=result['data']['mori_messages'][0]['id']; reply=result['data']['silas_messages'][0]['id']
+            if missing:
+                # Negative legacy corruption predates the new Home journal.
+                self.c.execute('DELETE FROM messages WHERE id=?',(root,))
+            else:
+                self.c.execute('UPDATE messages SET group_id=?,version=version+1 WHERE id=?',('mismatched',root))
+                owner=RawEvidenceRepository(self.c)
+                record=owner.get_by_source(SUBJECT,HomeTurnSubmitMoriMessageSourceRef.from_database(root))
+                record=owner.synchronize_source_validity(record.id,expected_head_version=record.current_head_version)
+                self.assertEqual(record.current_use_eligibility.value,'quarantined')
+                self.assertEqual(self.c.execute('SELECT status FROM messages WHERE id=?',(root,)).fetchone()[0],'sent')
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,))
+        return root,reply
+
+    async def test_v1_first_coverage_insert_cannot_skip_owner_rejection(self):
+        root,reply=await self.old_source(missing=True)
+        repo=DisclosureRepository(self.c)
+        with self.assertRaisesRegex(ValueError,'Missing influencing source'):
+            with immediate_transaction(self.c):
+                repo.cover(reply,SUBJECT.to_database())
+        rejected=False
+        try:
+            # Same canonical inputs, intact triggers, no forged normal results.
+            self.c.execute('INSERT INTO mind_recent_coverage '
+                'SELECT target,subject_id,scene_id,call_digest,count(*) FROM mind_recent_expected_edges '
+                'WHERE target=? GROUP BY target,subject_id,scene_id,call_digest',(reply,))
+        except sqlite3.DatabaseError:
+            rejected=True
+        accepted=self.c.execute('SELECT count(*) FROM mind_recent_coverage WHERE target=?',(reply,)).fetchone()[0]
+        pending=self.c.execute('SELECT count(*) FROM mind_recent_pending_coverage WHERE target=?',(reply,)).fetchone()[0]
+        print('V1_UNTRUSTED_COVERAGE='+json.dumps(dict(owner_rejected=True,sql_rejected=rejected,
+              coverage_rows=accepted,pending_rows=pending,missing_source=root)),flush=True)
+        self.assertTrue(rejected,'First insert bypassed owner rejection and removed pending coverage')
+        self.assertEqual(accepted,0)
+        self.assertEqual(pending,1)
+
+    async def test_v1_prejournal_quarantine_blocks_actual_g0_disclosure(self):
+        root,reply=await self.old_source(missing=False)
+        app=self.app()
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body('新的合法当前输入'))
+        supplied={m['id'] for wire in self.adapter.received for m in wire['messages']}
+        leaked=sorted(supplied.intersection({root,reply}))
+        print('V1_OLD_QUARANTINE_SINK='+json.dumps(dict(status=result['data']['turn']['status'],
+              controlled_calls=self.adapter.calls,legacy_calls=self.provider.calls,leaked_ids=leaked)),flush=True)
+        self.assertFalse(leaked,'Ambiguous legacy quarantine was treated as disclosure permission')
