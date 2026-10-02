@@ -1,6 +1,7 @@
 """T1/T2 witnesses: real migrated Home, source owner and accepted producers."""
 import json
 import time
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ from app.whole_mind.context_input import SourceCheck, model_message
 from app.whole_mind.context_runtime import ContextAdapter, ContextComposition
 from app.whole_mind.context_repository import ContextRepository
 from app.whole_mind.scene import digest, scene_id
-from app.whole_mind.scene_runtime import SceneComposition
+from app.whole_mind.scene_runtime import SceneComposition, SceneExecution
 from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
 from app.whole_mind.raw_evidence import RawEvidenceId
 from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
@@ -46,8 +47,13 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
         body = self.body('确切旧输入')
         if multi:
             body['mori_messages'] += self.body('另一条独立输入')['mori_messages']
-        async with app.router.lifespan_context(app):
-            _, result = await self.send(app, body)
+        suspend = SceneExecution.suspend
+        def observe(execution, reason):
+            print('HOME_REFUSAL=' + repr(sys.exception()), flush=True)
+            return suspend(execution, reason)
+        with patch.object(SceneExecution, 'suspend', observe):
+            async with app.router.lifespan_context(app):
+                _, result = await self.send(app, body)
         self.assertEqual(result['data']['turn']['status'], 'completed', result)
         self.assertEqual(self.provider.calls, 0)
         self.turn = result['data']['turn']['id']
@@ -100,4 +106,3 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(height, 1)
         self.assertEqual(check.nodes, 3)
         self.assertEqual(check.edges, 3)
-
