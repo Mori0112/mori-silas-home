@@ -50,3 +50,22 @@ class RecentHistoryLimitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m['content'] for m in self.adapter.received[-1]['messages']],['真正独立的干净新输入'])
         self.assertEqual(self.adapter.received[-1]['omission'],'recent_source_gap')
         self.assertEqual(self.c.execute('SELECT count(*) FROM mind_recent_restrictions').fetchone()[0],129)
+
+    async def test_more_than_one_pending_lineage_page_commits_progress_before_supply(self):
+        results=await self.pair()
+        replacement,source=[r['mori_messages'][0]['id'] for r in results]
+        reply=results[-1]['silas_messages'][0]['id']
+        for _ in range(129):
+            change=change_for(self.evidence(source),self.evidence(replacement))
+            RawEvidenceRepository(self.c,source_change_authority=fixture.BasisAuthority(approval(change))).record_source_change(change)
+        self.assertEqual(self.c.execute('SELECT count(*) FROM mind_recent_restrictions').fetchone()[0],0)
+        app=self.app()
+        async with app.router.lifespan_context(app):_,r=await self.send(app,self.body('分页接住旧变更，干净输入继续'))
+        counts=dict(lineage=self.c.execute("SELECT count(*) FROM mind_recent_restrictions WHERE origin='lineage'").fetchone()[0],
+                    closed=self.c.execute('SELECT count(*) FROM mind_recent_closed').fetchone()[0])
+        print('V3_PENDING_PAGES='+json.dumps(dict(status=r['data']['turn']['status'],**counts)),flush=True)
+        self.assertEqual(r['data']['turn']['status'],'completed',r)
+        self.assertEqual(counts,dict(lineage=129,closed=129))
+        self.assertFalse({source,reply}&{m['id'] for m in self.adapter.received[-1]['messages']})
+        self.assertEqual(self.adapter.received[-1]['omission'],'recent_source_gap')
+        self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
