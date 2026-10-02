@@ -95,6 +95,27 @@ The dependency graph can invalidate only recorded edges. Every authority-critica
 
 C1 structural validation records supplement, but never replace, current read, disclosure, dispatch, or execution authorization. They do not alter canonical ownership, dependency roles, source identities, causal support, or semantic revalidation duties. Equivalence concerns the supported source/version/purpose/current-eligibility judgment under the declared integrity and change-coverage assumptions; it is not a claim to reread every ancestor byte, preserve the old depth-limit rejection, or complete propagation for the whole database. Completeness, invalidation coverage, failure/recovery, and bounded work require independent acceptance evidence. Until the candidate is validated and separately accepted, it MUST remain confined to controlled verification; where equivalence cannot be established, the affected path remains fail closed. Successful structural revalidation MUST NOT clear the canonical owner's semantic revalidation obligations.
 
+### F2-4 limited recent-disclosure candidate (authorized 2026-10-02)
+
+For the explicitly installed G0 `recent-conversation-disclosure-v1` profile only,
+current disclosure-for-this-use may be checked without recursively rejudging
+every ancestor's factual eligibility, provided complete actual influence records
+and all applicable disclosure changes have verifiably closed. Missing coverage,
+pending propagation, or a missing reader grants no use through stale labels.
+The source owner must explicitly distinguish basis-only changes from disclosure
+restrictions; ambiguous legacy changes retain conservative restrictions. A change
+of name, a historical label, or provider classification cannot grant disclosure.
+
+All actual inputs, exact versions and original roles remain auditable. Propagation
+completion is not semantic revalidation. Strong factual/authorization uses retain
+their recursive gates and unchanged GateLimits; disclosure cannot authorize
+Memory, Decision, Action, commitment or other privileged effects. This candidate
+does not extend the C1 compositional exception and cannot fall back to C1.
+G1, B2 and production activation remain outside this authorization. Home-only
+change witnesses must not perform Mind access in Off/Shadow; the A2 carve-out
+is unchanged. Candidate evidence, not this authorization, must establish bounded
+acceptance, complete influence coverage, time/concurrency safety and readback.
+
 ## 5. Scene and Attempt
 
 - At most one active subjective Scene may exist for a `SubjectId`.

@@ -63,6 +63,12 @@ Omission of a field that is not applicable MUST be typed as not applicable, not 
 
 The SceneContract decides which typed slices and capabilities are required or allowed for this Scene. It does not own or rewrite Memory, Emotion, Desire, Goal, Self, Person, Relationship, or any other domain fact. A Context Assembler may consume only currently eligible typed slices that satisfy the SceneContract; it may not replace the SceneContract with a whole-mind semantic judgment.
 
+The explicitly installed G0 `recent-conversation-disclosure-v1` candidate is
+declared by trusted Scene composition, never by HTTP/provider fields. Its
+eligibility is `disclosure-for-this-use`, distinct from factual eligibility and
+historical existence. It conveys no Memory/Decision/Action, commitment,
+authorization or other high-authority speech eligibility.
+
 Required material is necessary for the declared Scene path and its absence follows the declared degradation, refusal, or termination policy. Optional material may be omitted only through declared degradation. Authority-critical material is required for the named privileged commit or action and its absence or invalidity fails that operation closed. These roles may overlap where explicitly declared, but must not be inferred from rank, size, or retrieval score. Concrete SQL, class, and enum representations remain deferred.
 
 ## 3. Memory and continuity interfaces
@@ -96,6 +102,14 @@ Recall is a pipeline of separate jobs. Relevance is not validity, validity is no
 | Current Context | Subject/Scene/request projection; SceneContract reference; ordered eligible slots; assembly trace; missing-critical status; final assembled payload measurement; budget/config generation; expiry | Ephemeral projection; Context assembler cannot interpret all domains or write any canonical domain |
 
 ### 4.1 Authority-critical minimum and degradation
+
+For that named recent-disclosure profile, ContextSlot/Current Context must keep
+disclosure eligibility, factual eligibility and historical attributes separate.
+Actual source versions and influence are preserved; complete disclosure-change
+coverage and a current grant are required at supply and final acceptance.
+Missing/pending coverage is not permission. A readable old expression is neither
+a new fact nor a new cause; consumers cannot promote the profile to a strong use.
+This is a limited candidate contract, not production acceptance or G1 authority.
 
 Each ingress/capability MUST declare its operation-specific authority-critical minimum. It includes all current identity, Scene/fence, authorization, active Commitment, provisional constraint, dependency/validity, Decision freshness, and budget facts needed for the proposed commit/action.
 
