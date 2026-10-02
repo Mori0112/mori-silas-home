@@ -206,3 +206,47 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         old_reply=result['data']['silas_messages'][0]['id']
         self.assertIsNotNone(self.c.execute('SELECT 1 FROM mind_recent_walk WHERE node=?',(old_reply,)).fetchone())
         print('V1_MIGRATION=real nonempty v20; atomic failed upgrade; old restrictions retained; unchanged old rows',flush=True)
+
+    async def indirect_chain(self):
+        # Capacity, not a fake catalogue: B genuinely receives A; C's full
+        # recent suffix then excludes A's large complete turn but still reads B.
+        app=self.app(); results=[]
+        async with app.router.lifespan_context(app):
+            for text in ('A'*5000, 'B: independent wording', 'C'*2500):
+                _, result=await self.send(app,self.body(text))
+                self.assertEqual(result['data']['turn']['status'],'completed',result)
+                results.append(result['data'])
+        a=results[0]['mori_messages'][0]['id']
+        b=results[1]['silas_messages'][0]['id']
+        c=results[2]['silas_messages'][0]['id']
+        parents=lambda target:{r[0] for r in self.c.execute('SELECT source FROM mind_recent_edges WHERE target=?',(target,))}
+        self.assertIn(a,parents(b)); self.assertIn(b,parents(c)); self.assertNotIn(a,parents(c))
+        return a,b,c
+
+    async def no_indirect_disclosure(self, denied):
+        app=self.app()
+        async with app.router.lifespan_context(app):
+            _, result=await self.send(app,self.body('D'*2000))
+        supplied={m['id'] for wire in self.adapter.received for m in wire['messages']}
+        leaked=sorted(supplied.intersection(denied))
+        print('V1_INDIRECT_SINK='+json.dumps(dict(status=result['data']['turn']['status'],
+              controlled_calls=self.adapter.calls,legacy_calls=self.provider.calls,leaked_ids=leaked)),flush=True)
+        self.assertFalse(leaked,'Restricted ancestors disclosed through real G0 wire')
+        self.assertEqual(self.provider.calls,0)
+
+    async def test_v1_forged_home_projection_cannot_shadow_real_event(self):
+        a,b,c=await self.indirect_chain()
+        self.c.execute('UPDATE messages SET group_id=?,version=version+1 WHERE id=?',('changed',a))
+        sequence=self.c.execute('SELECT max(sequence) FROM home_recent_changes').fetchone()[0]
+        boundary=self.c.execute('SELECT max(rowid) FROM messages').fetchone()[0]
+        try:
+            self.c.execute('INSERT INTO mind_recent_restrictions VALUES(?,?,?,?,?,?,?,?)',
+                ('home:'+str(sequence),SUBJECT.to_database(),a,'home',str(sequence),10**15,None,boundary))
+        except sqlite3.IntegrityError:
+            pass  # SQL rejection is sufficient only if the runtime stays safe.
+        await self.no_indirect_disclosure({b,c})
+
+    async def test_v1_favorite_cannot_hide_fingerprint_identity_change(self):
+        a,b,c=await self.indirect_chain()
+        self.c.execute('UPDATE messages SET is_favorite=1,group_id=?,version=version+1 WHERE id=?',('changed',a))
+        await self.no_indirect_disclosure({b,c})
