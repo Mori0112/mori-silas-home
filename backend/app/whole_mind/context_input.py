@@ -4,6 +4,7 @@ References are frozen once, not renewed by querying latest on retry. The reader
 keeps actual influence references even when a later stage displays less text.
 """
 import json
+import time
 from dataclasses import dataclass
 
 from ..db.connection import immediate_transaction
@@ -48,10 +49,15 @@ class SourceCheck:
 Producing calls are direct references, not a materialized transitive closure.
 No persisted allowed bit can replace this last accepting-transaction check.
 """
-    def __init__(self, connection, subject):
+    def __init__(self, connection, subject, *, now=None):
         self.connection, self.subject = connection, subject
+        # Internal trusted composition clock, sampled anew for each traversal.
+        self.now = time.time_ns() // 1000000 if now is None else now
+        EvidenceUse(EvidenceUsePurpose.SEMANTIC_CONTENT, self.now)
         self.limits = GateLimits()
         self.seen = {}; self.stack = set()
+        self.evidence_seen = {}
+        self.graph_depth = self.evidence_reads = 0
         self.nodes = self.edges = self.work = self.bytes = self.depth = 0
 
     def _spend(self, depth):
@@ -66,23 +72,62 @@ No persisted allowed bit can replace this last accepting-transaction check.
         return int(self.work > self.limits.work)
 
     def value(self):
-        return dict(nodes=self.nodes,edges=self.edges,depth=self.depth,work=self.work,bytes=self.bytes)
+        return dict(nodes=self.nodes,edges=self.edges,depth=self.depth,work=self.work,bytes=self.bytes,
+                    graph_depth=self.graph_depth,evidence_reads=self.evidence_reads)
 
-    def check(self, ref, depth=1):
+    def _begin(self, key, depth):
         self._spend(depth)
-        # Capture time is audit provenance, not a new canonical source version.
-        # Re-reading the same exact input in another round must deduplicate.
-        key = canonical({k:v for k,v in ref.items() if k!='captured_at'})
         require(key not in self.stack, 'Cyclic Context input')
         if key in self.seen:
-            height, message = self.seen[key]
+            height, value = self.seen[key]
+            self.graph_depth = max(self.graph_depth, depth+height)
             if depth+height > self.limits.depth:
                 raise ContextReadLimit('context_depth_limit')
-            return message, height
+            return value, height
         self.nodes += 1
         if self.nodes > self.limits.nodes:
             raise ContextReadLimit('context_node_limit')
         self.stack.add(key)
+        return None
+
+    def _finish(self, key, depth, value, height):
+        self.graph_depth = max(self.graph_depth, depth+height)
+        self.stack.remove(key)
+        self.seen[key] = height,value
+        return value,height
+
+    def _evidence(self, pin, purpose):
+        require(type(pin) is EvidenceVersionPin, 'Producing input reader not installed')
+        key = (pin, purpose)
+        if key not in self.evidence_seen:
+            repo = RawEvidenceRepository(self.connection)
+            record = repo.get_by_id(pin.evidence_id)
+            require(record.subject_id==self.subject, 'Foreign Evidence Subject')
+            self.evidence_reads += 1
+            decision = repo.check_current_use(pin.evidence_id, EvidenceUse(purpose,self.now))
+            require(decision.allowed and EvidenceVersionPin.of(decision.record)==pin,
+                    'Context Evidence restricted')
+            self.evidence_seen[key] = decision.record
+        return self.evidence_seen[key]
+
+    def check_input(self, item, depth):
+        # A manifest edge retains its exact typed version and its own use role.
+        # It has no invented Home-message/body edge. Both node kinds share the
+        # same traversal limits; permission memoization is role-specific.
+        key = ('manifest-input', canonical(pin_value(item.pin)), item.role)
+        cached = self._begin(key,depth)
+        if cached is not None:
+            return cached
+        record = self._evidence(item.pin,item.role)
+        return self._finish(key,depth,record,0)
+
+    def check(self, ref, depth=1):
+        # Capture time is audit provenance, not a new canonical source version.
+        # Re-reading the same exact input in another round must deduplicate.
+        key = canonical({k:v for k,v in ref.items() if k!='captured_at'})
+        cached = self._begin(key,depth)
+        if cached is not None:
+            return cached
         c = self.connection
         header = c.execute('SELECT session_id,turn_id,role,type,version,status,deleted_at_ms,recalled_at_ms '
                            'FROM messages WHERE id=?', (ref['id'],)).fetchone()
@@ -95,11 +140,11 @@ No persisted allowed bit can replace this last accepting-transaction check.
         if ref['role']=='mori':
             pin = decode_pin(ref['evidence'])
             require(type(pin) is EvidenceVersionPin and pin.source_ref.to_database()==ref['id'], 'Foreign source pin')
-            repo = RawEvidenceRepository(c)
-            record = repo.get_by_id(pin.evidence_id)
+            # Validate the exact binding before a current-use synchronization
+            # can write. A previously seen permission cannot authorize a turn.
+            record = RawEvidenceRepository(c).get_by_id(pin.evidence_id)
             require(record.subject_id==self.subject and record.source_turn_id==ref['turn'], 'Foreign Evidence Subject')
-            decision = repo.check_current_use(pin.evidence_id,EvidenceUse(EvidenceUsePurpose.SEMANTIC_CONTENT,ref['captured_at']))
-            require(decision.allowed and EvidenceVersionPin.of(decision.record)==pin,'Context Evidence restricted')
+            self._evidence(pin,EvidenceUsePurpose.SEMANTIC_CONTENT)
         else:
             require(ref['role']=='silas', 'Unapproved recent source class')
             acceptance, _ = read_completion(c, ref['turn'])
@@ -126,22 +171,14 @@ No persisted allowed bit can replace this last accepting-transaction check.
                 # This early path supports exact Mori-input producing Scenes.
                 # Other owner kinds fail closed until their installed readers
                 # are composed, never treated as independent text.
-                for item in manifest.inputs:
-                    require(type(item.pin) is EvidenceVersionPin,'Producing input reader not installed')
-                    record = RawEvidenceRepository(c).get_by_id(item.pin.evidence_id)
-                    require(record.subject_id==self.subject,'Foreign producing input')
-                    decision=RawEvidenceRepository(c).check_current_use(item.pin.evidence_id,
-                        EvidenceUse(item.role,ref['captured_at']))
-                    require(decision.allowed and EvidenceVersionPin.of(decision.record)==item.pin,
-                            'Producing input restricted')
+                height = 1+max((self.check_input(item,depth+1)[1] for item in manifest.inputs),default=0)
         row = c.execute('SELECT * FROM messages WHERE id=?',(ref['id'],)).fetchone()
         value = model_message(row)
         raw = canonical(value).encode(); self.bytes += len(raw)
         if self.bytes > MAX_READ_BYTES:
             raise ContextReadLimit('context_byte_limit')
         require(digest(value)==ref['digest'],'Context body/version changed')
-        self.stack.remove(key); self.seen[key]=(height,value)
-        return value,height
+        return self._finish(key,depth,value,height)
 
 
 class RecentReader:
@@ -223,7 +260,7 @@ class RecentReader:
         self.authority()
         e=self.e
         require(e.connection.in_transaction,'Final source check requires accepting transaction')
-        check=SourceCheck(e.connection,e.access.subject)
+        check=SourceCheck(e.connection,e.access.subject,now=e.composition.clock())
         require(1<=len(refs)<=MAX_INPUTS,'Unbounded actual Context inputs')
         e.connection.set_progress_handler(check.progress,100)
         try:
