@@ -265,11 +265,14 @@ class DisclosureService:
         require(len(rows) <= MAX_EVENTS, 'Disclosure source synchronization bound')
         for r in rows:
             repo._event('home', str(r['sequence']), subject, r['message_id'])
-        rows = c.execute('SELECT l.operation_id,l.original_evidence_id,l.request_json FROM mind_evidence_source_lineage l '
+        rows = c.execute('SELECT l.* FROM mind_evidence_source_lineage l '
             "WHERE NOT EXISTS(SELECT 1 FROM mind_recent_restrictions r WHERE r.origin='lineage' AND r.origin_key=l.operation_id) "
             'ORDER BY l.operation_id LIMIT 129').fetchall()
         require(len(rows) <= MAX_EVENTS, 'Disclosure lineage synchronization bound')
         for r in rows:
+            from .recent_source_change import read_basis
+            if read_basis(c,r):
+                continue  # Explicit same-TX source protocol, never an old revision label.
             request = json.loads(r['request_json'])
             source = c.execute('SELECT source_message_id,subject_id FROM mind_raw_evidence WHERE id=?',
                                (r['original_evidence_id'],)).fetchone()
