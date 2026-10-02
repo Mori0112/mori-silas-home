@@ -3,9 +3,10 @@ import json
 import time
 import sys
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
-from app.db.connection import immediate_transaction
+from app.db.connection import immediate_transaction, connect_existing_database
 from app.db.reply_acceptance import read_completion, digest as home_digest
 from app.whole_mind.context_input import SourceCheck, model_message
 from app.whole_mind.context_runtime import ContextAdapter, ContextComposition
@@ -32,14 +33,15 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
         def hook(phase):
             if phase != 'admitted' or not future:
                 return
-            repo = RawEvidenceRepository(self.c)
-            for row in self.c.execute('SELECT id FROM mind_raw_evidence').fetchall():
-                record = repo.get_by_id(RawEvidenceId.from_database(row[0]))
-                change = change_for(record, kind=SourceChangeKind.WITHDRAWAL,
-                    scope=SourceChangeScope(EvidenceUsePurpose.SEMANTIC_CONTENT, self.after))
-                RawEvidenceRepository(self.c, source_change_authority=ControlledSourceChangeAuthority(
-                    approval(change))).record_source_change(change)
-                self.pins.append(EvidenceVersionPin.of(repo.get_by_id(record.id)))
+            with closing(connect_existing_database(self.path)) as c:
+                repo = RawEvidenceRepository(c)
+                for row in c.execute('SELECT id FROM mind_raw_evidence').fetchall():
+                    record = repo.get_by_id(RawEvidenceId.from_database(row[0]))
+                    change = change_for(record, kind=SourceChangeKind.WITHDRAWAL,
+                        scope=SourceChangeScope(EvidenceUsePurpose.SEMANTIC_CONTENT, self.after))
+                    RawEvidenceRepository(c, source_change_authority=ControlledSourceChangeAuthority(
+                        approval(change))).record_source_change(change)
+                    self.pins.append(EvidenceVersionPin.of(repo.get_by_id(record.id)))
         adapter = ContextAdapter() if context else self.adapter
         scene = SceneComposition(enabled=True, phase_hook=hook,
             context=ContextComposition(lambda *args: True, enabled=True) if context else None)
