@@ -730,3 +730,180 @@ order mutations are not claimed tested. No second broad review or runtime change
 B1 PARTIAL; V2/V3 NOT RUN; B2 NOT AUTHORIZED; C1 frozen; production durable Active
 BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. Stop after export,
 no push/PR/merge, no later-stage implementation.
+
+## 2026-10-03 — RD-V1 external closure, V2/V3 limited continuation
+
+Authority: Mori's supplied “F2-4_RD-V1修补复核通过与V2V3续验_2026-10-02.md”,
+section 4, and the original limited recent-disclosure candidate authorization.
+RD-V1-1 / RD-V1-2 are externally CLOSED only for their two reviewed defects.
+This does not approve all V1 attack surfaces or this candidate. Start:
+`1e710d39badac842e3226bdb128f3f63089cc27a`, clean, original branch/worktree;
+remote main independently remained `676665600934ac2119db036c808d5a51ae338dfc`.
+No second worktree, reset/clean/stash, changed dependencies, private data or model.
+
+### V2: explicit basis semantics, not a blanket revision exemption
+
+Forward 0023 adds one immutable, exact source-lineage classification:
+`basis-correction-disclosure-v1`. 0001–0022 bytes/checksums are unchanged.
+`RawEvidenceRepository.record_basis_correction` uses the original source-change
+acceptance transaction and separately requires an exact current
+`resolve_basis_disclosure` authorization. Ordinary source-change authority alone,
+provider text, HTTP labels, old revision or quarantine are not this authority.
+Original formal lineage still restricts facts/semantic support, decision reason
+and authorization prerequisite. No Memory/Decision/Action owner gate changed.
+
+The classification's first SQL INSERT requires a temporary, trusted connection
+callback reading the exact accepted source history in the same transaction.
+Missing callback, wrong binding, old operation relabelling, UPDATE/DELETE/REPLACE
+and failed transaction are rejected. The callback is removed after acceptance.
+This trusts the controlled application/connection, not an attacker replacing
+Python functions. It is not a general release mechanism or new permission service.
+
+Real Home tests prove old/corrected expression can both reach G0 after the named
+acceptance, while the Evidence owner still refuses formal purposes. They do NOT
+constitute complete end-to-end Memory/Decision/Action revalidation tests.
+Direct and pure-indirect no-word-overlap restriction witnesses reuse the actual
+wire/call refs rather than derive expected ancestry from disclosure edges.
+Two independent half-open time intervals, final-acceptance changes after dispatch,
+Off/Shadow Home change before A1 synchronization, and clean new input/gap are
+covered. Consumption already settled is retained when a new reply is refused.
+The controlled authority/responder proves the protocol, not language understanding.
+
+The real nonempty v22→v23 witness retains all old rows, fails/rolls back an
+injected migration, then upgrades/replays successfully. Prior v20/v21 migration
+and strict callback negatives remain. This is NOT a new full recovery release.
+
+### V3: actual process, independent input oracle and actual measurements
+
+`tests/recent_v3_worker.py` runs an actual child process using real temporary
+Home, Scene, Budget, source owners and ASGI create. After its process exits, a
+different PID opens the SAME database and accepts the next two turns. This proves
+ordinary restart after completed work, not crash takeover at every phase.
+Coverage count before/after startup is logged; no re-signing of all old coverage.
+Neither C1 fallback nor mandatory-reader disabling was used.
+
+Before capture, the oracle independently enumerates Home message/turn units,
+forms the largest complete suffix under the declared 32-input and unchanged
+wire/output/space rules, and checks all actual dictionaries (ID/version/role/
+turn/time/order/body/metadata). It never uses received length or disclosure edges
+to choose its expectation. Short 24/96-round runs and a 32-round mixed long/short,
+three-message-burst run include repeated full-unit eviction. They prove these
+finite synthetic shapes only, not arbitrary semantic continuity.
+
+`tests/recent_work_meter.py` observes real SQLite connections during actual
+entry, including synchronization, pending views, coverage callbacks and triggered
+SQL. It preserves existing progress interrupts. Returned rows and UTF-8 value
+bytes are counted; numeric/null bytes have a stated synthetic encoding. VM is a
+100-op sampling counter (partial remainders can be missed), trace invocations
+include trigger repetitions. These are NOT scanned rows, disk I/O, exact memory
+allocation, provider tokens or money. Independent oracle reads are excluded;
+wall seconds include instrumentation/oracle overhead. Idle/post-assertion reads
+are excluded. Startup and first schema-reference construction are labelled;
+warm/cold costs must not be silently compared.
+
+Runtime `sql_vm` is now null, not a misleading zero. The actual measured values
+are in raw V3 logs and exported structured measurements; no unmeasured counter
+is advertised as an enforced comprehensive cost ceiling.
+
+Final frozen-run samples (human round numbers; value bytes, not wire bytes):
+
+| Path | seconds | sampled VM | returned rows | value bytes |
+|---|---:|---:|---:|---:|
+| short round24 | 0.9392 | 1,076,400 | 18,088 | 13,324,344 |
+| short round96 | 1.2855 | 2,999,800 | 22,599 | 18,948,310 |
+| new process, round98 | 1.2975 | 3,028,500 | 22,599 | 18,948,536 |
+| mixed/burst round32 | 0.4845 | 645,300 | 7,312 | 7,040,773 |
+| first actual legacy coverage (schema reference already warm) | 0.1602 | 58,400 | 1,454 | 1,031,244 |
+| one restriction processing | 0.1519 | 48,100 | 1,102 | 770,224 |
+| after that closure | 0.1573 | 63,400 | 1,445 | 1,013,724 |
+
+Fresh-process startup at 96 existing strict coverages returned 426 rows /
+243,881 value bytes, 18,700 sampled VM and 0.0431s; strict coverage count remained
+96, rather than rebuilding it. No comprehensive restore/audit claim follows.
+
+### Narrow fixes from genuine V3 failures
+
+1. At `e232a3f`, the 24-round test failed on human round 20: 19 accepted replies,
+   20 settled calls, no new reply on failure. Exact suffix still matched.
+   Original denial was “Recent grant expired/revoked”; the original trace did
+   not capture the precise heartbeat exception, so lock contention is an
+   inference, not independently proven root-cause text. Reading the 31-item
+   window on the preceding turn returned ~37 MB of repeated owner values.
+2. `012a8e4` reuses immutable owner preimages only in one explicit checking
+   transaction/scope, with a finite 128-entry cache. Any same-connection write
+   invalidates it; outer scope exit clears it. The first INSERT callback always
+   starts fresh and performs full validation. Current disclosure, time, mode,
+   source lifecycle, fence and payload checks are NEVER cached. Current call
+   sites do not cross commit/rollback inside the scope; this is not a portable
+   cache API or cross-transaction certificate. Real V1 SQL negatives remain.
+3. At `100908b`, two genuine tests showed 129 already-classified basis events
+   and 129 already-closed restrictions blocking new Home work (zero dispatch).
+   `ad6fad5` selects only truly pending A1/Home/lineage events, commits finite
+   128-item synchronization pages, and queries relevant current restrictions
+   and unclosed boundaries by existence. Closing more than one page now reports
+   remaining work. No count/lease/budget/graph limit was increased.
+   All 129 original reasons remain; no bulk release or history deletion.
+4. A further real 129 non-basis lineage pending-page witness demonstrates
+   progression and closure before clean supply. It is not an exhaustive
+   >128-pending matrix for A1 and Home event types; those retain their small
+   lifecycle, upgrade and negative witnesses. Larger pending frontiers can
+   still conservatively hit the unchanged 256-page/30-second bound.
+
+Global pending views, integrity queries and owner history reads still grow with
+history. The fix is NOT O(1), an infinite-history guarantee, or a completed
+general propagation system. The finite cost trend is delivered for external
+review; no larger-scale usability/cost claim follows.
+
+### Versioned evidence — raw failures retained, totals never spliced
+
+| Commit / log | Actual result |
+|---|---|
+| `8953fd03` / v2-basis-red.log | 1 FAIL: explicit-basis ordinary conversation unavailable before protocol. |
+| `7b47e843` / v2-basis-first.log | 1/1 same positive after narrow source protocol. |
+| `9db6e44b` / v2-lifecycle-first.log | 29 run / 28 pass / 1 fixture ERROR: wrong expected exception class. |
+| `18312e97` / v2-lifecycle-green.log | 59 run / 58 pass / 1 obsolete upgrade-fixture assertion FAIL. |
+| `0b74115e` / v2-upgrade-fixture-green.log | Failed upgrade assertion only, corrected and 1/1; not a new 59/59. |
+| `e232a3f3` / v3-24-first.log | 1 genuine FAIL on human round20; measured process output retained. |
+| `012a8e49` / v3-preimage-regression.log | 29/29 V1/V2. |
+| Same / v3-24-preimage-reuse.log | 1/1: 24 rounds + same-DB new-process2. |
+| Same / v3-96-preimage-reuse.log | 1/1: 96 rounds + same-DB new-process2. |
+| `100908ba` / v3-history-red.log | 2 genuine FAIL, already processed history miscounted as pending/current ceiling. |
+| `ad6fad57` / v3-history-first-green.log | 31/31 limited history + V1/V2. |
+| `25a2a9cb` / v3-cost-mixed-first.log | 5/5: lifecycle costs, cache scope, meter guard, synthetic timeout retention, real mixed32. |
+| `49e321a90043efad911266ace057332a10b85730` / v2-v3-final-targeted.log | 39/39 in 248.445s, clean start/end SHA; 24+2, 96+2, mixed32 and all limited lifecycle tests included. |
+
+The existing supported Python 3.12.14 / SQLite 3.53.1 and fixed environment were
+used. Each log records exact command, clean SHA and UTC start/end. No whole
+backend/frontend run, dependencies installation or real provider was used.
+Earlier F2-4/C1 and original RD-V1 logs retain their own SHA/results; none are
+relabelled as V2/V3 evidence.
+
+### One readonly review and limited remediation
+
+Einstein reviewed the narrow source protocol, same-TX preimages, V3 oracle/meter,
+then only the concrete pending-query follow-up. No confirmed P1 or new authority
+bypass. One P2: parent timeout discarded captured child evidence. `25a2a9cb`
+prints captured stdout/stderr before rethrowing; a labelled synthetic timeout
+test verifies retention. The same reviewer closed this P2 in a limited follow-up.
+It preserves decoded text, not a claim of arbitrary binary byte-for-byte output.
+Raw reports are exported without rewriting earlier “pending evidence” into
+approval. Owner callback invocation in the small cache test is method-level;
+the separate V1 suite provides actual SQL-trigger negative/positive evidence.
+
+### Stop / remaining limits
+
+Candidate awaits external review / NOT APPROVED; B1 PARTIAL; B2 NOT AUTHORIZED.
+Only G0 recent disclosure is exercised, not G0→search→G1, final answer budget C2,
+full C3, Current Context completion or production eligibility.
+C1/H1/H2/M1/M2/M3 and old cold failure remain frozen. ContextCheckAudit remains
+mandatory in the existing full recovery path; ordinary startup success does NOT
+prove that path or resolve old C1 defects. Complete new-class audit/strict
+inventory/encrypted restore/old-backup matrix and persistent per-call profile
+binding remain unclosed; 0023 is a candidate migration, not a deployed recovery
+format. No blanket unsupported-owner or current-use exemption is introduced.
+No new F0 change this round; no 0001–0022 change; no production gate/config change.
+
+production durable Active BLOCKED; Stage 2D INCOMPLETE;
+D-1C deferred to Move-in Gate. Local commits only. No push, PR, merge, B2 or later
+features. Final evidence docs only after frozen validation; export limited and
+cumulative patches with tree-application check, exact files/state and hashes.
