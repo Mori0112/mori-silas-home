@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-10-02
-> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 近期阅读限定候选在 V1 可信覆盖门槛失败，已保留红测并停止：B1 PARTIAL / NOT APPROVED；C1 冻结；V2/V3 NOT RUN；B2 未授权。F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F3 未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 近期披露 RD-V1-1/2 已限定修补并交回候选复核；原 V1 失败历史保留，尚未获批准：B1 PARTIAL / NOT APPROVED；C1 冻结；V2/V3 NOT RUN；B2 未授权。F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F3 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -12,6 +12,8 @@
 > 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-4 限定候选，已在 V1 停点交回。
 
 ## 现在在哪
+
+2026-10-02 RD-V1-1/2 限定修补：原 `85ffeeaf` 两条真实 Home 红测均复现。新增前向 0022，0001–0021 字节不改；旧弱 coverage/edges 保留但不作为严格接受基础。同连接、同事务、只读真实 owner 回调强制核对首次覆盖，先父后子；旧 A1 quarantine 按真实事件保守投影。最终 `98665ec49daf6d4fc91985a4f968e985367e22f9` V1 定向 **22/22**；相邻 Evidence/Scene 回归 **36/36 @ 3360f6e**，其后只有测试补证、无 runtime/SQL 改动。不相加为一次全量。一次限定只读复核未确认新可达绕过，证据补强及限制见唯一审查记录；原失败、夹具失败、重复加载测试的历史均保留。无 V2/V3 长聊/重启规模、完整恢复或全后端结论，候选仍 **NOT APPROVED / 待外部复核**。未 push/PR/merge/启用生产。
 
 2026-10-02 F2-4 近期阅读限定候选：按获准窄合同差异建立 G0 试验路径、0021 与小样本 V1；不调用 C1。一次只读预审发现两个 blocker、两个 high 和一项 oracle 缺口。Home 限制投影错绑、收藏混入身份变更已先红后修，`5df4f3f` 为 9/9 定向；`170b764` 新增的两个真实负例仍 FAIL：owner 拒绝缺失旧来源，但直接 SQL 首插 coverage 清除了 pending；迁移前 Evidence quarantine 在升级后仍进入实际 G0 wire。按授权 V1 停止条件交回，不以旧绿数覆盖失败。V2/V3、长聊/进程重启和完整恢复未验证；未跑全量、未 push/PR/merge/启用生产。详见 [唯一实施记录](docs/whole-mind/F2_4_CONTEXT_REVIEW.md) 新增末节。下方历次状态保留历史归属，不覆盖本条。
 

@@ -609,3 +609,124 @@ documentation does not cause another runtime test run.
 **V1 FAILED / V2 NOT RUN / V3 NOT RUN; B1 PARTIAL / NOT APPROVED; C1 frozen;
 B2 NOT AUTHORIZED; production durable Active BLOCKED; Stage 2D INCOMPLETE;
 D-1C deferred to Move-in Gate.** No push, PR, merge or later-stage work.
+
+## 2026-10-02 RD-V1-1 / RD-V1-2 only: candidate repair checkpoint
+
+Current scope supersedes only the previous stop on these two defects, not the
+historical findings above. Original branch/worktree retained; start/reviewed HEAD
+`85ffeeafdec67b33ceb4a4d395dfe8f0e197a934`; main remains
+`676665600934ac2119db036c808d5a51ae338dfc`. Initial tree was clean.
+User authorization is the chat document “近期披露 V1：复核结论与定点修补”, §5.
+No new F0 edit, C1 fallback, global connection policy, quota or dependency change.
+
+### RD-V1-1: strict acceptance, not an external ticket
+
+`0022_recent_owner_coverage.sql` adds one strict protocol projection over the
+existing canonical Home/Context/Scene/Budget inputs. `recent_owner_accept` invokes
+`recent_owner_verify` on **every first INSERT**, including direct SQL. Trusted
+application composition installs `DisclosureRepository._verify_insert` on that
+same connection. It only reads owners inside the accepting transaction; it does
+not accept caller/provider booleans, cached permissions or reusable credentials.
+Absent/raising/non-success callback fails closed. Controlling the Python process
+or replacing its functions is outside this trust model; a SQL function name is
+not a signature. No cross-process authority service or signing registry added.
+
+The callback reads complete owner call/use and Home acceptance, the associated
+Scene and settled Budget record, exact ordered inputs, Subject/source identity,
+historical version pins and original roles. Each Silas parent must already have
+strict v2 coverage and match its actual owner acceptance. Its own direct producer
+is reread; all ancestors are not recursively rescanned. Unready parents are not
+guessed complete in lexical order. Unknown/missing inputs, absent owners and
+incomplete/cyclic pending cannot produce closure. Three real accepted turns plus
+controlled missing-strict-projection corruption prove parent-before-child and
+count owner calls (preflight + trigger verification), not V3 performance.
+
+Existing weak coverage and edges are never deleted, rewritten or silently relabelled.
+New `mind_recent_owner_targets` enumerates accepted outputs independently of the
+filtered edge view. Existing weak targets remain pending until their full owner
+preimage and exact old edges pass verification. New weak inserts require a strict
+row in the same transaction; strict insert, edge fill and pending removal are
+atomic. Rollback leaves no partial strict/weak/edge/pending changes.
+
+### RD-V1-2: old ambiguity is not permission
+
+Before granting disclosure, `sync()` reads non-eligible A1 heads through the real
+RawEvidence owner and binds exact validity events into conservative restrictions
+using the reserved `controlled:a1-validity:<event>` identity. SQL verifies the
+event/source/Subject/interval binding. Existing page propagation then reaches
+derived replies. These old ambiguous quarantine facts are not treated as an
+explicit basis-only correction or silently released. Current/history distinction
+and original event history remain; normal refused reads do not erase accepted
+owner restrictions. No new basis-only release classification is invented here.
+
+Genuine nonempty v20 → v22 tests build a sent Home source, let its real Evidence
+owner quarantine a fingerprint/group mismatch, upgrade with the actual migrator,
+then prove root + reply absent from actual G0 wire while clean new input completes.
+Separate pure-indirect A→B→C tests derive the expected input relation from actual
+adapter wire and original call refs, not the new edge table: B saw A, C saw B but
+did not see A. They check IDs, versions, roles, turns, body digests, Evidence pins
+and Home reply acceptance; denied A/B/C are absent, controlled calls=1, legacy=0,
+new Home reply accepted. Source owner state remains restricted.
+
+An additional **isolated absence-of-journal witness** temporarily omits/restores
+the Home update trigger while creating a real fingerprint mismatch and real A1
+transition; schema is restored before G0. Only the A1 restriction exists, so its
+indirect blocking cannot be credited to the Home journal. This is not represented
+as a genuine old-runtime multi-turn upgrade. The genuine old upgrade and this
+isolated causal-projection witness are complementary, not interchangeable.
+
+### Migration and limited scope
+
+0001–0021 bytes/checksums remain unchanged. Forward 0022 starts in LF, registers
+its actual SHA, rejects changed-checksum replay and supports repeated upgrade.
+Real nonempty weak-v21 upgrade retains every preexisting row; strict projection
+starts empty. Injected migration failure rolls back schema/rows/version registry.
+An invalid weak-v21 record remains historical but cannot pass direct strict
+INSERT or actual Home entry (zero controlled/legacy calls and zero reply).
+
+The new class is a limited candidate protocol, **not a complete recovery release**.
+Full strict inventory/owner audit/encrypted restore and deployed protocol binding
+remain unverified; no new recovery format claim. `ContextCheckAudit` remains in
+the existing mandatory recovery path. Old C1/H1/H2/M1/M2/M3/cold failures are frozen,
+not repaired by avoiding them. V2/V3, 24/96 rounds and restart scale tests NOT RUN.
+`sql_vm=0` is still a placeholder; broad synchronization/readback cost not measured.
+
+### Exact evidence versions (never summed)
+
+| Commit / raw log | Actual result and limit |
+|---|---|
+| `85ffeeaf…` / `rd-v1-original-red.log` | 2 FAIL: original first-insert bypass and actual old-quarantine G0 disclosure reproduced before edits. |
+| `12f1c715…` / `rd-v1-first-targeted.log` | 11 run / 8 pass / 3 fixture FAIL: old upgrade assertions expected `(21,)`, actual `(21,22)`; retained, not defect-red evidence. |
+| `9f40dc3…` / `rd-v1-expanded-first.log` | 27 executions pass, including 11 duplicates from an imported TestCase; only 16 distinct tests. Import fixed, not advertised as 27 independent cases. |
+| `3360f6ee…` / `rd-v1-complete-targeted.log` | 19/19 (11 original + 8 limited). |
+| Same `3360f6ee…` / `rd-v1-adjacent-regression.log` | 36/36: real Evidence validity/fingerprint and Scene entry/Off/Shadow/blocked paths. |
+| `1875314…` / `rd-v1-review-evidence-followup.log` | 22 run / 21 pass / 1 test with 2 subtest ERROR: Context CHECK rejected corruption fixture preparation; not a runtime defect or successful rejection oracle. |
+| `98665ec49daf6d4fc91985a4f968e985367e22f9` / `rd-v1-final-targeted.log` | 22/22. Fixture keeps SQL shape and corrupts owner digest, restores guards before callback. Same runtime/SQL as 3360f6e; only test evidence changed. |
+
+Commands, interpreter, UTC start/end, clean status and exact SHA are in each raw
+log. Python/SQLite and dependencies are the existing supported environment.
+Only temporary synthetic Home databases and controlled adapters were used.
+No full backend/frontend, real provider/private chats or V2/V3 tests were run.
+Final status docs do not trigger another test cycle.
+
+### One read-only review and limited evidence follow-up
+
+Einstein reviewed `85ffeeaf→3360f6e` read-only; no tests/mutations, no newly confirmed
+reachable bypass in this limited trust model. Report flags evidence gaps rather
+than granting acceptance: owner corruption matrix, full wire fields and A1-only
+indirect isolation. The following test-only changes add those specific witnesses;
+original reports/logs remain in the repair package. This is not an exhaustive
+matrix of every version/role/order mutation or a supported mixed-legacy input
+protocol: corrupted filtered-view tests are labelled as such, not a real future
+source/producer. No blanket whole-candidate approval is inferred.
+
+The same reviewer inspected only `3360f6e→98665ec` and the new logs: no new
+finding. Full wire-field coverage and A1-only isolation gaps are closed in their
+stated fixture scope; four-owner corruption coverage is improved, not exhaustive.
+The genuine old-runtime indirect-chain upgrade and all valid-shaped version/role/
+order mutations are not claimed tested. No second broad review or runtime change.
+
+**RD-V1-1/2 repaired with limited evidence, awaiting external review / NOT APPROVED.**
+B1 PARTIAL; V2/V3 NOT RUN; B2 NOT AUTHORIZED; C1 frozen; production durable Active
+BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. Stop after export,
+no push/PR/merge, no later-stage implementation.
