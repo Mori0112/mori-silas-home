@@ -49,7 +49,7 @@ def expected_suffix(e):
     return [view(r) for r in sorted(selected,key=lambda r:(r['created_at_ms'],r['id']))]
 
 
-async def run(path, start, count):
+async def run(path, start, count, shape='short'):
     f=fixture.RecentDisclosureTests()
     f.path=Path(path); f.provider=RecordingProvider()
     f.c=connect_existing_database(f.path)
@@ -83,8 +83,12 @@ async def run(path, start, count):
                     # no caller clock, new budget policy or credit refresh.
                     if number%3==0: await asyncio.sleep(1.05)
                     text=f'第{number:03d}轮：继续刚才的日常对话。'
+                    if shape=='mixed' and number%7==3:
+                        text+='这是一段较长的合成原话，保留完整消息边界。'*60
                     f.adapter.output=canonical(direct_reply(f'第{number:03d}次答复：我在听。')).encode()
                     body=f.body(text)
+                    if shape=='mixed' and number%5==0:
+                        body['mori_messages'].extend(f.body(f'第{number:03d}轮连发{part}')['mori_messages'][0] for part in (1,2))
                     expected.clear(); before_calls=f.adapter.calls
                     Work.start(); tick=time.perf_counter()
                     _,result=await f.send(app,body)
@@ -115,4 +119,4 @@ if __name__=='__main__':
         kwargs['factory']=Connection
         return real_connect(*args,**kwargs)
     with patch.object(sqlite3,'connect',measured):
-        asyncio.run(run(sys.argv[1],int(sys.argv[2]),int(sys.argv[3])))
+        asyncio.run(run(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4] if len(sys.argv)>4 else 'short'))
