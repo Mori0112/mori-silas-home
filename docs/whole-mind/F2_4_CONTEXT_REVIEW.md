@@ -29,3 +29,12 @@ independent review, narrow repairs and a frozen full backend run.
 
 Current implementation is incomplete. No test result or recovery compatibility
 is claimed merely from adding schema or protocol names.
+
+## Early migration evidence
+
+`663c722486eca892e943f74fddda9697c37da52c`, `b1-migration-first.log`:
+2 run / 1 pass / 1 cleanup ERROR. The real nonempty 0018 Memory/Recall/Home
+upgrade, injected rollback, FK and old immutable constraints passed. The fresh
+database test left a SQLite handle open: SQLite's transaction context does not
+close the connection on Windows. Fixture-only repair uses `contextlib.closing`;
+the original error log is retained. This is not reported as 2/2.

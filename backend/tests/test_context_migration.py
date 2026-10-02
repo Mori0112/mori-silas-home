@@ -1,5 +1,6 @@
 """Actual nonempty Home/Memory/Recall history; no synthetic FK-free SQL rows."""
 import hashlib
+from contextlib import closing
 from pathlib import Path
 import shutil
 import sqlite3
@@ -77,7 +78,7 @@ class ContextMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(b'\r', raw)
         path = Path(self.tmp.name) / 'fresh.sqlite3'
         self.assertEqual(migrator.initialize_database(path).current_version, 19)
-        with sqlite3.connect(path) as c:
+        with closing(sqlite3.connect(path)) as c:
             self.assertEqual(c.execute('SELECT checksum FROM schema_migrations WHERE version=19').fetchone()[0],
                              hashlib.sha256(raw).hexdigest())
         self.assertEqual(migrator.upgrade_database(path).applied_versions, ())
