@@ -1,6 +1,163 @@
 # F2-4 Current Context — implementation / review record
 
-## 2026-10-02 C1 candidate authorization (in progress, NOT APPROVED)
+## 2026-10-02 C1 candidate checkpoint — FAILED / NOT APPROVED
+
+Stopped under candidate authorization §5 (scale brake). No B2/G1 expansion,
+full backend, push, PR, merge or production activation. The candidate is NOT
+ready for acceptance. T1/T2 remain externally CLOSED for their prior difference;
+this candidate has additional OPEN findings. All earlier history below survives.
+
+### Actual implementation and coverage claims (not acceptance)
+
+Only `c1-g0-evidence-v1`: accepted Context G0 → exact Home sources / child G0
+calls; installed `controlled-provider-v1` → admitted Mori Evidence manifest
+leaves retaining their individual roles. Uninstalled producer types refuse.
+`context_checks.py` prepares postorder structural records before dispatch;
+`RecentReader.validate` consumes them in existing final accepting transactions.
+`SourceCheck`, recursive GateLimits, and spending policy values are unchanged.
+Context call/use remain canonical actual-input/acceptance evidence. New checks
+are revocable structural premises, NOT source, semantic owner, grant or Cause.
+
+|Read / mutable fact|Candidate barrier or existing protection|Evidence / limit|
+|---|---|---|
+|Home message exact version/body/status/session/turn and accepted batch|Home UPDATE/DELETE, collision INSERT/REPLACE, completed-turn append bump Home revision|Home-only trigger bodies; no Mind reference. Legacy exact REPLACE test passed. Exhaustive collision/mode matrix NOT RUN|
+|Home completed turn identity and acceptance|Turn mutation/deletion/collision barrier; existing immutable acceptance owner readback|Ordinary pending/new-turn transitions excluded; 96 hot rounds retain one proof scope|
+|Evidence identity/head/validity, lazy Home synchronization|Raw Evidence mutation/collision and validity append barriers; existing owner current-use|Home deletion before Evidence sync refuses distant ancestor; this alone does NOT prove synchronization writes survive (review H1)|
+|Source lineage restrictions / dependency obligations|Lineage and obligation INSERT bump Mind revision; existing immutable histories|Time-boundary proof expires without a new pin; no semantic obligation is cleared|
+|Producing Scene / settled budget / manifests|Completed Scene and settled head UPDATE; relevant new manifest/edge barriers; original projection/event guards|Not a verified exhaustive SQL mutation matrix; scope deliberately excludes other producer profiles|
+|Subject, config, current Scene / request authority|Subject barriers; config + new runtime incarnation in proof scope; current read/recheck/final gates|Clock rollback invalidates incarnation; live request authority loss refuses dispatch|
+|Proof / edges / progress|Immutable WITHOUT ROWID tables, collision guards, canonical hashes, schema comparison|These do not prove trusted issuance against new self-consistent INSERT; review H2 remains OPEN|
+
+The implementation uses two revision rows, proof headers, direct-edge records
+and append-only recheck progress. No transitive closure, new service, daemon or
+second body store. Proof writes themselves do not advance revisions. Home
+barrier is one-way Home→revision; it does not grant Off-mode Mind permission.
+Actual all-mode tests for this new barrier remain a gap, not presumed complete.
+
+Reuse requires matching runtime/config/Subject/revisions and `checked <= now <
+until` (no upper bound only when no applicable future boundary exists). Each
+new runtime creates a new incarnation; clock rollback refuses and rotates it.
+Final gate rechecks the current scope. Schema is compared against canonical
+migrations initially and guarded by the schema cookie subsequently. These are
+declared supported-SQL/schema assumptions, not cryptographic protection against
+arbitrary database writers or file corruption; review H2 is within the promised
+SQL-insertion coverage and is NOT excused by that physical-corruption limit.
+
+Bounded preparation has 256 frames, 2048 slices, 30-second service deadline;
+each slice has up to 8 discovery actions, yields after its measured 100ms
+threshold is observed, and retains the original reader's node/edge limits.
+This is not a hard 100ms transaction guarantee (an indivisible operation may
+exceed it). Meter declares 1 MiB result bytes and 409600 VM steps per slice.
+Progress reads the previous persisted cursor in the same job; current code
+does NOT offer cross-process resume of an old cursor. A new runtime rebuilds.
+Cancellation/revocation stops the service, not a grant refresh or silent retry.
+
+### Exact test versions — do not combine into a green total
+
+All logs carry command, interpreter/dependency identity, UTC times, frozen SHA
+and clean start/end state. Only disposable fully migrated synthetic Home data
+and controlled responders were used. No full backend or frontend was run.
+
+|SHA / original log|Observed result|
+|---|---|
+|`ed4786619c5cd20b5c52b4043017bfbf9da8de37` / `c1-candidate-first.log`|1/1, two real rounds|
+|same / `c1-candidate-24-first.log`|1 FAIL; round 16 step-byte limit; kept original red|
+|`023f5db7aacea0ff924640c8c25292be1554a8d6` / `c1-candidate-24-local-memo.log`|1/1, original 24-round positive after transaction-local immutable call memoization|
+|`d25a52d60da8d4a4f403bd4cc4341e163b23177f` / `c1-candidate-96-cold-first.log`|1 FAIL; 96 hot rounds succeeded but restart did not|
+|`6c4276d6a5a408f92989c59903856bb34c1c87f1` / `c1-candidate-24-cold-sliced.log`|1/1 composite: 24 hot + restart + unrelated historical edit|
+|`fb0c4c243b1286b8255db03cd1d79071e30d1782` / `c1-candidate-boundaries-first.log`|17/17: 5 new boundary cases, 1 candidate migration, 9 unchanged T1/T2 regressions, 2 adjacent migration cases|
+|same / `c1-candidate-long-restore.log`|3 run / 2 pass / 1 FAIL. 96 hot passed, restart failed; distant Home ancestor deletion refused; 24-round real encrypted restore passed|
+
+Latest SQL/runtime/tests SHA is `fb0c4c243b1286b8255db03cd1d79071e30d1782`;
+subsequent repository changes in this checkpoint are review documentation only.
+No claim of final all-green, C1 closure, or candidate equivalence is made.
+
+### What the real measurements do and do not show
+
+At 96 hot rounds, historical graph depth reaches 96, but the stable recent
+window still has 31 direct inputs/edges and 15 proof reads; final-gate measured
+SQL is 436 and owner-result bytes approximately 758489. Exact ID/version/turn/
+order and previous full-turn checks in the hot witness pass, with zero legacy
+provider calls and unchanged budget caps. This is finite evidence, not support
+for arbitrary history, all input sizes or all scopes.
+
+24-round cold witness at `6c4276d`: restart 34 slices, 24 new checks, 2.733s,
+8791 measured SQL statements, maximum slice 157.375ms; unrelated historical
+edit 37 slices, 25 new checks, 2.996s, 9321 measured SQL statements, maximum
+slice 144.745ms. Both max measured slice bytes: 759415. However cold suffix
+completeness oracle is weaker than the hot test (review M3); passing does not
+establish independent full-window equivalence.
+
+96-round restart at `fb0c4c2`: 77 measured slices, 16864 measured SQL statements,
+max slice 183.439ms / 862112 bytes, then `Recent grant expired/revoked`; no
+completion. The generic error includes Scene authority/liveness and several
+conditions. It does NOT establish expiry of the 300-second grant or heartbeat
+lock contention. No direct heartbeat exception chain was captured. The second
+96-round cold case (unrelated edit) was not reached. Normal long-history restart
+acceptance therefore FAILED; retain the partial progress, not call it success.
+
+Counter limitations: `Meter` counts queries/results through its wrapper, and
+VM instructions while its handler is installed. Current authority calls using
+the original connection and pre-handler checks are not all included in the
+SQL/byte counters. These are NOT complete end-to-end work measurements or
+provider tokens. Also `fetchall` allocates before its byte check (review M2).
+Do not represent the current numbers as proof of complete engineering bounds.
+
+### Persistence / compatibility evidence and limits
+
+0001–0019 are unchanged relative to `c128f232`; 0020 is a new unpublished
+candidate, fixed LF by exact .gitattributes entry. Original draft at `ed478661`
+SHA256 `d28decc2edbd6606b6c241937d4974d48cf2d2f96298b60f95576ca3d7167375`;
+latest draft at `fb0c4c2` SHA256
+`b77cbcc19ed9227502a796131462f61fa621c06d0b40ba75a599d394c60ec59f`.
+Only disposable tests used the earlier draft; no existing registered real Home
+or checksum was edited. Original Git versions/logs preserve both drafts.
+
+Strict recovery set/private manifest v11→v12 adds the Home revision, Mind
+revision, Context calls/uses, checks, edges and progress. `ContextCheckAudit`
+independently reads historical records without granting current permission.
+The real nonempty 0019→0020 witness preserves old owner rows, checks rollback
+including schema_migrations, repeated upgrade, checksum negative and LF.
+The 24-round age backup/restore independently reads 24 calls, 24 uses, 23 checks,
+473 edges and 74 progress rows; old-format/missing-inventory negatives and
+restored quarantine/zero dispatch are tested. This is NOT D-1C or general B2.
+Corrupt-progress coverage is incomplete (review M1); normal restore passing
+does not certify all malformed history or maximum 256-frame records.
+
+### One limited read-only pre-review: OPEN findings, not remediated
+
+Reviewer Hooke reviewed `c128f232`→`fb0c4c2`, without writing/running tests or
+accessing private data. Exact report is included as `c1-independent-review.md`.
+Runtime results there were relayed, not independently rerun. Static findings:
+
+- H1 High: `MeterCursor` does not forward `rowcount` required by Evidence
+  synchronization; AttributeError can roll back a newly synchronized restriction.
+  Existing Home-header-first negative does not reach that branch.
+- H2 High (SQL insertion model): proof hit checks self-consistency, not trusted
+  issuance / actual complete input and child binding. A newly inserted coherent
+  digest is not authenticated issuance. Static path, NOT a reproduced public API
+  exploit. Stronger restore audit does not substitute for final acceptance.
+- M1 Medium: progress audit omits same-job cross-page binding, terminal sequence
+  rules and completed-root proof linkage.
+- M2 Medium: MeterCursor.fetchall checks byte limits after full materialization.
+- M3 Medium: cold suffix oracle uses received length; does not independently
+  ensure all expected recent full turns survive.
+
+No fixes claimed. The 96-cold failure triggers authorization §5's scale brake;
+additional safety/measurement gaps preclude endorsement. Do not continue by
+raising caps, broadening authority, concealing the error or adding a platform.
+Minimal next decision is whether to authorize a narrow follow-up that first
+captures the actual lost-authority cause and closes H1/H2, then proves bounded
+cold progress and stronger readback/oracles. It is NOT approval to resume B2.
+Concurrency of final source change, all-mode barrier writes, mixed-proof SQL
+insertion, process-exit cursor continuation and maximum-shape history still
+lack the requested complete witness. These are explicit uncompleted items.
+
+Current result: C1 FAILED / B1 PARTIAL / NOT APPROVED. Production durable Active
+BLOCKED; Stage 2D INCOMPLETE; D-1C deferred to Move-in Gate. Stop for external
+limited review with all changes preserved.
+
+### Original candidate authorization record
 
 Start: `c128f232e76a24e456fe6643245aff3a76df9673`, clean. Remote main checked:
 `676665600934ac2119db036c808d5a51ae338dfc`. The supplied candidate authorization
