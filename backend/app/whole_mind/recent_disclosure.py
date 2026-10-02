@@ -257,9 +257,11 @@ class DisclosureRepository:
                            (row['next_cursor'],row['restriction_id'],row['node']))
             return count
         for r in self.c.execute('SELECT id FROM mind_recent_restrictions WHERE id NOT IN '
-                               '(SELECT restriction_id FROM mind_recent_closed) LIMIT 129').fetchall():
+                               '(SELECT restriction_id FROM mind_recent_closed) LIMIT 128').fetchall():
             self.c.execute('INSERT INTO mind_recent_closed VALUES(?)', (r[0],))
-        return None
+        remaining=self.c.execute('SELECT 1 FROM mind_recent_restrictions WHERE id NOT IN '
+                                 '(SELECT restriction_id FROM mind_recent_closed) LIMIT 1').fetchone()
+        return 0 if remaining else None
 
 
 class DisclosureService:
@@ -268,7 +270,7 @@ class DisclosureService:
         self.e = reader.e
         self.metrics = []
         self.stats = dict(profile=PROFILE, owner_rows=0, direct_edges=0, propagation_edges=0,
-                          maintenance_pages=0, bytes=0, sql_vm=0)
+                          maintenance_pages=0, bytes=0, sql_vm=None)
         self.last_time = None
         self.schema = None
 
@@ -286,11 +288,18 @@ class DisclosureService:
         c = self.e.connection
         repo = DisclosureRepository(c)
         subject = self.e.access.subject.to_database()
+        more=False
         # A1 quarantine/lifecycle history already exists in older Homes. It is
         # not a basis-only lineage correction and does not imply disclosure.
-        invalid=c.execute("SELECT id FROM mind_raw_evidence WHERE subject_id=? "
-                          "AND current_use_eligibility<>'eligible' ORDER BY id LIMIT 129",(subject,)).fetchall()
-        require(len(invalid)<=MAX_EVENTS,'A1 restriction synchronization bound')
+        invalid=c.execute("SELECT e.id FROM mind_raw_evidence e WHERE e.subject_id=? "
+            "AND e.current_use_eligibility<>'eligible' AND NOT EXISTS("
+            "SELECT 1 FROM mind_raw_evidence_validity_events v JOIN mind_recent_restrictions r "
+            "ON r.origin='controlled' AND r.origin_key='a1-validity:'||v.id "
+            "WHERE v.evidence_id=e.id AND v.to_head_version=e.current_head_version "
+            "AND v.to_use_eligibility=e.current_use_eligibility AND r.source=e.source_message_id "
+            "AND r.subject_id=e.subject_id AND r.starts=0 AND r.ends IS NULL) "
+            "ORDER BY e.id LIMIT 128",(subject,)).fetchall()
+        more |= len(invalid)==MAX_EVENTS
         from .raw_evidence import RawEvidenceId
         owner=RawEvidenceRepository(c)
         for entry in invalid:
@@ -316,14 +325,17 @@ class DisclosureService:
         # Home changes are observed even before Evidence's lazy synchronization.
         rows = c.execute("SELECT h.* FROM home_recent_changes h WHERE kind='restriction' AND NOT EXISTS "
             "(SELECT 1 FROM mind_recent_restrictions r WHERE r.origin='home' AND r.origin_key=CAST(h.sequence AS TEXT)) "
-            'ORDER BY sequence LIMIT 129').fetchall()
-        require(len(rows) <= MAX_EVENTS, 'Disclosure source synchronization bound')
+            'ORDER BY sequence LIMIT 128').fetchall()
+        more |= len(rows)==MAX_EVENTS
         for r in rows:
             repo._event('home', str(r['sequence']), subject, r['message_id'])
         rows = c.execute('SELECT l.* FROM mind_evidence_source_lineage l '
             "WHERE NOT EXISTS(SELECT 1 FROM mind_recent_restrictions r WHERE r.origin='lineage' AND r.origin_key=l.operation_id) "
-            'ORDER BY l.operation_id LIMIT 129').fetchall()
-        require(len(rows) <= MAX_EVENTS, 'Disclosure lineage synchronization bound')
+            "AND NOT EXISTS(SELECT 1 FROM mind_recent_basis_changes b WHERE b.operation_id=l.operation_id "
+            "AND b.subject_id=l.subject_id AND b.request_sha256=l.request_sha256 "
+            "AND b.source_event_id=l.source_event_id AND b.configuration_generation=l.configuration_generation "
+            "AND b.protocol='basis-correction-disclosure-v1') ORDER BY l.operation_id LIMIT 128").fetchall()
+        more |= len(rows)==MAX_EVENTS
         for r in rows:
             from .recent_source_change import read_basis
             if read_basis(c,r):
@@ -335,6 +347,7 @@ class DisclosureService:
             scope = request['scope']
             repo._event('lineage', r['operation_id'], subject, source['source_message_id'],
                         scope['from_ms'], scope['until_ms'])
+        return more
 
     def maintain(self):
         self.reader.authority()
@@ -345,7 +358,9 @@ class DisclosureService:
             require(time.perf_counter()-started < 30, 'Disclosure maintenance time bound')
             with immediate_transaction(c):
                 self.reader.authority()
-                self.sync()
+                if self.sync():
+                    self.stats['maintenance_pages'] += 1
+                    continue  # commit this finite page; never restart from history
                 repo = DisclosureRepository(c)
                 pending = repo.ready()
                 if pending:
@@ -369,23 +384,23 @@ class DisclosureService:
         now = self.e.composition.clock()
         require(self.last_time is None or now >= self.last_time, 'Disclosure clock rollback')
         self.last_time = now
-        self.sync()
+        require(not self.sync(), 'Disclosure synchronization pending')
         require(not c.execute('SELECT 1 FROM mind_recent_owner_pending LIMIT 1').fetchone(), 'Incomplete input coverage')
         # No cached grant: current interval and current closure at every supply.
-        restrictions = c.execute('SELECT r.*,cl.restriction_id AS closed FROM mind_recent_restrictions r '
-            'LEFT JOIN mind_recent_closed cl ON cl.restriction_id=r.id '
-            'WHERE r.subject_id=? AND r.starts<=? AND (r.ends IS NULL OR ?<r.ends) LIMIT 129',
-            (self.e.access.subject.to_database(),now,now)).fetchall()
-        require(len(restrictions) <= MAX_EVENTS, 'Disclosure interval bound')
+        subject=self.e.access.subject.to_database()
         message = c.execute('SELECT rowid FROM messages WHERE id=?', (row['id'],)).fetchone()
-        for event in restrictions:
-            require(not c.execute('SELECT 1 FROM mind_recent_walk WHERE restriction_id=? AND node=?',
-                                   (event['id'],row['id'])).fetchone(), 'Current disclosure restricted')
-            require(event['closed'] is not None or message[0] > event['home_boundary'], 'Disclosure propagation pending')
+        require(not c.execute('SELECT 1 FROM mind_recent_walk w JOIN mind_recent_restrictions r '
+            'ON r.id=w.restriction_id WHERE w.node=? AND r.subject_id=? AND r.starts<=? '
+            'AND (r.ends IS NULL OR ?<r.ends) LIMIT 1',(row['id'],subject,now,now)).fetchone(),
+            'Current disclosure restricted')
+        require(not c.execute('SELECT 1 FROM mind_recent_restrictions r WHERE r.subject_id=? '
+            'AND r.starts<=? AND (r.ends IS NULL OR ?<r.ends) AND r.home_boundary>=? '
+            'AND NOT EXISTS(SELECT 1 FROM mind_recent_closed cl WHERE cl.restriction_id=r.id) LIMIT 1',
+            (subject,now,now,message[0])).fetchone(),'Disclosure propagation pending')
         if row['role'] == 'silas':
             require(c.execute('SELECT 1 FROM mind_recent_owner_coverage WHERE target=?', (row['id'],)).fetchone(),
                     'Uncovered/unsupported producing source')
-        self.stats['owner_rows'] += 1 + len(restrictions)
+        self.stats['owner_rows'] += 1
 
     def prepare(self, refs):
         return self.maintain()
