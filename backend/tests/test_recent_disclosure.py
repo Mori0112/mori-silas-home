@@ -193,7 +193,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(migrator.MigrationError):
             migrator.upgrade_database(self.path,migrations_dir=bad)
         self.assertEqual(old_state(),before)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,22))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(21,22,23))
         after=old_state()
         for name, rows in before.items():
             self.assertEqual([r for r in after[name] if r[0]<=20] if name=='schema_migrations' else after[name],rows,name)
@@ -312,7 +312,7 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(record.current_use_eligibility.value,'quarantined')
                 self.assertEqual(self.c.execute('SELECT status FROM messages WHERE id=?',(root,)).fetchone()[0],'sent')
         if upgrade:
-            self.assertEqual(migrator.upgrade_database(self.path).applied_versions,tuple(range(version+1,23)))
+            self.assertEqual(migrator.upgrade_database(self.path).applied_versions,tuple(range(version+1,24)))
         return root,reply
 
     async def test_v1_first_coverage_insert_cannot_skip_owner_rejection(self):
