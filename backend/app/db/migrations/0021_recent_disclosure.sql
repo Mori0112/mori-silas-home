@@ -12,6 +12,7 @@ BEGIN
  INSERT INTO home_recent_changes(message_id,old_version,new_version,kind)
  VALUES(OLD.id,OLD.version,NEW.version,CASE WHEN
   NEW.id=OLD.id AND NEW.session_id=OLD.session_id AND NEW.turn_id IS OLD.turn_id
+  AND NEW.client_id=OLD.client_id AND NEW.reply_to_id IS OLD.reply_to_id AND NEW.group_id IS OLD.group_id
   AND NEW.role=OLD.role AND NEW.type=OLD.type AND NEW.content=OLD.content
   AND NEW.metadata_json=OLD.metadata_json AND NEW.original_content IS OLD.original_content
   AND NEW.created_at_ms=OLD.created_at_ms AND NEW.status=OLD.status
@@ -161,6 +162,20 @@ CREATE TABLE mind_recent_restrictions (
  home_boundary INTEGER NOT NULL CHECK(home_boundary>=0),
  UNIQUE(origin,origin_key)
 ) WITHOUT ROWID;
+-- Existing source facts, not mere origin-key occupancy, determine the interval.
+-- A projection cannot pre-empt a real event with a different source or time.
+CREATE TRIGGER recent_restriction_origin BEFORE INSERT ON mind_recent_restrictions
+WHEN NEW.id<>NEW.origin||':'||NEW.origin_key
+ OR NEW.home_boundary<>(SELECT coalesce(max(rowid),0) FROM messages)
+ OR (NEW.origin='home' AND NOT EXISTS(SELECT 1 FROM home_recent_changes h
+     WHERE CAST(h.sequence AS TEXT)=NEW.origin_key AND h.kind='restriction'
+     AND h.message_id=NEW.source AND NEW.starts=0 AND NEW.ends IS NULL))
+ OR (NEW.origin='lineage' AND NOT EXISTS(
+     SELECT 1 FROM mind_evidence_source_lineage l JOIN mind_raw_evidence e ON e.id=l.original_evidence_id
+     WHERE l.operation_id=NEW.origin_key AND e.subject_id=NEW.subject_id AND e.source_message_id=NEW.source
+     AND NEW.starts IS json_extract(l.request_json,'$.scope.from_ms')
+     AND NEW.ends IS json_extract(l.request_json,'$.scope.until_ms')))
+BEGIN SELECT RAISE(ABORT,'Restriction projection differs from source owner'); END;
 -- There is intentionally no writable 'done' or 'allowed' record.
 -- Each page is exactly the next <=64 indexed children. Cursor jumping is
 -- rejected by SQL; advancing atomically discovers all children in that page.

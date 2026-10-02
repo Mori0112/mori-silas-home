@@ -162,6 +162,19 @@ class DisclosureService:
         c = self.e.connection
         repo = DisclosureRepository(c)
         subject = self.e.access.subject.to_database()
+        # A pre-existing row must not hide an unsynchronized real owner event.
+        require(not c.execute("SELECT 1 FROM mind_recent_restrictions r LEFT JOIN home_recent_changes h "
+            "ON r.origin_key=CAST(h.sequence AS TEXT) WHERE r.origin='home' AND "
+            "(h.sequence IS NULL OR h.kind<>'restriction' OR r.source<>h.message_id OR r.starts<>0 "
+            "OR r.ends IS NOT NULL OR r.subject_id<>?) LIMIT 1", (subject,)).fetchone(),
+            'Corrupt Home restriction projection')
+        require(not c.execute("SELECT 1 FROM mind_recent_restrictions r "
+            "LEFT JOIN mind_evidence_source_lineage l ON l.operation_id=r.origin_key "
+            "LEFT JOIN mind_raw_evidence e ON e.id=l.original_evidence_id WHERE r.origin='lineage' AND "
+            "(l.operation_id IS NULL OR e.id IS NULL OR r.source<>e.source_message_id "
+            "OR r.subject_id<>e.subject_id OR r.starts IS NOT json_extract(l.request_json,'$.scope.from_ms') "
+            "OR r.ends IS NOT json_extract(l.request_json,'$.scope.until_ms')) LIMIT 1").fetchone(),
+            'Corrupt lineage restriction projection')
         # Home changes are observed even before Evidence's lazy synchronization.
         rows = c.execute("SELECT h.* FROM home_recent_changes h WHERE kind='restriction' AND NOT EXISTS "
             "(SELECT 1 FROM mind_recent_restrictions r WHERE r.origin='home' AND r.origin_key=CAST(h.sequence AS TEXT)) "
