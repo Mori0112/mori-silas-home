@@ -230,6 +230,24 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
             call=json.loads(self.c.execute("SELECT data_json FROM mind_context_calls WHERE json_extract(data_json,'$.turn')=?",
                                            (item['turn']['id'],)).fetchone()[0])
             self.assertEqual([r['id'] for r in call['refs']],[m['id'] for m in wire['messages']])
+            from app.whole_mind.scene import digest
+            from app.whole_mind.dependency import pin_value
+            from app.whole_mind.source_lineage import EvidenceVersionPin
+            from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
+            from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+            from app.db.reply_acceptance import read_completion, digest as accepted_digest
+            for ref,message in zip(call['refs'],wire['messages']):
+                for field in ('id','version','role','turn'):
+                    self.assertEqual(ref[field],message[field],field)
+                self.assertEqual(ref['digest'],digest(message))
+                if message['role']=='mori':
+                    source=RawEvidenceRepository(self.c).get_by_source(SUBJECT,
+                        HomeTurnSubmitMoriMessageSourceRef.from_database(message['id']))
+                    self.assertEqual(ref['evidence'],pin_value(EvidenceVersionPin.of(source)))
+                else:
+                    acceptance,batch=read_completion(self.c,message['turn'])
+                    self.assertIn(message['id'],{r['id'] for r in batch})
+                    self.assertEqual(ref['acceptance'],accepted_digest(acceptance))
         return a,b,c
 
     async def no_indirect_disclosure(self, denied):

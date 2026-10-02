@@ -195,3 +195,63 @@ class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(sqlite3.DatabaseError):self.insert_strict(self.c,values)
             self.assertEqual(self.counts(reply),before)
         finally:self.c.rollback()
+
+    async def test_a1_only_indirect_projection_without_home_journal_help(self):
+        from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
+        from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
+        a,b,c=await self.indirect_chain()
+        # Controlled absence-of-journal witness, complementary to the genuine
+        # v20 -> v22 upgrade test (not itself claimed to be an old-runtime run).
+        # Real Home inputs and real A1 mismatch transition; no fake owner result.
+        trigger=self.c.execute("SELECT sql FROM sqlite_schema WHERE name='home_recent_update'").fetchone()[0]
+        with immediate_transaction(self.c):
+            self.c.execute('DROP TRIGGER home_recent_update')
+            self.c.execute('UPDATE messages SET group_id=?,version=version+1 WHERE id=?',('old-unobserved-change',a))
+            self.c.execute(trigger)
+        self.assertEqual(self.c.execute("SELECT count(*) FROM home_recent_changes WHERE kind='restriction'").fetchone()[0],0)
+        owner=RawEvidenceRepository(self.c)
+        record=owner.get_by_source(SUBJECT,HomeTurnSubmitMoriMessageSourceRef.from_database(a))
+        updated=owner.synchronize_source_validity(record.id,expected_head_version=record.current_head_version)
+        self.assertEqual(updated.current_use_eligibility.value,'quarantined')
+        await self.no_indirect_disclosure({a,b,c})
+        origins=[tuple(r) for r in self.c.execute('SELECT origin,origin_key FROM mind_recent_restrictions')]
+        self.assertEqual(len(origins),1)
+        self.assertEqual(origins[0][0],'controlled');self.assertTrue(origins[0][1].startswith('a1-validity:'))
+        self.assertEqual(owner.get_by_id(record.id),updated)
+
+    async def test_same_transaction_owner_preimage_corruption_rejects_first_insert(self):
+        _,replies=await self.chain();target=replies[-1]
+        values=self.values(target);repo=DisclosureRepository(self.c)
+        before=self.counts(target)
+        scene=values[2]
+        call=json.loads(self.c.execute('SELECT data_json FROM mind_context_calls WHERE scene_id=?',(scene,)).fetchone()[0])
+        # Isolated corruption fixtures. Restore all guards before asking the
+        # real SQL callback; each savepoint rollback restores the original DB.
+        cases=(('mind_scenes','id',scene),('mind_budget_heads','id',call['reservation']),
+               ('mind_context_calls','scene_id',scene),('mind_context_uses','scene_id',scene))
+        for table,key,value in cases:
+            with self.subTest(owner=table):
+                self.c.execute('SAVEPOINT preimage')
+                try:
+                    guard=self.c.execute("SELECT sql FROM sqlite_schema WHERE name='recent_owner_no_delete'").fetchone()[0]
+                    self.c.execute('DROP TRIGGER recent_owner_no_delete')
+                    self.c.execute('DELETE FROM mind_recent_owner_coverage WHERE target=?',(target,))
+                    self.c.execute(guard)
+                    triggers=[tuple(r) for r in self.c.execute("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?",(table,))]
+                    for name,_ in triggers:self.c.execute('DROP TRIGGER "'+name+'"')
+                    self.c.execute('UPDATE '+table+' SET data_json=? WHERE '+key+'=?',('{}',value))
+                    for _,sql in triggers:self.c.execute(sql)
+                    with self.assertRaises(sqlite3.DatabaseError):self.insert_strict(self.c,values)
+                    self.assertEqual(self.counts(target)[0],0)
+                finally:self.c.execute('ROLLBACK TO preimage');self.c.execute('RELEASE preimage')
+                self.assertEqual(self.counts(target),before)
+
+    def test_new_migration_lf_registry_and_checksum(self):
+        import hashlib
+        import shutil
+        raw=(migrator.MIGRATIONS_DIR/'0022_recent_owner_coverage.sql').read_bytes()
+        self.assertNotIn(b'\r',raw)
+        self.assertEqual(self.c.execute('SELECT checksum FROM schema_migrations WHERE version=22').fetchone()[0],hashlib.sha256(raw).hexdigest())
+        changed=Path(self.tmp.name)/'changed-checksum';shutil.copytree(migrator.MIGRATIONS_DIR,changed)
+        (changed/'0022_recent_owner_coverage.sql').write_bytes(raw+b'\n-- checksum mismatch\n')
+        with self.assertRaises(migrator.MigrationError):migrator.upgrade_database(self.path,migrations_dir=changed)
