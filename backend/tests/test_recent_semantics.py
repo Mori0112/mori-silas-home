@@ -11,7 +11,7 @@ from contextlib import closing
 from app.db.connection import connect_existing_database, immediate_transaction
 from app.whole_mind.raw_evidence import HomeTurnSubmitMoriMessageSourceRef
 from app.whole_mind.raw_evidence_repository import RawEvidenceRepository
-from app.whole_mind.source_lineage import EvidenceUse, EvidenceUsePurpose
+from app.whole_mind.source_lineage import EvidenceUse, EvidenceUsePurpose, SourceChangeRejected
 from app.whole_mind.recent_disclosure import DisclosureRepository, DisclosureChange
 from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
 from tests import test_recent_disclosure as fixture
@@ -67,11 +67,11 @@ class RecentSemanticsTests(unittest.IsolatedAsyncioTestCase):
         old,new=[self.evidence(r['mori_messages'][0]['id']) for r in results]
         change=change_for(old,new);accepted=approval(change)
         writer=RawEvidenceRepository(self.c,source_change_authority=ControlledSourceChangeAuthority(accepted))
-        with self.assertRaises(ValueError):writer.record_basis_correction(change)
+        with self.assertRaises(SourceChangeRejected):writer.record_basis_correction(change)
         self.assertEqual(self.c.execute('SELECT count(*) FROM mind_evidence_source_lineage').fetchone()[0],0)
         writer.record_source_change(change)
         writer=RawEvidenceRepository(self.c,source_change_authority=BasisAuthority(accepted))
-        with self.assertRaises(ValueError):writer.record_basis_correction(change)
+        with self.assertRaises(SourceChangeRejected):writer.record_basis_correction(change)
         self.assertEqual(self.c.execute('SELECT count(*) FROM mind_recent_basis_changes').fetchone()[0],0)
         row=self.c.execute('SELECT * FROM mind_evidence_source_lineage').fetchone()
         with self.assertRaises(sqlite3.DatabaseError):
