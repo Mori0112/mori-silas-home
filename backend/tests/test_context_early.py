@@ -2,6 +2,7 @@
 import asyncio
 import json
 import unittest
+import uuid
 from unittest.mock import patch
 
 from app.whole_mind.context_runtime import ContextAdapter, ContextComposition
@@ -9,6 +10,8 @@ from app.whole_mind import context_runtime
 from app.whole_mind.context_repository import ContextRepository
 from app.whole_mind.scene_runtime import SceneComposition
 from app.whole_mind.budget_repository import BudgetRepository
+from app.whole_mind.budget import issued
+from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
 from tests import test_scene_dispatch as fixture
 
 
@@ -43,8 +46,21 @@ class ContextEarlyTests(unittest.IsolatedAsyncioTestCase):
                     body=self.body('这一轮我们聊门口的小雨。')
                     _,result=await self.send(app,body)
                     if result['data']['turn']['status']!='completed':
+                        turn=result['data']['turn']['id']
+                        chain=issued('chain',[SUBJECT.to_database(),'home-turn-v1','home-turn:'+turn])
+                        reservation=BudgetRepository(self.c).read(issued('reservation',[chain,'context:g0:1']))
+                        sink=dict(adapter_calls=self.adapter.calls,legacy_calls=self.provider.calls,
+                            accepted_context_replies=self.c.execute('SELECT COUNT(*) FROM mind_context_uses').fetchone()[0],
+                            failed_turn_replies=self.c.execute("SELECT COUNT(*) FROM messages WHERE turn_id=? AND role='silas'",(turn,)).fetchone()[0],
+                            failed_turn_reservation=reservation,
+                            chain=BudgetRepository(self.c).read(chain))
+                        self.assertEqual(sink['adapter_calls'],n)
+                        self.assertEqual(sink['legacy_calls'],0)
+                        self.assertEqual(sink['accepted_context_replies'],n)
+                        self.assertEqual(sink['failed_turn_replies'],0)
+                        self.assertIsNone(reservation)
                         print('CONTEXT_EARLY_RED='+json.dumps(dict(round=n+1,errors=errors,
-                            measurements=measurements,status=result['data']['turn']['status']),ensure_ascii=False),flush=True)
+                            measurements=measurements,status=result['data']['turn']['status'],sink=sink),ensure_ascii=False),flush=True)
                     self.assertEqual(result['data']['turn']['status'],'completed',errors)
                     received=self.adapter.received[-1]
                     ids=[m['id'] for m in received['messages']]
@@ -70,3 +86,19 @@ class ContextEarlyTests(unittest.IsolatedAsyncioTestCase):
     async def test_continuous_rounds_until_tail_eviction(self):
         measured=await self.rounds(24)
         self.assertTrue(any(m['omission']=='recent_capacity_boundary' for m in measured),measured)
+
+    async def test_current_sixteen_messages_not_lost_to_recent_tail(self):
+        app=self.app()
+        async with app.router.lifespan_context(app):
+            _,first=await self.send(app,self.body('此前的简短问题'))
+            self.assertEqual(first['data']['turn']['status'],'completed')
+            body=self.body('当前第0条')
+            body['mori_messages'] += [dict(client_id=str(uuid.uuid4()),type='text',content=f'当前第{n}条',metadata={})
+                                     for n in range(1,16)]
+            _,result=await self.send(app,body)
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        messages=self.adapter.received[-1]['messages']
+        self.assertEqual(len(messages),18)
+        self.assertEqual({m['content'] for m in messages if m['content'].startswith('当前')},
+                         {f'当前第{n}条' for n in range(16)})
+        self.assertEqual(len({m['id'] for m in messages}),18)
