@@ -16,7 +16,7 @@ TABLES=('home_recent_changes','mind_recent_coverage','mind_recent_edges',
 
 
 class RecentAudit:
-    def __init__(self, connection): self.c=connection
+    def __init__(self, connection): self.c=self.connection=connection
 
     @evidence_read_snapshot
     def audit_recovery_state(self):
