@@ -47,17 +47,31 @@ class ContextCheckAudit:
         return p
 
     def progress(self,row,subject):
+        require(type(row['data_json']) is str and len(row['data_json'].encode())<=131072,'Oversized C1 progress')
         v=json.loads(row['data_json'])
-        require(canonical(v)==row['data_json'] and digest(v)==row['digest'] and v['contract']=='c1-recheck-v1'
+        require(type(v) is dict and set(v)=={'contract','id','sequence','subject','scene','attempt','fence',
+                    'barrier','roots','root','frontier','status','reason'}
+                and set(v['barrier'])=={'profile','home','mind','runtime','subject','configuration'}
+                and canonical(v)==row['data_json'] and digest(v)==row['digest'] and v['contract']=='c1-recheck-v1'
                 and v['id']==row['id'] and v['sequence']==row['sequence'] and v['subject']==row['subject_id']==subject.to_database()
                 and v['barrier']['profile']==PROFILE and v['barrier']['subject']==v['subject']
-                and v['status'] in ('pending','denied','done') and 0<=v['root']<=len(v['roots'])<=32
+                and v['status'] in ('pending','denied','done') and type(v['root']) is int
+                and type(v['roots']) is list and type(v['frontier']) is list
+                and 0<=v['root']<=len(v['roots'])<=32
                 and len(v['frontier'])<=MAX_FRAMES,'Corrupt C1 progress')
         import uuid
         state=SceneRepository(self.connection).read(SceneId(uuid.UUID(v['scene'])))
         require(state is not None and state['subject']==v['subject'] and state['capability']=='controlled-context-v1'
-                and state['configuration']==v['barrier']['configuration'] and v['fence']<=state['fence'],
+                and state['configuration']==v['barrier']['configuration'] and type(v['fence']) is int
+                and 1<=v['fence']<=state['fence'],
                 'Foreign C1 progress owner')
+        require(self.connection.execute("SELECT 1 FROM mind_scene_events WHERE scene_id=? "
+            "AND json_extract(state_json,'$.attempt')=? AND json_extract(state_json,'$.fence')=? "
+            "AND json_extract(state_json,'$.status')='running' LIMIT 1",
+            (v['scene'],v['attempt'],v['fence'])).fetchone() is not None,'Unissued C1 progress attempt')
+        require(all(type(v['barrier'][k]) is int and v['barrier'][k]>=0 for k in ('home','mind')),
+                'Invalid C1 history watermarks')
+        for desc in v['roots']: load_call(self.connection,subject,desc)
         seen=set()
         for desc,index in v['frontier']:
             require(type(index) is int and 0<=index<=32 and digest(desc) not in seen,'Cyclic C1 frontier')
@@ -85,10 +99,16 @@ class ContextCheckAudit:
         for row in c.execute('SELECT * FROM mind_context_checks ORDER BY id'):
             p=self.check(row,subject); counts[2]+=1; counts[3]+=len(p['inputs'])
         require(counts[3]==c.execute('SELECT COUNT(*) FROM mind_context_check_edges').fetchone()[0],'Unowned C1 edge')
-        last=None; sequence=0
+        last=None; sequence=0; previous=None
         for row in c.execute('SELECT * FROM mind_context_rechecks ORDER BY id,sequence'):
-            if row['id']!=last: last=row['id']; sequence=0
+            if row['id']!=last: last=row['id']; sequence=0; previous=None
             sequence+=1
             require(sequence==row['sequence'],'Missing C1 progress page')
-            self.progress(row,subject); counts[4]+=1
+            value=self.progress(row,subject)
+            if previous is not None:
+                require(previous['status']=='pending' and previous['root']<=value['root']
+                    and all(previous[k]==value[k] for k in
+                        ('contract','id','subject','scene','attempt','fence','barrier','roots')),
+                    'Changed C1 job or continuation after terminal state')
+            previous=value; counts[4]+=1
         return tuple(counts)

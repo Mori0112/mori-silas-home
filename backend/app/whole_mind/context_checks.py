@@ -104,8 +104,16 @@ class Meter:
 
 class MeterCursor:
     def __init__(self, cursor, meter): self.cursor,self.meter=cursor,meter
+    def __getattr__(self, name): return getattr(self.cursor,name)
     def fetchone(self): return self.meter.row(self.cursor.fetchone())
-    def fetchall(self): return [self.meter.row(r) for r in self.cursor.fetchall()]
+    def fetchall(self): return list(self)
+    def fetchmany(self, size=None):
+        result=[]
+        for _ in range(self.cursor.arraysize if size is None else size):
+            row=self.fetchone()
+            if row is None: break
+            result.append(row)
+        return result
     def __iter__(self): return (self.meter.row(r) for r in self.cursor)
 
 
@@ -140,6 +148,7 @@ def load_call(c, subject, desc):
 
 
 def proof_row(row):
+    require(type(row['data_json']) is str and len(row['data_json'].encode())<=65536,'Oversized C1 proof')
     v=json.loads(row['data_json'])
     require(set(v)=={'contract','id','scope','node','subject','barrier','producer','call_digest','inputs','checked','until','height'}
             and set(v['barrier'])=={'profile','home','mind','runtime','subject','configuration'}

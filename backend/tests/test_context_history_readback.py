@@ -75,3 +75,14 @@ class ContextHistoryReadbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cursor.rowcount,1)
             self.assertIsNotNone(meter.execute('SELECT value FROM cursor_probe').description)
         finally:self.c.rollback()
+
+    async def test_exact_internal_pin_not_just_wire_body_is_audited(self):
+        await self.accepted()
+        self.c.execute('BEGIN')
+        try:
+            self.c.execute('DROP TRIGGER mind_context_calls_no_update')
+            value=json.loads(self.c.execute('SELECT data_json FROM mind_context_calls').fetchone()[0])
+            value['refs'][0]['evidence']['lineage']+=1
+            self.c.execute('UPDATE mind_context_calls SET data_json=?,digest=?',(canonical(value),digest(value)))
+            with self.assertRaises(ValueError):ContextCheckAudit(self.c).audit_recovery_state()
+        finally:self.c.rollback()

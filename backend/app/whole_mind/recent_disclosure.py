@@ -223,18 +223,8 @@ class DisclosureRepository:
                                lambda:self._read_historical_evidence(pin,subject,source))
 
     def _read_historical_evidence(self,pin,subject,source):
-        require(type(pin) is EvidenceVersionPin,'Uninstalled input type')
-        owner=RawEvidenceRepository(self.c)
-        record=owner.get_by_id(pin.evidence_id)
-        actual=EvidenceVersionPin.of(record)
-        require(record.subject_id.to_database()==subject and pin.source_ref.to_database()==source['id']
-                and record.source_turn_id==source['turn_id'] and record.source_session_id==source['session_id']
-                and pin.validity_version<=actual.validity_version and pin.lineage_version<=actual.lineage_version
-                and replace(pin,validity_version=actual.validity_version,lineage_version=actual.lineage_version)==actual,
-                'Unknown historical input pin')
-        events=owner.validity_events(pin.evidence_id)
-        require(len(events)>=pin.validity_version and events[pin.validity_version-1].to_use_eligibility.value=='eligible',
-                'Input was not eligible at acceptance')
+        from .context_history import historical_evidence
+        historical_evidence(self.c,pin,subject,source)
 
     def _verify_insert(self,target,subject,scene,call_digest,count):
         # A first INSERT always starts fresh at the SQL accepting boundary.

@@ -7,6 +7,7 @@ No model, new acceptance, signature catalogue, C1 grant, or second body store.
 import hashlib
 import json
 import uuid
+from dataclasses import replace
 
 from ..db.reply_acceptance import read_completion,digest as home_digest
 from .scene import SceneId,canonical,digest,require,attempt_id
@@ -19,6 +20,22 @@ from .source_lineage import EvidenceVersionPin
 from .dependency import decode_pin
 
 
+def historical_evidence(c,pin,subject,source):
+    """Exact historical pin/eligibility; later restriction does not erase it."""
+    from .raw_evidence_repository import RawEvidenceRepository
+    require(type(pin) is EvidenceVersionPin,'Uninstalled historical input type')
+    owner=RawEvidenceRepository(c);record=owner.get_by_id(pin.evidence_id)
+    actual=EvidenceVersionPin.of(record)
+    require(record.subject_id.to_database()==subject and pin.source_ref.to_database()==source['id']
+        and record.source_turn_id==source['turn_id'] and record.source_session_id==source['session_id']
+        and pin.validity_version<=actual.validity_version and pin.lineage_version<=actual.lineage_version
+        and replace(pin,validity_version=actual.validity_version,lineage_version=actual.lineage_version)==actual,
+        'Unknown historical input pin')
+    events=owner.validity_events(pin.evidence_id)
+    require(len(events)>=pin.validity_version and events[pin.validity_version-1].to_use_eligibility.value=='eligible',
+        'Input was not eligible at acceptance')
+
+
 def message(c,ref,subject):
     from .context_input import model_message
     require(type(ref) is dict and set(ref)=={'id','version','session','turn','role','captured_at','digest'}|
@@ -29,13 +46,8 @@ def message(c,ref,subject):
             and type(ref['version']) is int and 1<=ref['version']<=row['version']
             and type(ref['captured_at']) is int and ref['captured_at']>=0,'Unknown historical Context source')
     if ref['role']=='mori':
-        from .raw_evidence_repository import RawEvidenceRepository
         pin=decode_pin(ref['evidence'])
-        require(type(pin) is EvidenceVersionPin,'Wrong historical input owner')
-        record=RawEvidenceRepository(c).get_by_id(pin.evidence_id)
-        require(record.subject_id==subject and record.source_ref==pin.source_ref
-                and pin.source_ref.to_database()==row['id'] and record.source_turn_id==row['turn_id'],
-                'Foreign historical Context input')
+        historical_evidence(c,pin,subject.to_database(),row)
     else:
         require(ref['role']=='silas','Unsupported Context historical role')
         accepted,_=read_completion(c,row['turn_id'])
