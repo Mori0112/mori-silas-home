@@ -83,6 +83,9 @@ def _producer(connection, subject, acceptance):
     from .budget_repository import BudgetRepository
     manifest = InputManifest.decode(snapshot['manifest'])
     require(DependencyRepository(connection).get(manifest.target) == manifest, 'Missing producing input manifest')
+    if state['capability'] == 'controlled-context-v1':
+        from .context_producer import producer
+        return producer(connection,subject,identity.encode(),state['sealed'])
     reservation = BudgetRepository(connection).read(issued('reservation',[snapshot['chain'],str(state['home_attempt'])]))
     require(reservation is not None and reservation['state'] == 'settled'
             and reservation['subject'] == subject.to_database(), 'Missing producing consumption record')

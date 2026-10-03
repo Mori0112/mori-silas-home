@@ -1333,3 +1333,43 @@ manifest/hash and exact-tree patch verification. **Candidate pending external
 review / NOT APPROVED; saturation run incomplete;146 NOT RUN.** No B2/full
 backend/push/PR/merge. Production durable Active BLOCKED; Stage2D INCOMPLETE;
 D-1C deferred to Move-in Gate.
+
+## 2026-10-03 原包剩余 B1/B2 续工（不是实现终审）
+
+本轮从 clean `b6806b9053f949ee4a9efd2c07f75863960128cf` 接回原工位；
+远端 main 仍为 `676665600934ac2119db036c808d5a51ae338dfc`。未创建重复工位。
+执行《缓存／观察脚本收口复核与剩余 B1/B2 续工》第3节；其解除的是缓存/runner
+停点，C1 冻结实验不作为热路径或失败退路。此前章节是对应历史时点，不覆盖本节。
+
+### LIMITED CACHE/RUNNER/COST CLOSEOUT（复用原证据）
+
+原 `F2-4-runner-closeout-evidence.zip` SHA-256
+`947e6ef338caada2f8b755e6f84bd33dbd5b3de24d008ca8024fd7d1bbde476d`，
+1,736,013 bytes，37成员。@b6806b9：生命周期5/5、饱和对照1/1、原146请求
+成本用例1/1（98 Context +48旧协议），不是146独立测试。相同47轮历史的第48轮
+第二guard历史重建30→0，峰值128；不能外推任意大历史/零权限检查/生产性能。
+54心跳事务10成功/44在Home完成后的SceneError不解释旧第39轮失败，旧因仍UNKNOWN。
+本轮未机械重跑146或5秒见证，未覆盖旧红日志。旧C1/冷路径问题不因此关闭。
+
+### 本轮迭代证据（继续施工，尚未收敛）
+
+- `5af38048662dcf6931c3d923d6d5122908ba7e36`：真实Home已供给搜索正文丢失后
+  retry红测1 FAIL，`search-resume-red.log`。
+- `7344097a2f351e9b346ab91e73273b715d41eef6`：原查询/根链不变，当前付费精确
+  重取原切片后G1，含相邻搜索回归8/8，`search-resume-first.log`。G0不重复，
+  G0+原S0+重取+G1四次，原额度不变；unknown不允许此恢复。
+- `d9310f2641274c64df87d7abc8fb0c20fc794741`：严格恢复清单v13及近期披露独立读回
+  首轮7 run/5 pass/2 ERROR，新审计器缺连接字段，`recovery-first.log`原件保留。
+- `eb0c15381a5a1f625e32b25144bbdcbc0f633d7e`：连接修正后2 run/1 pass/1 FAIL；
+  第二项在age未配置时明确失败，未执行加密恢复。补原既有工具路径、不改运行代码后
+  单项真实age恢复1/1，`recovery-configured-age.log`，恢复后新派发仍被quarantine拒绝。
+
+新日志与runner在仓库外 `f2-4-final-resume-20261003`。v13增加9个已有近期披露表
+的严格清单及独立历史读回；不新增迁移、不改0001–0028字节。历史审计不发许可、不
+传播/补coverage。C1只修mandatory历史读回的伪done检查，不启用C1。
+
+Context新producer显式引用真实use和全部阶段call，不把trigger manifest冒充完整
+产生关系；旧协议仍原样。后续语义采用继续走原Dependency结构限额与当前源检查，
+不是把近期披露许可升级为事实。待新正反例与完整范围预审，不能将上述小样本拼成
+最终全量结果。状态仍 F2-4 NOT APPROVED / production durable Active BLOCKED /
+Stage2D INCOMPLETE / D-1C deferred to Move-in Gate。无push/PR/merge。
