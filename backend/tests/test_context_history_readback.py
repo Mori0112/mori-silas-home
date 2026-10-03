@@ -41,3 +41,37 @@ class ContextHistoryReadbackTests(unittest.IsolatedAsyncioTestCase):
         from app.db.repositories import MessageRepository
         MessageRepository(self.c).soft_delete(value['mori_messages'][0]['id'])
         self.assertEqual(ContextCheckAudit(self.c).audit_recovery_state(),before)
+
+    async def test_c1_progress_cannot_change_immutable_job_between_pages(self):
+        await self.accepted()
+        # Corrupt-store reader fixture, not an execution authority or claim that
+        # these deliberately divergent pages were issued by a lawful runtime.
+        import uuid
+        from app.whole_mind.context_checks import PROFILE
+        state=json.loads(self.c.execute('SELECT data_json FROM mind_scenes').fetchone()[0])
+        base=dict(contract='c1-recheck-v1',id=str(uuid.uuid4()),sequence=1,subject=state['subject'],
+            scene=state['id'],attempt=state['attempt'],fence=state['fence'],
+            barrier=dict(profile=PROFILE,home=0,mind=0,runtime=str(uuid.uuid4()),
+                         subject=state['subject'],configuration=state['configuration']),
+            roots=[],root=0,frontier=[],status='pending',reason=None)
+        self.c.execute('BEGIN')
+        try:
+            for sequence in (1,2):
+                value=json.loads(canonical(base));value['sequence']=sequence
+                if sequence==2:
+                    value['barrier']['home']=1;value['status']='done'
+                self.c.execute('INSERT INTO mind_context_rechecks VALUES(?,?,?,?,?)',
+                    (value['id'],sequence,value['subject'],canonical(value),digest(value)))
+            with self.assertRaises(ValueError): ContextCheckAudit(self.c).audit_recovery_state()
+        finally: self.c.rollback()
+
+    async def test_old_read_meter_preserves_cursor_contract(self):
+        from app.whole_mind.context_checks import Meter
+        self.c.execute('BEGIN')
+        try:
+            meter=Meter(self.c)
+            cursor=meter.execute('CREATE TEMP TABLE cursor_probe(value INTEGER)')
+            cursor=meter.execute('INSERT INTO cursor_probe VALUES(1)')
+            self.assertEqual(cursor.rowcount,1)
+            self.assertIsNotNone(meter.execute('SELECT value FROM cursor_probe').description)
+        finally:self.c.rollback()
