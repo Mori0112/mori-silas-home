@@ -294,6 +294,11 @@ class DisclosureService:
                           maintenance_pages=0, bytes=0, sql_vm=None)
         self.last_time = None
         self.schema = None
+        self.read_connection=None
+
+    @property
+    def connection(self):
+        return self.read_connection if self.read_connection is not None else self.e.connection
 
     def attest(self):
         c = self.e.connection
@@ -306,7 +311,7 @@ class DisclosureService:
             self.schema = version
 
     def sync(self):
-        c = self.e.connection
+        c = self.connection
         repo = DisclosureRepository(c)
         subject = self.e.access.subject.to_database()
         more=False
@@ -401,7 +406,7 @@ class DisclosureService:
     def header(self, row, *, synchronized=None):
         self.reader.authority()
         require(row is not None, 'Missing recent header')
-        c = self.e.connection
+        c = self.connection
         now = self.e.composition.clock()
         require(self.last_time is None or now >= self.last_time, 'Disclosure clock rollback')
         self.last_time = now
@@ -433,12 +438,22 @@ class DisclosureService:
         return self.maintain()
 
     def validate(self, refs):
-        repo=DisclosureRepository(self.e.connection)
-        with repo.input_reads():
-            return self._validate(refs,repo)
+        from .context_work import work,OwnerReadConnection
+        require(self.read_connection is None,'Nested Context owner budget')
+        meter=work(self.e.connection)
+        self.read_connection=OwnerReadConnection(meter)
+        repo=DisclosureRepository(self.read_connection)
+        try:
+            with meter.sql(),repo.input_reads():
+                values,_=self._validate(refs,repo)
+            return values,dict(self.stats,owner_payload_bytes=meter.bytes,sql_vm=meter.vm)
+        finally:
+            self.read_connection=None
+            self.stats['owner_payload_bytes']=self.stats.get('owner_payload_bytes',0)+meter.bytes
+            self.stats['sql_vm']=(self.stats['sql_vm'] or 0)+meter.vm
 
     def _validate(self, refs, repo):
-        c = self.e.connection
+        c = repo.c
         require(c.in_transaction and 1 <= len(refs) <= 32, 'Bounded final disclosure transaction required')
         self.attest()
         values = []
