@@ -57,7 +57,10 @@ class RecallComposition:
         self.entry_authority=entry_authority
 
     def permits(self,e,operation,query=None):
-        return (self.enabled is True and e.access.capability==recall.CAPABILITY and e.authority()
+        named=(e.access.capability==recall.CAPABILITY or (e.access.capability=='controlled-context-v1'
+               and e.composition.context is not None and e.read_profile is not None
+               and e.composition.context.permits(e,'recall:'+operation)))
+        return (self.enabled is True and named and e.authority()
                 and (query is None or query.source in self.sources)
                 and self.authorize(e.connection,e.access.subject,e.permit.scene,operation,query) is True)
 

@@ -15,3 +15,4 @@ backend/app/db/migrations/0024_recent_lookup.sql text eol=lf
 backend/app/db/migrations/0025_recent_lookup_affinity.sql text eol=lf
 backend/app/db/migrations/0026_recent_pending.sql text eol=lf
 backend/app/db/migrations/0027_context_profile.sql text eol=lf
+/backend/app/db/migrations/0028_context_search.sql text eol=lf

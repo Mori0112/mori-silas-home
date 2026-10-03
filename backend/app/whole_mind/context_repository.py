@@ -88,6 +88,11 @@ class ContextRepository:
             value['policy']=PROFILE_POLICY
             import json
             require(json.loads(request.wire)['scene']['profile']==profile,'Unmeasured Context profile')
+        if phase=='g1':
+            from .context_search import page_for
+            page=page_for(self.connection,e.search_request,e.search_wire)
+            value['recall']=dict(contract='context-recall-input-v1',request=e.search_request['id'],
+                event=page['id'],wire_digest=page['body']['wire_digest'],home_refs=e.search_refs)
         old=self.call(value['scene'],phase,e.home.attempt_no)
         if old is not None:
             require(old==value and self.profile(value['scene'],phase,e.home.attempt_no)==profile,
@@ -106,7 +111,7 @@ class ContextRepository:
                    turn=e.home.id,acceptance=home_digest(accepted),phases=phases)
         self.connection.execute('INSERT INTO mind_context_uses VALUES(?,?,?,?)',
             (value['scene'],value['subject'],canonical(value),digest(value)))
-        if getattr(e.composition.context,'recent_disclosure',False) is True:
+        if e.read_profile is not None:
             from .recent_disclosure import DisclosureRepository
             _, rows=read_completion(self.connection,e.home.id)
             for row in rows:

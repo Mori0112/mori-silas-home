@@ -72,6 +72,7 @@ class ContextExecution(SceneExecution):
         super().__init__(*args,**kwargs)
         self.reader=None; self.material=None; self.refs=None; self.omission=None
         self.phase='g0'; self.read_stats=None; self.last_denial=None
+        self.search_request=self.search_wire=None
         # Named application composition is sampled for this execution, not
         # inferred later from a mutable flag while reading historical calls.
         self.read_profile=(dict(contract='context-call-profile-v1',
@@ -88,6 +89,9 @@ class ContextExecution(SceneExecution):
         try:
             values,self.read_stats=self.reader.validate(self.refs)
             require(values==self.material['messages'],'Changed assembled sources')
+            if self.phase=='g1':
+                from .context_search import validate_supply
+                if not validate_supply(self): return False
             return True
         except (ValueError,RuntimeError) as error:
             # Normal denial commits synchronized source restrictions. SQLite
@@ -106,6 +110,9 @@ class ContextExecution(SceneExecution):
                     snapshot=self.repo.read(self.permit.scene)['sealed'],configuration=self.access.configuration)
 
     def read_material(self):
+        if self.phase=='g1':
+            require(self.material is not None and self.search_request is not None,'Missing exact G1 inputs')
+            return self.material
         self.reader=RecentReader(self)
         p=self.dispatcher.composition.policy
         def fits(messages):
@@ -138,12 +145,20 @@ class ContextExecution(SceneExecution):
             request_validator=self.validate_request,request_scope=self.request_scope)
         return self.dispatcher.dispatch(messages,binding,on_admitted=lambda chain:self.seal(chain,messages,evidence))
 
+    def scope_current(self,request,operation,scope=None):
+        from .recall_runtime import RecallExecution
+        return RecallExecution.scope_current(self,request,operation,scope)
+
 
 def run_context(e,home,messages,evidence):
     """Early B1 vertical slice; search is fail-closed until its real port lands."""
     from ..turn_service import _normalize_provider_output
     output=validate_output(e.generate(messages,evidence),'g0')
-    require(output['branch']=='direct_reply','Context search path not installed yet')
+    phases=[['g0',e.home.attempt_no]]
+    if output['branch']=='recall_proposal':
+        from .context_search import search_then_answer
+        output=search_then_answer(e,output,messages,evidence)
+        phases.append(['g1',e.home.attempt_no])
     final=_normalize_provider_output(output['reply'])
     e.composition.phase_hook('context_before_reply')
     with immediate_transaction(e.connection):
@@ -151,7 +166,7 @@ def run_context(e,home,messages,evidence):
         if allowed:
             done=home.complete(e.home.id,e.home.attempt_no,final,_scene_guard=lambda c,r,op:e.accepting('reply'))
             require(done.applied,'Context reply not accepted')
-            ContextRepository(e.connection).accept_reply(e,[['g0',e.home.attempt_no]])
+            ContextRepository(e.connection).accept_reply(e,phases)
             e.repo.advance(e.access,e.permit,'finish',dict(reason='context_reply_accepted'))
     require(allowed,'Context final source authority refused: '+str(e.last_denial))
     e.composition.phase_hook('completed')

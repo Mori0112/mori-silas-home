@@ -46,13 +46,19 @@ class RecallRepository:
             return None
         value=self.value(row,16384)
         keys(value,'contract id scene subject attempt fence snapshot chain reservation output accepted_at scope_pins scope')
-        require(value['contract']==recall.ACCEPTANCE and value['id']==row['id']==request_id(value['scene'])
+        context=value['contract']=='context-recall-acceptance-v1'
+        require(value['contract'] in (recall.ACCEPTANCE,'context-recall-acceptance-v1') and value['id']==row['id']==request_id(value['scene'])
                 and value['scene']==row['scene_id'] and value['subject']==row['subject_id'], 'Recall identity mismatch')
-        recall.validate_output(value['output'])
+        if context:
+            from .context_runtime import validate_output
+            validate_output(value['output'],'g0')
+            require(value['output']['branch']=='recall_proposal','Context acceptance requires query')
+        else:
+            recall.validate_output(value['output'])
         scene=SceneId(uuid.UUID(value['scene']))
         repo=SceneRepository(self.connection)
         state,snapshot=repo.read(scene),repo.snapshot(scene)
-        require(state is not None and snapshot is not None and state['capability']==recall.CAPABILITY
+        require(state is not None and snapshot is not None and state['capability']==('controlled-context-v1' if context else recall.CAPABILITY)
                 and state['subject']==value['subject'] and state['sealed']==value['snapshot']
                 and snapshot['chain']==value['chain'], 'Recall Scene/snapshot binding missing')
         require(type(value['fence']) is int and 1<=value['fence']<=129
@@ -64,6 +70,13 @@ class RecallRepository:
         require(row is not None, 'Missing Recall accepting Scene history')
         _,accepted=SceneRepository.event(row)
         attempt=str(accepted['home_attempt']) if accepted['home_turn'] else accepted['attempt']
+        if context:
+            from .context_repository import ContextRepository
+            call=ContextRepository(self.connection).call(value['scene'],'g0',accepted['home_attempt'])
+            require(call is not None and call['reservation']==value['reservation']
+                    and ContextRepository(self.connection).profile(value['scene'],'g0',accepted['home_attempt']) is not None,
+                    'Missing exact Context query input')
+            attempt='context:g0:'+str(accepted['home_attempt'])
         budget=BudgetRepository(self.connection).read(value['reservation'])
         require(budget is not None and budget['state']=='settled' and budget['subject']==value['subject']
                 and value['reservation']==issued('reservation',[value['chain'],attempt])
@@ -95,7 +108,9 @@ class RecallRepository:
             return old
         snapshot=e.repo.snapshot(e.permit.scene)
         attempt=str(e.home.attempt_no) if e.home else e.permit.attempt.encode()
-        value=dict(contract=recall.ACCEPTANCE,id=request_id(e.permit.scene.encode()),scene=e.permit.scene.encode(),
+        context=e.access.capability=='controlled-context-v1'
+        if context: attempt='context:g0:'+attempt
+        value=dict(contract='context-recall-acceptance-v1' if context else recall.ACCEPTANCE,id=request_id(e.permit.scene.encode()),scene=e.permit.scene.encode(),
             subject=e.access.subject.to_database(),attempt=e.permit.attempt.encode(),fence=e.permit.fence,
             snapshot=e.repo.read(e.permit.scene)['sealed'],chain=snapshot['chain'],
             reservation=issued('reservation',[snapshot['chain'],attempt]),output=output,
@@ -384,7 +399,11 @@ class RecallRepository:
         if state['status']=='completed':
             require(value['output']['query'] is None or any(e['stage']=='supplied' and e['kind']=='search' for e in events),
                     'Completed Recall Scene lacks supplied page')
-            if state['home_turn']:
+            if state['home_turn'] and value['contract']=='context-recall-acceptance-v1':
+                from .context_repository import ContextRepository
+                use=ContextRepository(self.connection).use(value['scene'])
+                require(use is not None and len(use['phases'])==2,'Missing Context search-answer acceptance')
+            elif state['home_turn']:
                 from ..db.reply_acceptance import read_completion, message_value
                 from ..turn_service import _normalize_provider_output
                 _,rows=read_completion(self.connection,state['home_turn'])

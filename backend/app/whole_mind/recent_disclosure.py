@@ -156,9 +156,15 @@ class DisclosureRepository:
         repo = ContextRepository(self.c)
         use = repo.use(expected[0]['scene_id'])
         if use is not None:
-            require(len(use['phases']) == 1 and use['phases'][0][0] == 'g0', 'Unsupported producer')
+            require(use['phases'][0][0]=='g0' and (len(use['phases'])==1 or
+                    len(use['phases'])==2 and use['phases'][1][0]=='g1'), 'Unsupported producer')
             call = repo.call(expected[0]['scene_id'], *use['phases'][0])
-            inputs = call['refs']
+            inputs = list(call['refs'])
+            if len(use['phases'])==2:
+                from .context_search import historical_input_refs
+                last=repo.call(expected[0]['scene_id'],*use['phases'][1])
+                require(last['refs']==call['refs'],'G1 lost G0 influence')
+                inputs+=historical_input_refs(self.c,last,SubjectId.from_database(subject))
             require(call['turn']==target_row['turn_id'] and use['turn']==target_row['turn_id'], 'Foreign producer turn')
         else:
             from .reply_source import _producer
