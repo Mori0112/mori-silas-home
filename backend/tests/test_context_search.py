@@ -153,3 +153,54 @@ class ContextSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
         self.assertEqual(self.c.execute("SELECT count(*) FROM mind_recall_events WHERE stage='supplied'").fetchone()[0],0)
         self.assertFalse(result['data']['silas_messages'])
+
+    async def test_completed_g1_has_independent_scene_readback(self):
+        await self.seed()
+        _,result=await self.execute(self.app(),'读取完整搜索回答的独立落点')
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        from app.whole_mind.scene_recovery import inspect_effects
+        from app.whole_mind.scene import SceneId
+        import uuid
+        request=RecallRepository(self.c).read(self.c.execute('SELECT id FROM mind_recall_requests').fetchone()[0])
+        report=inspect_effects(self.c,SceneId(uuid.UUID(request['scene'])))
+        self.assertEqual(report.stage,'completed')
+        observations={o.owner:o for o in report.observations}
+        self.assertEqual(len(observations['context_calls'].references),2)
+        self.assertEqual(len(observations['recall_pages'].references),2)
+        self.assertEqual(len(observations['budget'].references),4) # original chain plus G0/S0/G1
+
+    async def test_accepted_query_before_search_resumes_without_second_g0(self):
+        await self.seed()
+        def hook(phase):
+            if phase=='context_query_accepted': raise RuntimeError('deterministic post-acceptance exit boundary')
+        app=self.app(hook=hook);body=self.body('只继续已经接受的查询')
+        from tests.asgi import request as http
+        from app.db.repositories import DEFAULT_SESSION_ID
+        async with app.router.lifespan_context(app):
+            _,first=await self.send(app,body)
+            self.assertEqual(first['data']['turn']['status'],'failed')
+            self.assertEqual(self.adapter.calls,1)
+            accepted=RecallRepository(self.c).read(self.c.execute('SELECT id FROM mind_recall_requests').fetchone()[0])
+            self.scene.phase_hook=lambda p:None
+            _,second=await http(app,'POST',f"/api/sessions/{DEFAULT_SESSION_ID}/turns/{body['client_turn_id']}/retry",
+                                {'expected_attempt_no':1})
+        self.assertEqual(second['data']['turn']['status'],'completed',second)
+        self.assertEqual([w['kind'] for w in self.adapter.received],['g0','g1'])
+        self.assertEqual(RecallRepository(self.c).read(accepted['id']),accepted)
+        self.assertEqual(self.provider.calls,0)
+
+    async def test_search_handoff_unknown_does_not_authorize_blind_retry(self):
+        await self.seed()
+        def hook(phase):
+            if phase=='recall_handed_off': raise RuntimeError('deterministic unknown local consumption')
+        app=self.app(hook=hook);body=self.body('未核实的搜索交接')
+        from app.whole_mind.scene_recovery import inspect_effects
+        from app.whole_mind.scene import SceneId
+        import uuid
+        async with app.router.lifespan_context(app):
+            _,first=await self.send(app,body)
+        self.assertEqual(first['data']['turn']['status'],'failed')
+        accepted=RecallRepository(self.c).read(self.c.execute('SELECT id FROM mind_recall_requests').fetchone()[0])
+        report=inspect_effects(self.c,SceneId(uuid.UUID(accepted['scene'])))
+        self.assertEqual(report.stage,'unknown')
+        self.assertEqual(self.adapter.calls,1)
