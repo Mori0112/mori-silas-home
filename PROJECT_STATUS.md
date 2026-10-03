@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-10-03
-> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 近期披露 RD-V1-1/2 外部限定复核 CLOSED；V2/V3 有限续验已交回候选外审，最终39/39定向通过，仍为 B1 PARTIAL / NOT APPROVED；C1 冻结；B2 未授权。F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F3 未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 近期披露 RD-V1-1/2 CLOSED；V2/V3 有限证据获外部限定复核通过。2026-10-03 已授权恢复原包剩余 B1/B2，目前在施工、NOT APPROVED；C1 冻结，不作为正常或兜底路径。F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F3 未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,11 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为 Whole Mind F2-4 限定候选，停在 V2/V3 有限证据交回，不推进 B2。
+> 长期成长路线见 `docs/ROADMAP.md`；当前施工主线为原隔离工位内的 Whole Mind F2-4 剩余 B1/B2，不开放生产。
 
 ## 现在在哪
+
+2026-10-03 续工中：按 V2/V3 复核第6节，在原 clean `29582f88` 起继续。局部查询/同事务前像优化与逐调用用途绑定已有有限证据；真实 G0→付费 S0→G1 已到 Home sink，原额度不变。`ee92b358` 的 Context/Scene 定向 12/12 包含已接受查询后、尚未搜索时的同 Scene 新 fence 继续（不重生成G0），以及搜索交接未知时禁止盲重试。成本、profile 原红测及初次恢复修补失败均保留；这不是完整 B2/恢复/全量通过。已供给页丢失后的有权付费再取、完整独立审计、严格恢复与成本硬边界仍在收口。尚未整包预审或全后端冻结。仅本地提交，不 push/PR/merge。详见唯一实施记录新增续工节；下方“B2未授权”等为各历史交回时点，不覆盖本条。
 
 2026-10-03 V2/V3 限定交回：从 clean `1e710d39` 原工位续验。前向0023仅接受有权来源协议明确的 basis-only classification，旧 revision/quarantine 不改标，正式事实/Memory/Decision/Action门禁不恢复；0001–0022未改。真实红测后修补同事务重复前像读取，以及已处理历史反复占128待处理上限；不增加预算、lease或图限额。最终冻结 `49e321a90043efad911266ace057332a10b85730` **39/39 / 248.445秒**：包含24+2和96+2真实新进程同库续聊、32轮长短混合/连发、独立完整后缀oracle、真实限制/仅依据更正/旧协议覆盖、129已处理历史与129真正待同步lineage分页，以及V1原保护。第96轮读回值约18.9MB，存在全局扫描，不能声称O(1)或无限历史可用。一次只读限定预审的超时日志P2已修并限定复核关闭；未确认其余新P1/P2。旧红测、夹具错误、成本失败及原C1失败按版本保留，不拼接成绩。完整新owner恢复、持久profile绑定、G1/B2仍未闭合；mandatory ContextCheckAudit没有禁用。仅本地提交，之后只更新本文件与唯一审查记录；不跑全后端，不push/PR/merge，不启用生产。**候选待外部复核 / NOT APPROVED**。详见 [唯一实施记录](docs/whole-mind/F2_4_CONTEXT_REVIEW.md) 最后一节。
 

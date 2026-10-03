@@ -907,3 +907,92 @@ production durable Active BLOCKED; Stage 2D INCOMPLETE;
 D-1C deferred to Move-in Gate. Local commits only. No push, PR, merge, B2 or later
 features. Final evidence docs only after frozen validation; export limited and
 cumulative patches with tree-application check, exact files/state and hashes.
+
+## 2026-10-03 original B1/B2 resumed — implementation in progress
+
+Authority: `F2-4_近期披露V2V3复核与原包续工_2026-10-03.md` §6. This
+supersedes the preceding V2/V3 stop, not the production or owner boundaries.
+Start: clean `29582f88701d1cfa1f02a0d1017e5557264e0590`, same branch/worktree;
+remote main read back as `676665600934ac2119db036c808d5a51ae338dfc`.
+0001–0023 remain byte-identical. No new F0 changes in this continuation.
+
+### Local cost/profile work
+
+0024–0026 add targeted lookup/index affinity and authoritative pending registration;
+they do not create an allowed-result cache. Same-transaction immutable owner
+preimages are shared with existing 128-entry bound; writes invalidate that memo.
+0027 binds the exact named recent-disclosure purpose per call. Historical NULL
+remains the old protocol, never defaults to current profile. Both directions of
+mid-execution profile drift are denied; spent usage still settles independently.
+
+Original history17→82 baseline: sampled VM 740300→2467300, returned values
+9.286→14.434MB, measured 1.4002→2.6124s. Equal-shaped warmed history49→146:
+exact Context producer reads remain 384 / 7133184 bytes; expected-edge reads
+5642 / 4474470 bytes; whole observed VM 580300→625600, returned values
+17641245→17461468 bytes, 1.6593→1.6795s. Same31-message window; 48 warmup
+on each prevents unequal startup-short producer preimages. This is finite
+synthetic evidence, NOT O(1), peak memory, token cost or a hard overall work cap.
+The whole-operation SQL/callback/read-allocation bound remains to be closed.
+
+Supported runtime remains Python3.12.14 / SQLite3.53.1, fixed dependencies.
+Pinned actual v23 runtime produces a nonempty temporary Home; 0024–0027 upgrade,
+per-migration failure rollback/schema/checksum/replay and old NULL preservation
+are tested. 0028 still needs its corresponding forward witness.
+
+### Named G0 / search / G1 candidate
+
+No-search remains one generation. Search output is a closed Context query,
+not the old Recall independent-reply contract. The same Recall owner accepts
+`context-recall-acceptance-v1`, performs one authorized paid page, then the same
+Scene calls G1 on the original chain. Real controlled wire G0=959 bytes and
+G1=1834 bytes in the first small fixture; original chain [4,100000,10000].
+No private data, real model, new root, raised quota, C1 or legacy-provider bypass.
+
+All original G0 refs persist even when G1 is later. The exact Recall page keeps
+typed source/version, slices, ambiguity/omission/cursor metadata in its owner.
+0028 derives additional Home disclosure influences from the actual adopted
+Memory manifests, not excluded/previous premises. These index rows are not a
+new Dependency manifest, causal root or independent semantic evidence. Final
+search supply and G1 accept recheck current recipient disclosure and source use.
+Old profile/Recall meanings remain unchanged. Unknown source/unsupported shape
+refuses, not an empty successful search.
+
+Recovery now independently reads G0/G1 + Recall + Budget + Home. Accepted query
+before any search can continue the same Scene with a new legal fence, preserving
+exact G0 inputs and reissuing only current scope, never a second G0. Unknown
+search handoff and missing settled G1 result cannot be blindly retried. Previously
+supplied page content is not resurrected from the historical audit as a read grant;
+its explicit current paid continuation remains unfinished.
+
+### Versioned evidence in this continuation (not additive)
+
+Raw logs live in `f2-4-b1-b2-resume-20261003`; retained initial environment/fixture
+errors are not disguised as product red tests. Each test runner records exact
+command, clean start/end SHA, timestamps and exit code.
+
+| Commit / log | Actual result |
+|---|---|
+| `8acf1da` / cost-before-supported.log | 1/1 measured original growing-history baseline. |
+| `51f935d` / cost-local-first.log | 1 ERROR: not-yet-registered 0024 trailing-comment SQL parse. |
+| `e15b38a` / cost-local-sql-corrected.log | 1/1, followed by indexed/capture iterations. |
+| `00d97c3` / pending-owner-regression.log | 23 run /16 pass /7 obsolete fixture failures. |
+| `c136da2` / pending-owner-corrected.log | 24/24. |
+| `b86dd98`, `7ce6709` / equal-shapes, read-attribution | Each 1 FAIL; unequal underlying producing input shapes exposed and retained. |
+| `baa56e12` / cost-profile-forward.log | 4/4, but child cleanup stderr failure retained, not clean subprocess evidence. |
+| `2faf368` / cost-profile-adjacent.log | 34 run /33 pass /1 fixture SQL error. |
+| `50369e82` / profile-reverse-red.log | 3 run /2 pass /1 genuine reverse profile-drift failure. |
+| `f6526f6` / profile-reverse-green.log | Despite filename: 17 run /8 pass /9 FAIL, misplaced method fix. |
+| `75c51565` / profile-reverse-corrected.log | 17/17, including nonempty forward history and original strict coverage. |
+| `3b2ffa23` / g1-first-wire.log | 1 FAIL: missing current DecisionScope initialization. |
+| `9d7675ed` / g1-scope-connected.log | 4/4, one real G0→S0→G1 plus3 profile checks. |
+| `7da9b536` / g1-disclosure-targeted.log | 10/10:4 Context and6 existing Recall runtime checks. |
+| `7f3c43e4` / g1-recovery-red.log | 3 run /1 FAIL /2 ERROR: missing G1/Recall readback and continuation. |
+| `60c5dd6c` / g1-recovery-first-fix.log | 12 run /11 pass /1 FAIL: Scene committed whitelist missing Context. |
+| `ee92b358` / g1-recovery-continuation.log | 12/12, limited deterministic same-process failure/retry, not real-process crash evidence. |
+
+A readonly limited cost/profile review found one Medium reverse-profile bug;
+same reviewer confirmed it closed at75c51565. This is not the planned final
+whole-package prereview. Full B2, mandatory old C1 audit defects, whole-work
+hard bounds, strict inventory/compatibility/encrypted recovery and final freeze
+remain incomplete. C1 stays frozen; its reader is not removed. No whole-backend
+run yet. NOT APPROVED / production durable Active BLOCKED / Stage2D INCOMPLETE.
