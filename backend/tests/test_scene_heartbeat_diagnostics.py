@@ -128,6 +128,22 @@ class HeartbeatDiagnosticTests(unittest.TestCase):
         self.assertEqual(values[0]['first']['stage'],'begin_immediate')
         self.assertIn('SCENE_HEARTBEAT_FIRST=',child.stderr)
 
+    def test_actual_recent_worker_first_failure_before_original_assertion(self):
+        child=subprocess.run([sys.executable,'-B','-m','tests.recent_v3_worker',str(self.path),
+            '0','1','short','heartbeat-mechanism'],capture_output=True,text=True,encoding='utf-8',
+            env=dict(os.environ),timeout=30)
+        print(child.stdout,flush=True);print(child.stderr,flush=True)
+        self.assertEqual(child.returncode,1,'Original completion assertion must reject this mechanism')
+        rows=[json.loads(x.partition('=')[2]) for x in child.stdout.splitlines() if x.startswith('V3_ROUND=')]
+        self.assertEqual(len(rows),1)
+        row=rows[0]
+        self.assertNotEqual(row['pid'],os.getpid())
+        self.assertEqual(row['status'],'failed')
+        self.assertEqual((row['controlled'],row['settled'],row['home_silas'],row['failed_turn_silas']),(1,1,0,0))
+        self.assertEqual(row['heartbeat_first']['sqlite_errorname'],'SQLITE_BUSY')
+        self.assertIn(row['heartbeat_first']['stage'],('connect_configure','begin_immediate'))
+        self.assertIn('SCENE_HEARTBEAT_FIRST=',child.stderr)
+
 
 if __name__=='__main__':
     if sys.argv[1:]==['--child']:
@@ -135,4 +151,3 @@ if __name__=='__main__':
             'test_synchronized_real_sqlite_lock_failure',HeartbeatDiagnosticTests)
         sys.exit(0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1)
     unittest.main()
-

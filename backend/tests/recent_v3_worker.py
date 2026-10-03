@@ -49,7 +49,7 @@ def expected_suffix(e):
     return [view(r) for r in sorted(selected,key=lambda r:(r['created_at_ms'],r['id']))]
 
 
-async def run(path, start, count, shape='short'):
+async def run(path, start, count, shape='short', heartbeat_mechanism=False):
     f=fixture.RecentDisclosureTests()
     f.path=Path(path); f.provider=RecordingProvider()
     f.c=connect_existing_database(f.path)
@@ -69,6 +69,22 @@ async def run(path, start, count, shape='short'):
                 now=e.composition.clock(),grant_issued=e.reader.grant.issued,
                 grant_expires=e.reader.grant.expires,pending=e.pending(e.connection))),flush=True)
     f.scene.phase_hook=output
+    if heartbeat_mechanism:
+        # Explicit mechanism negative, never the ordinary 96-round path.
+        # Hold a real second connection while the unchanged default heartbeat
+        # attempts its transaction. The ordinary completion assertion stays red.
+        dispatch=f.adapter.dispatch
+        def locked(request):
+            blocker=connect_existing_database(f.path)
+            try:
+                blocker.execute('BEGIN IMMEDIATE')
+                assert current_execution[0].pulse.lost.wait(9), 'mechanism failed to lose authority'
+                current_execution[0].pulse.thread.join(2)
+            finally:
+                blocker.rollback()
+                blocker.close()
+            return dispatch(request)
+        f.adapter.dispatch=locked
     try:
         before=f.c.execute('SELECT count(*) FROM mind_recent_owner_coverage').fetchone()[0]
         Work.start(); tick=time.perf_counter()
@@ -126,4 +142,6 @@ if __name__=='__main__':
         kwargs['factory']=Connection
         return real_connect(*args,**kwargs)
     with patch.object(sqlite3,'connect',measured):
-        asyncio.run(run(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4] if len(sys.argv)>4 else 'short'))
+        assert len(sys.argv)<=6 and (len(sys.argv)<6 or sys.argv[5]=='heartbeat-mechanism')
+        asyncio.run(run(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4] if len(sys.argv)>4 else 'short',
+            len(sys.argv)==6))
