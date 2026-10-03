@@ -11,7 +11,7 @@ import uuid
 from ..db.reply_acceptance import read_completion,digest as home_digest
 from .scene import SceneId,canonical,digest,require,attempt_id
 from .identity import SubjectId
-from .context_repository import ContextRepository,CAPABILITY
+from .context_repository import ContextRepository,CAPABILITY,PROFILE_POLICY
 from .scene_repository import SceneRepository
 from .budget_repository import BudgetRepository
 from .budget import UNIT,issued
@@ -83,7 +83,10 @@ def audit_call(c,scene,phase,attempt):
         require(hashlib.sha256(canonical(recall).encode()).hexdigest()==v['recall']['wire_digest'],
                 'Historical G1 handoff digest mismatch')
     scope=dict(scene=scene,attempt=v['attempt'],fence=v['fence'],snapshot=state['sealed'],configuration=v['configuration'])
-    profile=repo.profile(scene,phase,attempt)
+    # call() already validates the stored closed profile. Re-reading/decoding
+    # the complete call twice just to obtain that one constant is unnecessary.
+    profile=(dict(contract='context-call-profile-v1',read='recent-conversation-disclosure-v1',
+                  purpose='recent-conversation') if v['policy']==PROFILE_POLICY else None)
     if profile is not None: scope['profile']=profile
     wire=canonical(dict(messages=values,omission=v['omission'],recall=recall,prefix=PREFIX,kind=phase,tools=[],
         output_limit=v['output_limit'],configuration=v['configuration'],capability=CAPABILITY,unit=UNIT,scene=scope)).encode()
