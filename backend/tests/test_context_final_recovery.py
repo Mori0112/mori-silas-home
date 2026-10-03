@@ -13,16 +13,37 @@ from app.recovery.audit import audit_database
 from app.recovery.service import create_encrypted_backup,restore_encrypted_backup
 from app.recovery.contracts import PrivateRecoveryManifest,RecoveryContractError,canonical_json_bytes
 from tests.recovery_test_support import create_clean_test_checkout,configured_age_tools,generate_pq_identity
-from tests.test_context_search import ContextSearchTests
+from tests import test_context_search as fixture
 
 
 class ContextFinalRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    setUp=ContextSearchTests.setUp
-    body=ContextSearchTests.body
-    send=ContextSearchTests.send
-    seed=ContextSearchTests.seed
-    app=ContextSearchTests.app
-    execute=ContextSearchTests.execute
+    setUp=fixture.ContextSearchTests.setUp
+    body=fixture.ContextSearchTests.body
+    send=fixture.ContextSearchTests.send
+    seed=fixture.ContextSearchTests.seed
+    app=fixture.ContextSearchTests.app
+    execute=fixture.ContextSearchTests.execute
+
+    async def test_real_pending_owner_accepted_but_orphan_fails_all_readers(self):
+        from tests import test_scene_dispatch as legacy
+        app=legacy.SceneDispatchTests.app(self)
+        async with app.router.lifespan_context(app):
+            _,result=await self.send(app,self.body('真实待核验旧producer'))
+        self.assertEqual(result['data']['turn']['status'],'completed',result)
+        target=result['data']['silas_messages'][0]['id']
+        self.assertEqual([r[0] for r in self.c.execute('SELECT target FROM mind_recent_pending_coverage')],[target])
+        _,revision=create_clean_test_checkout(Path(self.tmp.name))
+        before=RecentAudit(self.c).audit_recovery_state()
+        audit_database(self.path,repository_revision=revision)
+        import uuid
+        self.c.execute('INSERT INTO mind_recent_pending_coverage VALUES(?)',(str(uuid.uuid4()),))
+        for name,read in (
+            ('owner',lambda:RecentAudit(self.c).audit_recovery_state()),
+            ('full',lambda:audit_database(self.path,repository_revision=revision))):
+            with self.subTest(reader=name):
+                with self.assertRaises(ValueError):read()
+        self.assertEqual(before['whole_mind_recent_pending_coverage'],1)
+        self.assertEqual(self.c.execute('SELECT count(*) FROM mind_recent_pending_coverage').fetchone()[0],2)
 
     async def history(self):
         await self.seed()
