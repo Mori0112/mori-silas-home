@@ -13,6 +13,7 @@ from unittest.mock import patch
 from app.db.connection import immediate_transaction
 from app.whole_mind import context_runtime as runtime
 from app.whole_mind.recent_disclosure import DisclosureRepository, DisclosureService, DisclosureChange
+from app.whole_mind.context_work import OwnerReadConnection
 from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID as SUBJECT
 from tests import test_recent_disclosure as fixture
 
@@ -24,13 +25,32 @@ def observe_guards(rows, between=None):
     reading=DisclosureRepository._read_once
     owner=DisclosureRepository._read_owner_inputs
     local=threading.local()
+    init=DisclosureRepository.__init__
+    execute=OwnerReadConnection.execute
+    class ObservedMemo(dict):
+        def __setitem__(self,key,value):
+            super().__setitem__(key,value)
+            row=getattr(local,'row',None)
+            if row is not None: row['peak']=max(row['peak'],len(self))
+        def __delitem__(self,key):
+            super().__delitem__(key)
+            row=getattr(local,'row',None)
+            if row is not None: row['evictions']+=1
+    def initialize(repo,*args,**kwargs):
+        init(repo,*args,**kwargs);repo._reads=ObservedMemo()
+    def executing(c,sql,parameters=()):
+        result=execute(c,sql,parameters)
+        row=getattr(local,'row',None)
+        if row is not None and any(d[0] in c.PAYLOADS for d in result.description or ()):
+            row['payload_preflights']+=1
+        return result
     def read(repo,key,callback):
         row=getattr(local,'row',None)
         if row is not None:
             hit=bool(repo._read_depth and repo._read_changes==repo.c.total_changes and key in repo._reads)
             row['hits' if hit else 'misses']+=1
             if repo._read_depth and repo._read_changes!=repo.c.total_changes: row['write_invalidations']+=1
-            if not hit and len(repo._reads)>=128: row['evictions']+=1
+            row['peak']=max(row['peak'],len(repo._reads))
         return reading(repo,key,callback)
     def preimage(repo,*args):
         row=getattr(local,'row',None)
@@ -38,7 +58,7 @@ def observe_guards(rows, between=None):
         return owner(repo,*args)
     def accept(e,action):
         if action!='reply': return original(e,action)
-        row=dict(turn=e.home.id,hits=0,misses=0,evictions=0,write_invalidations=0,preimages=0)
+        row=dict(turn=e.home.id,hits=0,misses=0,evictions=0,write_invalidations=0,preimages=0,peak=0,payload_preflights=0)
         rows.append(row);local.row=row
         service=e.reader.check_service
         before=dict(service.stats);tick=time.perf_counter()
@@ -59,6 +79,8 @@ def observe_guards(rows, between=None):
             local.row=None
     with patch.object(runtime.ContextExecution,'accepting',accept), \
             patch.object(DisclosureRepository,'_read_once',read), \
+            patch.object(DisclosureRepository,'__init__',initialize), \
+            patch.object(OwnerReadConnection,'execute',executing), \
             patch.object(DisclosureRepository,'_read_owner_inputs',preimage):
         yield
 
@@ -201,6 +223,19 @@ class ContextReplyScopeTests(unittest.IsolatedAsyncioTestCase):
         r,rows=await self.pair(between=commit)
         self.assert_denied_paid(r)
         self.assertNotIn('allowed',rows[-1])
+
+    async def test_rollback_to_earlier_savepoint_refuses_before_cached_read(self):
+        original=DisclosureService.reply_reads
+        @contextmanager
+        def earlier(service):
+            service.e.connection.execute('SAVEPOINT before_history_scope')
+            with original(service): yield
+        def rollback(e): e.connection.execute('ROLLBACK TO before_history_scope')
+        with patch.object(DisclosureService,'reply_reads',earlier):
+            r,rows=await self.pair(between=rollback)
+        self.assert_denied_paid(r)
+        self.assertNotIn('allowed',rows[-1])
+        self.assertEqual(rows[-1]['preimages'],0)
 
     async def test_changed_material_is_not_authorized_by_cached_history(self):
         def change(e): e.material['messages'][0]['content']='not the accepted exact wire'
