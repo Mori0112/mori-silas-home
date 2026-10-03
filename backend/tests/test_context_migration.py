@@ -34,7 +34,7 @@ class ContextMigrationTests(unittest.IsolatedAsyncioTestCase):
         fixture.RecallRuntimeTests.setUp(self)
 
     def history(self):
-        return {r[0]: [tuple(v) for v in self.c.execute('SELECT * FROM "'+r[0]+'" ORDER BY 1,2')]
+        return {r[0]: sorted((tuple(v) for v in self.c.execute('SELECT * FROM "'+r[0]+'"')),key=repr)
                 for r in self.c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
 
     async def test_nonempty_recall_pair_upgrade_rollback_and_constraints(self):
@@ -59,7 +59,7 @@ class ContextMigrationTests(unittest.IsolatedAsyncioTestCase):
                          tuple(m.version for m in migrator.load_migrations() if m.version>18))
         now = self.history()
         for table, rows in old.items():
-            self.assertEqual(now[table][:len(rows)] if table == 'schema_migrations' else now[table], rows, table)
+            self.assertEqual([r for r in now[table] if r[0]<=18] if table == 'schema_migrations' else now[table], rows, table)
         self.assertEqual(list(self.c.execute('PRAGMA foreign_key_check')), [])
         self.assertEqual(MemoryRepository(self.c).audit_recovery_state(), (1,1,0,0,0,1))
         self.assertEqual(RecallRepository(self.c).audit_recovery_state(), (1,2))
