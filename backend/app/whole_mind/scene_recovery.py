@@ -110,7 +110,8 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
         for row in connection.execute('SELECT phase,attempt FROM mind_context_calls WHERE scene_id=? ORDER BY phase,attempt',
                                       (state['id'],)):
             require(row['phase'] in ('g0','g1'),'Context recovery profile not installed')
-            call=context.call(state['id'],*tuple(row)); calls.append(call['reservation'])
+            from .context_history import audit_call
+            call=audit_call(connection,state['id'],*tuple(row)); calls.append(call['reservation'])
             if row['phase']=='g1':
                 from .context_search import historical_input_refs
                 from .identity import SubjectId
@@ -119,6 +120,10 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
                             'present' if calls else 'verified_absent',tuple(calls)))
         observations.append(EffectReadback('context_use','context-use-v1',state['id'],True,
                             'present' if uses else 'verified_absent',(uses['scene'],) if uses else ()))
+        from .recent_audit import RecentAudit
+        covered=RecentAudit(connection).audit_scene(state['id'])
+        observations.append(EffectReadback('recent_disclosure','recent-owner-coverage-v2',state['id'],True,
+                            'present' if covered else 'verified_absent',covered))
     if state['capability'] in ('controlled-recall-v1','controlled-context-v1'):
         from .recall_repository import RecallRepository
         owner=RecallRepository(connection)

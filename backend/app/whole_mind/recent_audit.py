@@ -19,6 +19,24 @@ class RecentAudit:
     def __init__(self, connection): self.c=self.connection=connection
 
     @evidence_read_snapshot
+    def audit_scene(self,scene):
+        """Local mandatory completed-use readback; does not audit the whole DB."""
+        from .context_repository import ContextRepository
+        from .identity import SubjectId
+        owner=ContextRepository(self.c);use=owner.use(scene)
+        if use is None:return ()
+        profile=owner.profile(scene,*use['phases'][0])
+        if profile is None:return () # retained old protocol, not a new grant
+        repo=DisclosureRepository(self.c)
+        _,batch=repo.completion(use['turn'])
+        with repo.input_reads():
+            for message in batch:
+                row=self.c.execute('SELECT * FROM mind_recent_owner_coverage WHERE target=?',(message['id'],)).fetchone()
+                require(row is not None and tuple(row)==repo._checked_values(message['id'],use['subject'])+
+                        ('recent-owner-coverage-v2',),'Missing/changed completed disclosure acceptance')
+        return tuple(r['id'] for r in batch)
+
+    @evidence_read_snapshot
     def audit_recovery_state(self):
         c=self.c; subject=SubjectIdentityRepository(c).resolve_silas().id.to_database()
         repo=DisclosureRepository(c)

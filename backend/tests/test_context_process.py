@@ -66,7 +66,9 @@ class ContextProcessTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(c.execute('SELECT data_json FROM mind_recall_requests WHERE scene_id=?',(identity.encode(),)).fetchone()[0],query)
                     chain=BudgetRepository(c).read(saved['chain'])
                     self.assertEqual(chain['initial_cap'],[4,100000,10000])
-                    if stage=='unknown': self.assertGreaterEqual(chain['held'][0],1)
+                    if stage=='unknown':
+                        pools=[BudgetRepository(c).read(p) for p in chain['pools']]
+                        self.assertTrue(all(p['held'][0]>=1 for p in pools))
                     BudgetRepository(c).audit_recovery_state()
                     ContextCheckAudit(c).audit_recovery_state()
                     RecentAudit(c).audit_recovery_state()
