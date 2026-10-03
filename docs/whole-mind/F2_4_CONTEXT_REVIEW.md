@@ -1,6 +1,6 @@
 # F2-4 Current Context — implementation / review record
 
-> 当前：2026-10-03剩余B1/B2续工已完成范围内接线和定向补证，但冻结完整回归再次出现近期披露接受前失权，按授权§2.4停止。982 run /34 failure /12 error /1 skipped @5d78a2b。B1/B2 PARTIAL / NOT APPROVED；production BLOCKED。详见末节；以下旧时点保留历史，不冒充当前全绿。
+> 当前：2026-10-03按失败复核§5完成限定诊断/前置补验；唯一一次原96+重启2通过，但原第46轮首因仍UNKNOWN。原982 run /34 failure /12 error /1 skipped @5d78a2b不改写。B1/B2 PARTIAL / NOT APPROVED；production BLOCKED。详见末节；不自动恢复B2/全量权限。
 
 ## 2026-10-02 C1 candidate checkpoint — FAILED / NOT APPROVED
 
@@ -1529,3 +1529,110 @@ lease/heartbeat/限额；未启用C1；没有在全量后修改runtime/SQL/tests
 整包预审两项Medium限定修补关闭是全量前的结果；本次新实际阻点覆盖任何
 “无剩余问题”的过宽解释。保持 B1/B2 PARTIAL / NOT APPROVED / 待外部复核；
 production durable Active BLOCKED；Stage2D INCOMPLETE；D-1C Move-in Gate。
+
+## 2026-10-03 §5 limited failure triage — checkpoint, NOT APPROVED
+
+本节取代上节“夹具修正未应用”的当前时态，不改写上节对应9ea4a7e时的事实。
+本轮起点9ea4a7e8514a5407f691a6afc5aa9025225dc2d8，原工位/分支不变，
+main/base仍676665600934ac2119db036c808d5a51ae338dfc。仅执行
+《F2-4_完整回归失败复核与限定排障_2026-10-03》§5，未继续功能/B2。
+
+### 运行差异与不变边界
+
+唯一运行文件 scene_runtime.py：_Heartbeat续期循环的异常分支先保留原lost，
+再尽力记录首异常的固定阶段、异常类、安全原因、SQLite code/name、Scene/
+Attempt/fence及单调时刻。实例默认保存；warning与实际recent_v3_worker输出
+可用，不依赖父进程猴补丁。失败处理不查DB，不输出聊天/SQL参数/wire/locals/
+任意异常消息；日志失败不恢复权利。原return/finally-close不变。
+阶段区分clock、connect_configure、begin_immediate、pending、renew、
+home_extend、commit。初始线程时钟设置及finally关闭本身仍按原边界执行，
+本补丁不宣称捕获所有进程/解释器级失败。
+
+最后运行修补302b45cb64d2e0e4cd2618e137dd0d6aba424802；之后仅测试/文档。
+lease60000ms、heartbeat5000ms、连接timeout0.25s以及预算/图/缓存上限不变。
+0001–0028、F0、C1运行/冷测试、原test_recent_continuity.py均与本轮起点逐字节相同。
+没有改生产连接策略、依赖、前端或公开协议，没有新增迁移。
+
+### 精确补验，不相加为全量
+
+|被测提交 / 原始日志|实际结果|
+|---|---|
+|302b45cb / heartbeat-mechanisms-first.log|7/7，38.029s；含原实际5秒正例。内部另有一个真实子进程，不另加总|
+|cf717ef3 / actual-worker-diagnostic.log|1/1，7.816s；真实recent worker机制负例，child原完成断言失败/exit1为预期|
+|0d901f67 / fixtures-targeted-first.log|35 run /34 pass /1 ERROR，41.334s；原34个前置失败均已走完原断言，新0019用例最后checksum处变量遮蔽错误|
+|4ee76d76 / pinned-0019-fixture-fixed.log|仅修测试变量后1/1，2.586s；不是重跑35项|
+|4ee76d76 / recent-96-restart-once.log|仅此一次原96+实际进程重启2，1/1，198.646s，clean起止|
+
+机制见证包括：同步真实SQLITE_BUSY、pending失配、错误fence/suspended、
+观察抛错仍失权、首条不可覆盖与无正文泄漏，以及实际child默认安装。
+recent worker机制child PID26852在begin_immediate记录OperationalError/
+SQLITE_BUSY(5)；controlled1/settled1/HomeSilas0，失败turn也0。
+这是有意持锁的机制负例，不是原第46轮复现；未改原96的输入/断言/判绿条件。
+
+唯一96运行：UTC15:00:42.7461223Z–15:04:03.3432417Z；
+PID32552完成96，PID7704同库续接2；98次completed、98次精确后缀一致，
+最终HomeSilas98/settled98、legacy0。所有heartbeat_first为null；
+单轮最大2.2437秒，因此这轮不宣称实际触发了每轮5秒续期。
+5秒活性另由原正例证明。原第46轮底层原因仍 **UNKNOWN / 此次未复现**；
+不能因这次通过宣称已修锁竞争，不能从较快耗时归因性能修复。
+
+### 测试前置、0019真实前像
+
+21份既有测试只按逐项分诊调整精确0028/v13终点/集合、通用next0029/0030、
+按实际列数的完整行排序、合法profile_json旧行NULL。原0016/17/18/20
+故障注入、旧版本/坏版本/FK/不可变/回滚等拒绝断言保留。
+补验34项包括真实本地age、SCN-R1 REPLACE保护及旧Memory/Formation/Recall迁移，
+不是整组恢复或所有测试通过。
+
+0019不再用当前七列writer给六列schema造数据：从固定
+c128f232e76a24e456fe6643245aff3a76df9673导出backend到一次性临时目录，
+由同一解释器的独立子进程使用旧Context/Home owners真实接受两轮；
+日志记录实际旧writer路径、schema19、adapter2/legacy0。
+当前migrator执行20–28；真实0020注入失败后schema/所有原表/登记完整回滚，
+成功后旧列/JSON/digest逐值保留，新增profile=NULL，FK通过，
+ContextCheckAudit=(2,2,0,0,0)，UPDATE/DELETE/REPLACE拒绝，重复升级为空，
+LF/登记checksum及不匹配负例通过。未加生产writer降级。
+0d901f67末尾变量sql被immutable循环覆写的测试ERROR原样保留；
+4ee76d76只改循环变量，单项才完整通过。
+不据这项旧历史兼容证明冻结C1冷路径成功。
+
+### 导入预检与pinned-v10，仅声明实际做过的事
+
+既有Python3.12.14/SQLite3.53.1/FastAPI0.139.2，同解释器、PYTHONPATH、
+scoped_runner初始化及unittest discovery，不运行suite。
+import-preflight-original.log保留九模块失败和观察脚本重复error关键字错误；
+只修观察脚本后，两种执行上下文分别完整记录：
+
+- original-context-complete @4ee76d76：包目录os.listdir拒绝，PermissionError/
+  errno13/winerror5；cryptography/b2sdk被识别为无__file__的namespace，
+  9个loader errors。不是已证明缺安装，也未诊断到具体Windows ACL配置。
+- supported-context @0d901f67：同路径现有普通支持上下文能够读取真实__init__，
+  实际SourceFileLoader和精确子模块__file__/spec/path均记录；
+  discovery1156、loader errors0。只是加载，**不是1156测试通过**。
+
+无安装/换包/修ACL/私改认证。支持wrapper沿既有非提升运行方式，仅进程内设
+精确工位safe.directory以通过只读Git身份检查，不改global Git配置。
+先前未提升Git检查曾在运行前因dubious ownership拒绝，没有测试/日志被覆盖。
+九个offsite业务模块仍 **NOT RUN**，未启动176项或外部B2操作。
+
+pinned-v10现有工位f2-2-memory-formation：
+HEAD ebca514149a7b65691b1c597d5bfa5b9155b4d31，
+tree d4db79f49a406fb7646cf5273b9a4d4095efc6e0，clean；固定contracts为v10、
+迁移最大0017。仅wrapper显式HOME_RECALL_V10_CHECKOUT指向此处。
+**本轮未运行该恢复测试**，不是以v11/v12替代；原SKIP仍保留。
+
+### 交回与仍未关闭
+
+检查点的46项索引逐条保留旧错误并附本次范围：34项前置已修/原断言补验；
+0019修前像后单项通过；9项仅导入预检、业务未跑；C1冷例冻结未跑；
+近期96此次通过但旧因UNKNOWN。另列v10原SKIP与本轮新测试/观察脚本错误。
+不拼为982全绿，也不制造一个“新全量成绩”。
+
+原982 run/34 failure/12 error/1 skipped、首轮spawn中止、旧39/46失败均保留。
+没有新证据授权调心跳、等待、lease或限额；不提出凭时长增加容错。
+当前最小下一步是外部复核这些前置补证与已安装诊断，再另行裁定未知活性风险、
+C1冷例正式归属及未运行的offsite/v10范围；本轮不执行这些下一步。
+
+最终仍 B1/B2 PARTIAL / NOT APPROVED / 待外部复核；
+production durable Active BLOCKED；Stage2D INCOMPLETE；D-1C Move-in Gate。
+未重复全量、146/48、未扩展B2，未push/PR/merge。
