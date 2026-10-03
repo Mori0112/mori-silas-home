@@ -133,12 +133,19 @@ class DisclosureRepository:
     def _owner_inputs(self, target, subject):
         return self._read_once(('producer',target,subject),lambda:self._read_owner_inputs(target,subject))
 
+    def completion(self, turn):
+        return self._read_once(('completion',turn),lambda:read_completion(self.c,turn))
+
+    def message(self, identity):
+        return self._read_once(('message',identity),lambda:self.c.execute(
+            'SELECT * FROM messages WHERE id=?',(identity,)).fetchone())
+
     def _read_owner_inputs(self, target, subject):
         require(self.c.in_transaction, 'Coverage needs accepting transaction')
         require(SubjectIdentityRepository(self.c).resolve_silas().id.to_database()==subject,'Foreign coverage Subject')
-        target_row=self.c.execute('SELECT * FROM messages WHERE id=?',(target,)).fetchone()
+        target_row=self.message(target)
         require(target_row is not None and target_row['role']=='silas','Missing accepted target')
-        acceptance,batch=read_completion(self.c,target_row['turn_id'])
+        acceptance,batch=self.completion(target_row['turn_id'])
         require(target in {r['id'] for r in batch},'Target outside acceptance')
         expected = self.c.execute('SELECT * FROM mind_recent_expected_edges WHERE target=? ORDER BY ordinal LIMIT 33',
                                   (target,)).fetchall()
@@ -155,7 +162,7 @@ class DisclosureRepository:
             from .reply_source import _producer
             turn = self.c.execute('SELECT turn_id FROM messages WHERE id=?', (target,)).fetchone()
             require(turn is not None, 'Missing legacy reply')
-            acceptance, _ = read_completion(self.c, turn[0])
+            acceptance, _ = self.completion(turn[0])
             producer = _producer(self.c, SubjectId.from_database(subject), acceptance)
             require(producer['status'] == 'complete', 'Unknown producing input')
             inputs = json.loads(producer['manifest'])['inputs']
@@ -168,7 +175,7 @@ class DisclosureRepository:
         expected,inputs,use=self._owner_inputs(target,subject)
         for ordinal,(r, ref) in enumerate(zip(expected, inputs)):
             require(r['ordinal']==ordinal and json.loads(r['reference_json']) == ref, 'Changed actual input')
-            source = self.c.execute('SELECT * FROM messages WHERE id=?', (r['source'],)).fetchone()
+            source = self.message(r['source'])
             require(source is not None, 'Missing influencing source')
             if use is not None:
                 require(ref['id']==r['source'] and ref['role']==source['role'] and ref['session']==source['session_id']
@@ -180,7 +187,7 @@ class DisclosureRepository:
                 pe,pi,pu=self._owner_inputs(r['source'],subject)
                 require(tuple(parent)[:5]==(r['source'],subject,pe[0]['scene_id'],pe[0]['call_digest'],len(pi)),
                         'Parent acceptance binding changed')
-                accepted,_=read_completion(self.c,source['turn_id'])
+                accepted,_=self.completion(source['turn_id'])
                 require(ref['acceptance']==home_digest(accepted),'Changed pinned reply acceptance')
                 require(ref['producer']==(dict(scene=pe[0]['scene_id'],digest=digest(pu)) if pu else None),
                         'Changed pinned producer')
@@ -377,15 +384,21 @@ class DisclosureService:
                 return
         raise ValueError('Disclosure maintenance pending; no read grant')
 
-    def header(self, row):
+    def header(self, row, *, synchronized=None):
         self.reader.authority()
         require(row is not None, 'Missing recent header')
         c = self.e.connection
         now = self.e.composition.clock()
         require(self.last_time is None or now >= self.last_time, 'Disclosure clock rollback')
         self.last_time = now
-        require(not self.sync(), 'Disclosure synchronization pending')
-        require(not c.execute('SELECT 1 FROM mind_recent_owner_pending LIMIT 1').fetchone(), 'Incomplete input coverage')
+        # Internal scope owned by _validate, never a persisted permit. Any local
+        # owner write invalidates it; external writes cannot enter this IMMEDIATE
+        # accepting transaction. Time/Scene/disclosure are still checked below.
+        if synchronized is None or synchronized[0] != c.total_changes:
+            require(not self.sync(), 'Disclosure synchronization pending')
+            require(not c.execute('SELECT 1 FROM mind_recent_owner_pending LIMIT 1').fetchone(), 'Incomplete input coverage')
+            if synchronized is not None:
+                synchronized[0]=c.total_changes
         # No cached grant: current interval and current closure at every supply.
         subject=self.e.access.subject.to_database()
         message = c.execute('SELECT rowid FROM messages WHERE id=?', (row['id'],)).fetchone()
@@ -415,6 +428,7 @@ class DisclosureService:
         require(c.in_transaction and 1 <= len(refs) <= 32, 'Bounded final disclosure transaction required')
         self.attest()
         values = []
+        synchronized=[None]
         for ref in refs:
             row = c.execute('SELECT id,version,role,status,deleted_at_ms,recalled_at_ms,session_id,turn_id '
                             'FROM messages WHERE id=?', (ref['id'],)).fetchone()
@@ -422,10 +436,10 @@ class DisclosureService:
                     and row['session_id'] == ref['session'] and row['turn_id'] == ref['turn']
                     and row['status'] == 'sent' and row['deleted_at_ms'] is None and row['recalled_at_ms'] is None,
                     'Recent source identity/lifecycle changed')
-            self.header(row)
+            self.header(row,synchronized=synchronized)
             if row['role'] == 'silas':
                 self.stats['direct_edges'] += repo.cover(row['id'], self.e.access.subject.to_database())
-                accepted, _ = read_completion(c, row['turn_id'])
+                accepted, _ = repo.completion(row['turn_id'])
                 require(home_digest(accepted) == ref['acceptance'], 'Changed reply acceptance')
             else:
                 evidence = RawEvidenceRepository(c).get_by_source(self.e.access.subject,
