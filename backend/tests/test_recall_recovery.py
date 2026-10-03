@@ -57,7 +57,7 @@ class RecallRecoveryTests(unittest.IsolatedAsyncioTestCase):
         initialize_database(target)
         self.assertIsNotNone(read_restore_boundary(target))
         with closing(connect_existing_database(target)) as c:
-            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],18)
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0], 28)
             for t,rows in history.items():self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+t)],rows)
             self.assertEqual(RecallRepository(c).audit_recovery_state(),(0,0))
         _,current=create_clean_test_checkout(root)

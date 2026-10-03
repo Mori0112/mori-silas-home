@@ -1,13 +1,17 @@
 """C1 nonempty forward migration, strict readback and real local age restore."""
 import hashlib
 import json
+import os
 from contextlib import closing
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
+import zipfile
 from unittest.mock import patch
 
 from app.db import migrator
@@ -71,28 +75,34 @@ class ContextCandidateMigrationTests(unittest.IsolatedAsyncioTestCase):
     send=fixture.ContextEarlyTests.send
 
     def setUp(self):
-        self.old=tempfile.TemporaryDirectory();self.addCleanup(self.old.cleanup)
-        for source in migrator.MIGRATIONS_DIR.glob('*.sql'):
-            if int(source.name[:4])<=19:shutil.copy2(source,Path(self.old.name)/source.name)
-        load=migrator.load_migrations
-        self.pin=patch.object(migrator,'load_migrations',side_effect=lambda directory=migrator.MIGRATIONS_DIR:
-            load(self.old.name if directory==migrator.MIGRATIONS_DIR else directory))
-        self.pin.start(); self.addCleanup(self.pin.stop)
         fixture.ContextEarlyTests.setUp(self)
 
     async def test_nonempty_0019_rollback_upgrade_repeat_lf_and_checksum(self):
-        app=self.app()
-        # Only the migration preimage uses the unchanged c128 recursive reader.
-        # No proof is fabricated to seed the old schema; Home/Context owners run.
-        with patch.object(RecentReader,'prepare',lambda *args:None),patch.object(RecentReader,'validate',RecentReader.validate_recursive):
-            async with app.router.lifespan_context(app):
-                for _ in range(2):
-                    _,result=await self.send(app,self.body('旧0019真实接受'))
-                    self.assertEqual(result['data']['turn']['status'],'completed')
+        pinned='c128f232e76a24e456fe6643245aff3a76df9673'
+        root=Path(__file__).resolve().parents[2];temporary=Path(self.tmp.name)
+        archive=temporary/'pinned-0019.zip'
+        subprocess.run(['git','archive','--format=zip','--output='+str(archive),pinned,'backend'],
+                       cwd=root,check=True,capture_output=True)
+        old=temporary/'pinned-0019'
+        with zipfile.ZipFile(archive) as z:
+            self.assertTrue(all(n.startswith('backend/') and '..' not in Path(n).parts for n in z.namelist()))
+            z.extractall(old)
+        self.c.close();self.path=temporary/'old-0019.sqlite3'
+        paths=[str(old/'backend'),str(old/'backend'/'tests')]
+        paths += [p for p in os.environ.get('PYTHONPATH','').split(os.pathsep)
+                  if p and not str(Path(p).resolve()).startswith(str(root))]
+        child=subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('context_0019_worker.py')),str(self.path)],
+            cwd=old/'backend',env={**os.environ,'PYTHONPATH':os.pathsep.join(paths),'PYTHONIOENCODING':'utf-8'},
+            capture_output=True,text=True,encoding='utf-8',timeout=45)
+        print('PINNED_0019_RUNTIME='+pinned+'\n'+child.stdout+child.stderr,flush=True)
+        self.assertEqual(child.returncode,0)
+        self.assertNotIn('Traceback',child.stderr)
+        self.c=connect_existing_database(self.path);self.addCleanup(self.c.close)
+        self.assertEqual(self.c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],19)
+        self.assertEqual(self.c.execute('SELECT count(*) FROM mind_context_calls').fetchone()[0],2)
         tables=[r[0] for r in self.c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
         before={t:[tuple(r) for r in self.c.execute('SELECT * FROM '+t+' ORDER BY 1,2')] for t in tables}
         schema=[tuple(r) for r in self.c.execute('SELECT * FROM sqlite_master ORDER BY name')]
-        self.pin.stop()
         broken=Path(self.tmp.name)/'broken';shutil.copytree(migrator.MIGRATIONS_DIR,broken)
         sql=broken/'0020_context_checks.sql';raw=sql.read_bytes()
         self.assertNotIn(b'\r',raw)
@@ -100,11 +110,21 @@ class ContextCandidateMigrationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(migrator.MigrationError):migrator.upgrade_database(self.path,migrations_dir=broken)
         self.assertEqual([tuple(r) for r in self.c.execute('SELECT * FROM sqlite_master ORDER BY name')],schema)
         for t,rows in before.items():self.assertEqual([tuple(r) for r in self.c.execute('SELECT * FROM '+t+' ORDER BY 1,2')],rows,t)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(20,))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,tuple(range(20,29)))
         for t,rows in before.items():
-            if t!='schema_migrations':self.assertEqual([tuple(r) for r in self.c.execute('SELECT * FROM '+t+' ORDER BY 1,2')],rows,t)
+            if t=='schema_migrations':continue
+            current=[tuple(r) for r in self.c.execute('SELECT * FROM '+t+' ORDER BY 1,2')]
+            if t=='mind_context_calls':
+                # 0027 appends a nullable legacy profile; every old byte survives.
+                self.assertTrue(all(row[-1] is None for row in current))
+                current=[row[:-1] for row in current]
+            self.assertEqual(current,rows,t)
         self.assertEqual(ContextCheckAudit(self.c).audit_recovery_state(),(2,2,0,0,0))
         self.assertEqual(list(self.c.execute('PRAGMA foreign_key_check')),[])
+        for table in ('mind_context_calls','mind_context_uses'):
+            for sql in ('UPDATE '+table+' SET data_json=data_json', 'DELETE FROM '+table,
+                        'INSERT OR REPLACE INTO '+table+' SELECT * FROM '+table):
+                with self.assertRaises(sqlite3.IntegrityError):self.c.execute(sql)
         self.assertEqual(migrator.upgrade_database(self.path).applied_versions,())
         self.assertEqual(self.c.execute('SELECT checksum FROM schema_migrations WHERE version=20').fetchone()[0],hashlib.sha256(raw).hexdigest())
         sql.write_bytes(raw+b'\n-- different checksum\n')

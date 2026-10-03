@@ -398,7 +398,7 @@ class DependencyIntegrityTests(unittest.TestCase):
             shutil.copyfile(migration, directory / migration.name)
         path = Path(self.tmp.name) / "old.sqlite3"
         self.assertEqual(initialize_database(path, migrations_dir=directory).current_version, 9)
-        self.assertEqual(upgrade_database(path).applied_versions, (10, 11, 12, 13, 14, 15, 16, 17, 18))
+        self.assertEqual(upgrade_database(path).applied_versions, tuple(range(10, 29)))
         self.assertEqual(upgrade_database(path).applied_versions, ())
         c = connect_database(path)
         try:

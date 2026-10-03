@@ -82,8 +82,8 @@ class EvidenceAdmissionMigrationTests(unittest.TestCase):
 
         result = upgrade_database(self.database_path)
 
-        self.assertEqual(result.applied_versions, (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18))
-        self.assertEqual(result.current_version, 18)
+        self.assertEqual(result.applied_versions, tuple(range(6, 29)))
+        self.assertEqual(result.current_version, 28)
         connection = connect_database(self.database_path)
         self.addCleanup(connection.close)
         tables = {

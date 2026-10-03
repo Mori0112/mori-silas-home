@@ -51,7 +51,9 @@ class FormationMigrationTests(unittest.IsolatedAsyncioTestCase):
     def history(self):
         tables = [r[0] for r in self.c.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-        return {t: [tuple(r) for r in self.c.execute('SELECT * FROM "' + t + '" ORDER BY 1,2')]
+        orders = {t: ','.join(str(i + 1) for i, _ in enumerate(
+            self.c.execute('PRAGMA table_info("' + t + '")'))) for t in tables}
+        return {t: [tuple(r) for r in self.c.execute('SELECT * FROM "' + t + '" ORDER BY ' + orders[t])]
                 for t in tables}
 
     def schema(self):
@@ -127,7 +129,7 @@ class FormationMigrationTests(unittest.IsolatedAsyncioTestCase):
             self.audit()
             print('G3_FAILURE_FULL_ROLLBACK_CONFIRMED: all old rows/schema/registration and owner readback retained', flush=True)
             raise
-        self.assertEqual(result.applied_versions, (17,18))
+        self.assertEqual(result.applied_versions, tuple(range(17, 29)))
         for name, rows in before.items():
             if name != 'schema_migrations':
                 self.assertEqual(self.history()[name], rows, name)
@@ -216,7 +218,7 @@ class FormationMigrationTests(unittest.IsolatedAsyncioTestCase):
     def test_fresh_repeat_checksum_and_checkout_lf(self):
         self.pinned.stop()
         target = Path(self.tmp.name) / 'fresh.sqlite3'
-        self.assertEqual(migrator.initialize_database(target).current_version, 18)
+        self.assertEqual(migrator.initialize_database(target).current_version, 28)
         self.assertEqual(migrator.upgrade_database(target).applied_versions, ())
         source = migrator.MIGRATIONS_DIR / '0017_memory_formation.sql'
         raw = source.read_bytes()
