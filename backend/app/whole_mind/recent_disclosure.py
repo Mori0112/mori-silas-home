@@ -137,8 +137,10 @@ class DisclosureRepository:
         return self._read_once(('completion',turn),lambda:read_completion(self.c,turn))
 
     def message(self, identity):
-        return self._read_once(('message',identity),lambda:self.c.execute(
-            'SELECT * FROM messages WHERE id=?',(identity,)).fetchone())
+        # Keep the finite memo for decoded multi-owner preimages. Filling it
+        # with cheap message rows evicts the expensive producers/evidence and
+        # increases repeated body reads; do not solve that by raising its bound.
+        return self.c.execute('SELECT * FROM messages WHERE id=?',(identity,)).fetchone()
 
     def _read_owner_inputs(self, target, subject):
         require(self.c.in_transaction, 'Coverage needs accepting transaction')
