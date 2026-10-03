@@ -8,8 +8,8 @@ from typing import Mapping, Sequence
 
 
 RECOVERY_ENVELOPE_CONTRACT_VERSION = "mori-silas-home-recovery-envelope-v1"
-PRIVATE_MANIFEST_CONTRACT_VERSION = "mori-silas-home-private-recovery-manifest-v12"
-RECOVERY_SET_CONTRACT_VERSION = "mori-silas-home-authoritative-recovery-set-v12"
+PRIVATE_MANIFEST_CONTRACT_VERSION = "mori-silas-home-private-recovery-manifest-v13"
+RECOVERY_SET_CONTRACT_VERSION = "mori-silas-home-authoritative-recovery-set-v13"
 RECOVERY_RECEIPT_CONTRACT_VERSION = "mori-silas-home-recovery-receipt-v1"
 RECOVERY_TOOL_LOCK_CONTRACT_VERSION = "mori-silas-home-recovery-tools-lock-v1"
 RECOVERY_TOOL_VERIFICATION_CONTRACT_VERSION = "mori-silas-home-age-tool-verification-v1"
@@ -91,6 +91,15 @@ RECOVERY_CLASS_NAMES = (
     "whole_mind_context_checks",
     "whole_mind_context_check_edges",
     "whole_mind_context_rechecks",
+    "home_recent_changes",
+    "whole_mind_recent_coverage",
+    "whole_mind_recent_edges",
+    "whole_mind_recent_pending_coverage",
+    "whole_mind_recent_owner_coverage",
+    "whole_mind_recent_restrictions",
+    "whole_mind_recent_walk",
+    "whole_mind_recent_closed",
+    "whole_mind_recent_basis_changes",
 )
 
 

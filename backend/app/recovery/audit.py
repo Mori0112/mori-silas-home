@@ -91,6 +91,8 @@ def audit_database(
             recall_results=RecallRepository(connection).audit_recovery_state()
             from ..whole_mind.context_check_audit import ContextCheckAudit
             context_results=ContextCheckAudit(connection).audit_recovery_state()
+            from ..whole_mind.recent_audit import RecentAudit
+            recent_results=RecentAudit(connection).audit_recovery_state()
             epochs, obligations = EvidenceAdmissionRepository(
                 connection
             ).audit_recovery_state()
@@ -160,6 +162,7 @@ def audit_database(
         "whole_mind_context_checks": context_results[2],
         "whole_mind_context_check_edges": context_results[3],
         "whole_mind_context_rechecks": context_results[4],
+        **recent_results,
     }
     if tuple(counts) != RECOVERY_CLASS_NAMES:
         raise AssertionError("Recovery-set count order drifted from its contract.")

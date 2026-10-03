@@ -76,7 +76,17 @@ class ContextCheckAudit:
         for desc,index in v['frontier']:
             require(type(index) is int and 0<=index<=32 and digest(desc) not in seen,'Cyclic C1 frontier')
             seen.add(digest(desc)); load_call(self.connection,subject,desc)
-        if v['status']=='done': require(v['root']==len(v['roots']) and not v['frontier'],'Incomplete C1 done cursor')
+        if v['status']=='done':
+            require(v['root']==len(v['roots']) and not v['frontier'],'Incomplete C1 done cursor')
+            for desc in v['roots']:
+                proofs=self.connection.execute('SELECT * FROM mind_context_checks WHERE scope=? AND node=?',
+                    (digest(v['barrier']),digest(desc)))
+                found=False
+                for proof in proofs:
+                    checked=self.check(proof,subject)
+                    require(checked['producer']==desc,'Changed completed C1 root')
+                    found=True
+                require(found,'Completed C1 job has no exact historical root proof')
         return v
 
     @evidence_read_snapshot
