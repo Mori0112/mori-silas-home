@@ -121,7 +121,8 @@ class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
         file=bad/'0022_recent_owner_coverage.sql';file.write_bytes(file.read_bytes()+b'\nSELECT deliberate_failure;\n')
         with self.assertRaises(migrator.MigrationError):migrator.upgrade_database(self.path,migrations_dir=bad)
         self.assertEqual(snapshot(),before)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(22,23))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,
+                         tuple(m.version for m in migrator.load_migrations() if m.version>21))
         after=snapshot()
         for name,rows in before.items():
             self.assertEqual([r for r in after[name] if r[0]<=21] if name=='schema_migrations' else after[name],rows,name)

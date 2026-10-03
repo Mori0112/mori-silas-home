@@ -237,7 +237,7 @@ class RecentReader:
     def capture(self, fits):
         if getattr(self.e.composition.context,'recent_disclosure',False) is not True:
             return self._capture(fits)
-        # One bounded <=128-header / <=32-input capture transaction. No model
+        # One bounded header/complete-unit capture; <=32 selected inputs. No model
         # or network work. Current authority/time is still checked per source;
         # only unchanged synchronization enumeration is shared within the lock.
         error=None
