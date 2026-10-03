@@ -63,7 +63,10 @@ class ContextModeTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual({p:BudgetRepository(self.c).read(p) for p in pending['pools']},pools)
                 self.assertIsNone(adapter.failure)
                 self.assertEqual(adapter.calls,2)
-                self.assertEqual(result['data']['turn']['status'],'failed',result)
+                # Disabled worker may not advance the Scene/Home delegated
+                # failure state either; preserved pending is recovery-required.
+                self.assertEqual(result['data']['turn']['status'],'failed' if scene_only else 'pending',result)
+                self.assertTrue(result['data']['recovery_required'])
                 self.assertFalse(result['data']['silas_messages'])
                 self.assertEqual(self.c.execute('SELECT count(*) FROM mind_context_uses').fetchone()[0],0)
                 self.assertEqual(self.provider.calls,0)
