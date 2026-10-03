@@ -1111,3 +1111,110 @@ application/tree checks. No databases, secrets, dependency trees or private
 history. **B1/B2 PARTIAL / NOT APPROVED; cost/liveness gate FAILED.**
 production durable Active BLOCKED; Stage2D INCOMPLETE; D-1C deferred to Move-in
 Gate. Stop for external review of the concrete blocker, not another feature.
+
+## 2026-10-03: final-reply same-transaction limited checkpoint
+
+Authority: `F2-4_成本活性诊断复核与同事务限定修补_2026-10-03.md`,
+SHA256 `70b61fc100256fc752400b95dd14fb22eaf66426bbd002bab5e837f5d0da270d`.
+Start `b8916301fea4777cf5ce9f96355df23d9b3d0870`; base remains
+`676665600934ac2119db036c808d5a51ae338dfc`. This does not authorize full B2.
+
+Only runtime files changed: context_runtime.py and recent_disclosure.py.
+The two final reply guards share one bounded decoded-owner-preimage repository
+and cumulative byte/VM meter in the same final transaction. No allowed/current
+header/time/Scene/permission result is shared. Private savepoint lifetime rejects
+commit/rollback followed by a new transaction before reuse. Any same-connection
+write retains the original total_changes invalidation, 128-entry eviction and
+first-INSERT fresh owner verification. Exit/exception clears the scope. Every
+actual current read retains allocation preflight and metering. A second Home
+guard's ordinary refusal commits necessary restrictions before the outer error;
+it accepts no reply/use and does not refund settled consumption. SQLite errors
+still roll back. No SQL, migration, contract, limit, grant, heartbeat/lease,
+production setting or C1 fallback changed.
+
+Versioned evidence (not summed; no full backend run):
+
+| SHA / log | Actual scope and result |
+|---|---|
+| `77b917873db501732830e8dcbafd76e28d3f5e79` / a-first.log | 11/11: actual two-guard positive, no-share control, write/time/permission/pending/fence denial, rollback and exception cleanup, existing128 bound. |
+| `0fc467f7739841436c4b57e4bb3e63a943d8747f` / b.log | 1/1,5.278s: original5000ms heartbeat/60000ms lease, actual renewal committed; same Scene/fence finishes and Budget settles. |
+| Same / a-owner-g1-regression.log | 18 run /10 pass /8 loader ERROR due wrong class name in command. Includes existing profile/history/small G1 positive. This is not18/18. |
+| Same / a-owner-exact-names.log | The8 previously unexecuted coverage cases,8/8. Missing/exception verifier, partial writes, quarantine, weak/filtered/corrupt preimages and legal parent-child controls. |
+| `f95bb2ee2f67bcbd8f90c1cb99a3e6342e5a7760` / a-strengthened.log | 5/5 changed/new narrow tests: second guard itself invalidates after write; meter deltas sum exactly; commit/new transaction, changed assembled material and lowered test-only remaining allowance refuse. |
+| Same / c.log | Original `test_same_window_unrelated_processed_history` once, unchanged146-round path/assertions:1/1,247.429s. No repeat. |
+
+Runtime has not changed after77b91787. 0fc467f/f95bb2ee only add/strengthen
+tests; final evidence closure afterf95bb2ee is this document only. The earlier
+17run/16pass/1FAIL@571fae12 and native/observed48-round diagnostic retain their
+original status. Two tests added here; no existing cost-test oracle was edited.
+
+### Actual improvement AND the retained cost limitation
+
+Small real Home shape: first/second final guard preimages3→0, bytes55773→167,
+VM9600→3900; aggregate55940/13500. No-share control rebuilds3+3. Same-connection
+write makes the second guard rebuild3, with the actual invalidation counter1.
+Time crossing with no data write refuses; source restriction survives refusal;
+already settled consumption is retained. Negative read_stats may remain the
+last successful check; use service counter deltas, not stale last-success
+read_stats, for failed-check accounting.
+
+| Synthetic round | old observed two guards: preimages / preflights | new two guards: preimages / preflights | new memo evictions | old→new final TX seconds |
+|---|---|---|---|---|
+|24|23+23 /1794+1794|23+0 /1794+457|0+0|0.684736→0.519961|
+|39|30+30 /2779+2779|30+0 /2779+513|0+0|0.976979→0.664683|
+|48|45+45 /4100+4100|45+55 /4100+4892|1+2|1.365230→1.518404|
+
+At48, actual second-guard hits1457 do NOT mean the optimization succeeds:
+128-entry clearing causes55 historical rebuilds, MORE than the previous45.
+Do not raise the bound or change eviction policy in this checkpoint. Long-shape
+repeat-work improvement is **not established**. Largest measured final writer
+transaction is1.628180s at146; this is machine/run-dependent and inclusive of
+observation overhead, not a latency guarantee. No claim that the original
+round39 liveness failure is fixed. Stop rather than expand the design.
+
+The original cost oracle itself passes: at49/146,31 inputs each; Context call
+reads554/10291104 returned bytes and expected-edge reads8277/6564195 are equal.
+Whole observation is2602600→2648100 sampledVM and33203092→33028888 returned
+value bytes;3.384666→3.617494s. These include extra test observation and are NOT
+the formal owner meter, disk I/O, peak RAM or provider tokens. Inclusive timing
+categories overlap and must not be added. This run uses the existing observer;
+the old native/observed pair was NOT rerun. No causal overhead percentage inferred.
+
+### Actual heartbeat evidence, not the old failure's root cause
+
+B observes one normal original5s renewal transaction after provider wait,
+about0.002081s held, then same Scene/fence accepts. No B exception. No forced
+lock witness was run. In C, the original legacy-history middle segment uses
+its existing30ms heartbeat/1000ms lease (not changed by this task). Its48
+heartbeat transactions include5 successful renewals and43 captured first
+exceptions: `SceneError: Home execution no longer pending`, all after the same
+Scene's Home.complete returned applied=true. First at round50,3.7499ms after
+that return. They do not erase the accepted reply. No SQLITE_BUSY captured;
+no Context-segment renewal exception captured. This differs from oldround39
+whose reply was not accepted and original exception remains UNKNOWN. Evidence
+records actual branch execution without changing heartbeat success/refusal.
+
+Independent sink readback:98 Context calls/uses,146 strict covered replies,
+last two Home turns and Scenes completed with settled actual usage[1,6612,144].
+This is selected owner readback, not full recovery audit. The diagnostic's null
+chain cap/held/used/spent fields are unavailable fields, NOT zero balances.
+
+Test-only external runner closes tracked creating-thread connections before
+fixture cleanup; normal worker/heartbeat finally blocks remain unchanged.
+No WinError32 appears in these runs. Foreign-thread close attempts are recorded
+as unavailable, not proof all handles closed; successful temporary-directory
+cleanup is the observed result. No old test data/evidence was deleted.
+
+One readonly diff review plus test-only supplement found no confirmed new
+blocker/high/medium; raw report kept. It is not full-package review. Earlier
+savepoint rollback remains static reasoning rather than an explicit dynamic
+case; exact byte-limit reason is logged though the test asserts broad refusal.
+Offline measurement parser initially mismatched older field names; corrected
+only the external parser, with no rerun or mutation of raw events.
+
+Deliver limitedb8916301→final and cumulativebase→final patches, per-tested
+diffs, raw logs including the loader error and original failure, borrowed
+diagnostic source/old comparison events, read-only report and manifest/hashes.
+**NOT APPROVED / pending limited external review. Cost improvement at the
+larger shape remains unresolved.** Do not continue G1/B2/recovery, run full
+backend, push/PR/merge or enable production. Stage2D INCOMPLETE; D-1C Move-in.
