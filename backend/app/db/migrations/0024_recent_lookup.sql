@@ -6,6 +6,8 @@ CREATE INDEX mind_recent_home_changes_kind ON home_recent_changes(kind,sequence)
 CREATE INDEX mind_recent_invalid_evidence ON mind_raw_evidence(subject_id,id)
  WHERE current_use_eligibility<>'eligible';
 
+-- Independent target/pending enumeration remains unchanged, so a missing
+-- message/input cannot disappear into absence or clear pending coverage.
 DROP VIEW mind_recent_expected_edges;
 CREATE VIEW mind_recent_expected_edges AS
 SELECT u.subject_id AS subject_id, t.id AS target,
@@ -33,5 +35,3 @@ JOIN json_each(json_extract(sn.data_json,'$.manifest'),'$.inputs') i
 WHERE json_extract(s.data_json,'$.capability')='controlled-provider-v1'
  AND json_extract(s.data_json,'$.status')='completed'
  AND json_extract(i.value,'$.pin.kind')='evidence';
--- Independent target/pending enumeration remains unchanged, so a missing
--- message/input cannot disappear into absence or clear pending coverage.
