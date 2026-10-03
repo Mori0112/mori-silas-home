@@ -162,7 +162,8 @@ class RecentSemanticsTests(unittest.IsolatedAsyncioTestCase):
         sql=bad/'0023_recent_basis.sql';sql.write_bytes(sql.read_bytes()+b'\nSELECT deliberate_failure;\n')
         with self.assertRaises(migrator.MigrationError):migrator.upgrade_database(self.path,migrations_dir=bad)
         self.assertEqual(snapshot(),before)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(23,))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,
+                         tuple(m.version for m in migrator.load_migrations() if m.version>22))
         after=snapshot()
         for table,rows in before.items():
             self.assertEqual([r for r in after[table] if r[0]<=22] if table=='schema_migrations' else after[table],rows,table)

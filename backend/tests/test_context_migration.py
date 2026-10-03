@@ -55,7 +55,8 @@ class ContextMigrationTests(unittest.IsolatedAsyncioTestCase):
             migrator.upgrade_database(self.path, migrations_dir=broken)
         self.assertEqual(self.history(), old)
         self.assertEqual([tuple(r) for r in self.c.execute('SELECT * FROM sqlite_master ORDER BY name')], schema)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions, (19,20))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,
+                         tuple(m.version for m in migrator.load_migrations() if m.version>18))
         now = self.history()
         for table, rows in old.items():
             self.assertEqual(now[table][:len(rows)] if table == 'schema_migrations' else now[table], rows, table)
@@ -77,7 +78,7 @@ class ContextMigrationTests(unittest.IsolatedAsyncioTestCase):
         raw = (migrator.MIGRATIONS_DIR / '0019_context.sql').read_bytes()
         self.assertNotIn(b'\r', raw)
         path = Path(self.tmp.name) / 'fresh.sqlite3'
-        self.assertEqual(migrator.initialize_database(path).current_version, 20)
+        self.assertEqual(migrator.initialize_database(path).current_version, migrator.load_migrations()[-1].version)
         with closing(sqlite3.connect(path)) as c:
             self.assertEqual(c.execute('SELECT checksum FROM schema_migrations WHERE version=19').fetchone()[0],
                              hashlib.sha256(raw).hexdigest())

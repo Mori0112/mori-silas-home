@@ -44,6 +44,7 @@ class ContextForwardCompatibilityTests(unittest.IsolatedAsyncioTestCase):
             capture_output=True,text=True,encoding='utf-8',timeout=60)
         print('PINNED_RUNTIME='+PINNED+'\n'+child.stdout+child.stderr,flush=True)
         self.assertEqual(child.returncode,0)
+        self.assertNotIn('Traceback',child.stderr,'Do not hide child cleanup/runtime failures')
         self.c.close()
         self.path=old_path
         self.c=connect_existing_database(old_path);self.addCleanup(self.c.close)
