@@ -50,6 +50,8 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
                     first_ids=[m['id'] for m in wire['messages'][:2]])
                 observations.append(observation)
                 print('RESUME_COST='+json.dumps(observation),flush=True)
+                print('RESUME_READS='+json.dumps(dict(label=label,queries=sorted(
+                    Work.reads.items(),key=lambda item:item[1][1],reverse=True))),flush=True)
             return result
         with patch.object(sqlite3,'connect',measured):
             app=self.app()
