@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import logging
+import sqlite3
 from threading import Event, Thread
 from types import SimpleNamespace
 import time
@@ -159,7 +161,34 @@ class _Heartbeat:
         self.execution = execution
         self.stop = Event()
         self.lost = Event()
+        self.first_failure = None
         self.thread = Thread(target=self._run, name="scene-heartbeat", daemon=True)
+
+    def _record_failure(self, stage, error):
+        """Best-effort technical observation only; never query or restore authority."""
+        if self.first_failure is not None:
+            return
+        permit = self.execution.permit
+        reasons = {
+            'Scene clock discontinuity': 'clock_discontinuity',
+            'Home execution no longer pending': 'home_not_pending',
+            'Stale Scene author': 'stale_scene_author',
+            'Scene deployment authority lost': 'deployment_lost',
+            'Scene ingress authority lost': 'ingress_lost',
+        }
+        reason = 'exception'
+        if isinstance(error, SceneError):
+            reason = reasons.get(error.args[0], 'scene_rejected') if error.args and type(error.args[0]) is str else 'scene_rejected'
+        code = getattr(error, 'sqlite_errorcode', None) if isinstance(error, sqlite3.Error) else None
+        name = getattr(error, 'sqlite_errorname', None) if isinstance(error, sqlite3.Error) else None
+        self.first_failure = dict(contract='scene-heartbeat-diagnostic-v1', stage=stage,
+            exception_type=type(error).__name__[:80], reason=reason,
+            sqlite_errorcode=code if type(code) is int else None,
+            sqlite_errorname=name if type(name) is str and name.startswith('SQLITE_') and name.replace('_', '').isalnum() and len(name)<=80 else None,
+            scene=permit.scene.encode(), attempt=permit.attempt.encode(), fence=permit.fence,
+            monotonic_ns=time.monotonic_ns())
+        # No exception message, locals, SQL, content, paths or traceback payload.
+        logging.getLogger(__name__).warning('SCENE_HEARTBEAT_FIRST=%s', json.dumps(self.first_failure, sort_keys=True))
 
     def _run(self):
         e = self.execution
@@ -167,19 +196,30 @@ class _Heartbeat:
         wall, mono = e.composition.clock(), time.monotonic_ns() // 1000000
         while not self.stop.wait(interval):
             connection = None
+            stage = 'clock'
             try:
                 current, tick = e.composition.clock(), time.monotonic_ns() // 1000000
                 require(current >= wall and abs((current-wall)-(tick-mono)) <= e.composition.lease_ms,
                         "Scene clock discontinuity")
                 wall, mono = current, tick
+                stage = 'connect_configure'
                 connection = connect_existing_database(e.composition.path, timeout_seconds=0.25)
                 repo = SceneRepository(connection,clock=e.composition.clock,lease_ms=e.composition.lease_ms)
+                stage = 'begin_immediate'
                 with immediate_transaction(connection):
+                    stage = 'pending'
                     require(e.pending(connection), "Home execution no longer pending")
+                    stage = 'renew'
                     state = repo.advance(e.access,e.permit,"renew",dict(lease_ms=e.composition.lease_ms))
+                    stage = 'home_extend'
                     e.extend_home(connection,state)
-            except Exception:
+                    stage = 'commit'
+            except Exception as error:
                 self.lost.set()
+                try:
+                    self._record_failure(stage, error)
+                except Exception:
+                    pass  # Observation cannot change the original lost/return.
                 return
             finally:
                 if connection is not None:

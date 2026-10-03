@@ -65,6 +65,7 @@ async def run(path, start, count, shape='short'):
         if phase.startswith('context_denied:'):
             e=current_execution[0]
             print('V3_DENIAL='+json.dumps(dict(reason=phase,pulse_lost=e.pulse.lost.is_set(),
+                heartbeat_first=e.pulse.first_failure,
                 now=e.composition.clock(),grant_issued=e.reader.grant.issued,
                 grant_expires=e.reader.grant.expires,pending=e.pending(e.connection))),flush=True)
     f.scene.phase_hook=output
@@ -103,6 +104,12 @@ async def run(path, start, count, shape='short'):
                         omission=wire['omission'] if wire else None,
                         home_silas=f.c.execute("SELECT count(*) FROM messages WHERE role='silas'").fetchone()[0],
                         settled=f.c.execute("SELECT count(*) FROM mind_budget_heads WHERE json_extract(data_json,'$.state')='settled'").fetchone()[0])
+                    row['heartbeat_first']=current_execution[0].pulse.first_failure
+                    row['turn_id']=turn.get('id')
+                    row['scene']=current_execution[0].permit.scene.encode()
+                    row['attempt']=current_execution[0].permit.attempt.encode()
+                    row['fence']=current_execution[0].permit.fence
+                    row['failed_turn_silas']=f.c.execute("SELECT count(*) FROM messages WHERE turn_id=? AND role='silas'",(turn.get('id'),)).fetchone()[0]
                     print('V3_ROUND='+json.dumps(row,ensure_ascii=False),flush=True)
                     observations.append(row)
                     assert turn.get('status')=='completed', result
