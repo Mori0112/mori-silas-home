@@ -72,8 +72,15 @@ class ContextExecution(SceneExecution):
         super().__init__(*args,**kwargs)
         self.reader=None; self.material=None; self.refs=None; self.omission=None
         self.phase='g0'; self.read_stats=None; self.last_denial=None
+        # Named application composition is sampled for this execution, not
+        # inferred later from a mutable flag while reading historical calls.
+        self.read_profile=(dict(contract='context-call-profile-v1',
+            read='recent-conversation-disclosure-v1',purpose='recent-conversation')
+            if getattr(self.composition.context,'recent_disclosure',False) is True else None)
 
     def accepting(self,action):
+        if self.read_profile is not None and getattr(self.composition.context,'recent_disclosure',False) is not True:
+            return False  # no switch to C1 or a different use after capture
         if not self.composition.context.permits(self,action) or not super().accepting(action):
             return False
         if action in ('admit','cancel') or self.refs is None: return True
@@ -90,6 +97,7 @@ class ContextExecution(SceneExecution):
 
     def request_scope(self):
         return dict(scene=self.permit.scene.encode(),attempt=self.permit.attempt.encode(),fence=self.permit.fence,
+                    **({'profile':dict(self.read_profile)} if self.read_profile is not None else {}),
                     snapshot=self.repo.read(self.permit.scene)['sealed'],configuration=self.access.configuration)
 
     def read_material(self):

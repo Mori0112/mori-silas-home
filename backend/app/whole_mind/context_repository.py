@@ -8,6 +8,20 @@ from .scene_repository import SceneRepository
 from .source_lineage_storage import evidence_read_snapshot
 
 CAPABILITY = 'controlled-context-v1'
+PROFILE_POLICY = 'complete-recent-suffix-profile-v2'
+
+
+def read_profile(row, value):
+    import json
+    raw=row['profile_json'] if 'profile_json' in row.keys() else None
+    if value['policy']=='complete-recent-suffix-v1':
+        require(raw is None,'Old Context call cannot acquire a new read profile')
+        return None  # exact historical protocol; never default to current policy
+    require(value['policy']==PROFILE_POLICY and raw is not None,'Unknown/missing Context profile')
+    result=json.loads(raw)
+    require(canonical(result)==raw and result==dict(contract='context-call-profile-v1',
+        read='recent-conversation-disclosure-v1',purpose='recent-conversation'),'Unknown Context call use')
+    return result
 
 
 class ContextRepository:
@@ -29,7 +43,16 @@ class ContextRepository:
                 and state['home_turn']==v['turn'] and state['configuration']==v['configuration'],
                 'Foreign Context call')
         require(1<=len(v['refs'])<=32 and len({r['id'] for r in v['refs']})==len(v['refs']), 'Incomplete Context sources')
+        read_profile(row,v)
         return v
+
+    @evidence_read_snapshot
+    def profile(self, scene, phase, attempt=1):
+        value=self.call(scene,phase,attempt)
+        require(value is not None,'Missing Context call')
+        row=self.connection.execute('SELECT * FROM mind_context_calls WHERE scene_id=? AND phase=? AND attempt=?',
+                                    (scene,phase,attempt)).fetchone()
+        return read_profile(row,value)
 
     @evidence_read_snapshot
     def use(self, scene):
@@ -60,12 +83,19 @@ class ContextRepository:
             reservation=issued('reservation',[snapshot['chain'],'context:'+phase+':'+str(e.home.attempt_no)]),
             refs=refs,omission=omission,wire_digest=request.fingerprint,input_bytes=len(request.wire),
             policy='complete-recent-suffix-v1',output_limit=e.dispatcher.composition.policy.output_limit)
+        profile=e.read_profile
+        if profile is not None:
+            value['policy']=PROFILE_POLICY
+            import json
+            require(json.loads(request.wire)['scene']['profile']==profile,'Unmeasured Context profile')
         old=self.call(value['scene'],phase,e.home.attempt_no)
         if old is not None:
-            require(old==value,'Context call changed after binding')
+            require(old==value and self.profile(value['scene'],phase,e.home.attempt_no)==profile,
+                    'Context call/profile changed after binding')
         else:
-            self.connection.execute('INSERT INTO mind_context_calls VALUES(?,?,?,?,?,?)',
-                (value['scene'],phase,e.home.attempt_no,value['subject'],canonical(value),digest(value)))
+            self.connection.execute('INSERT INTO mind_context_calls VALUES(?,?,?,?,?,?,?)',
+                (value['scene'],phase,e.home.attempt_no,value['subject'],canonical(value),digest(value),
+                 canonical(profile) if profile is not None else None))
         return value
 
     def accept_reply(self,e,phases):
