@@ -205,12 +205,12 @@ class RecentReader:
                 and g.scene==e.permit.scene.encode() and g.attempt==e.permit.attempt.encode()
                 and g.fence==e.permit.fence and g.issued<=e.composition.clock()<g.expires,'Recent grant expired/revoked')
 
-    def reference(self, row):
+    def reference(self, row, *, synchronized=None):
         self.authority()
         e,g=self.e,self.grant
         if getattr(e.composition.context, 'recent_disclosure', False) is True:
             with immediate_transaction(e.connection):
-                self.check_service.header(row)
+                self.check_service.header(row,synchronized=synchronized)
         require(row['session_id']==g.session and (row['created_at_ms'],row['id'])<=g.upper
                 and row['role'] in ('mori','silas') and row['type'] in ('text','link')
                 and row['status']=='sent' and row['deleted_at_ms'] is None and row['recalled_at_ms'] is None,
@@ -235,11 +235,28 @@ class RecentReader:
         return ref,value
 
     def capture(self, fits):
+        if getattr(self.e.composition.context,'recent_disclosure',False) is not True:
+            return self._capture(fits)
+        # One bounded <=128-header / <=32-input capture transaction. No model
+        # or network work. Current authority/time is still checked per source;
+        # only unchanged synchronization enumeration is shared within the lock.
+        error=None
+        with immediate_transaction(self.e.connection):
+            try:
+                value=self._capture(fits,synchronized=[None])
+            except (ValueError,RuntimeError) as failure:
+                error=failure
+        if error is not None:
+            raise error  # ordinary refusal must not roll back owner restrictions
+        return value
+
+    def _capture(self, fits, *, synchronized=None):
         self.authority()
         e,g=self.e,self.grant
         fields='id,session_id,turn_id,role,type,version,status,deleted_at_ms,recalled_at_ms,created_at_ms'
         current_ids=[m['id'] for m in e.repo.snapshot(e.permit.scene)['messages']]
-        current=[self.reference(e.connection.execute('SELECT '+fields+' FROM messages WHERE id=?',(i,)).fetchone())
+        current=[self.reference(e.connection.execute('SELECT '+fields+' FROM messages WHERE id=?',(i,)).fetchone(),
+                                synchronized=synchronized)
                  for i in current_ids]
         require(fits([v for _,v in current]),'Current input exceeds final request capacity')
         rows=e.connection.execute('SELECT '+fields+' FROM messages WHERE session_id=? AND '
@@ -255,7 +272,7 @@ class RecentReader:
             if not batch or len(batch)>24 or any((r['created_at_ms'],r['id'])>g.upper for r in batch):
                 omission='recent_boundary_incomplete'; break
             try:
-                unit=[self.reference(r) for r in batch]
+                unit=[self.reference(r,synchronized=synchronized) for r in batch]
             except (ValueError,RuntimeError):
                 omission='recent_source_gap'; break
             trial=sorted(current+[item for group in units+[unit] for item in group],key=lambda p:(p[1]['at'],p[1]['id']))
