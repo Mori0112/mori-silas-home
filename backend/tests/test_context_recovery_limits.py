@@ -72,8 +72,9 @@ class ContextRecoveryLimitTests(unittest.IsolatedAsyncioTestCase):
         print('MAX_CONTEXT_RECOVERY='+json.dumps(dict(inputs=32,pages=pages,counts=before)),flush=True)
 
     async def test_completed_scene_missing_mandatory_coverage_is_not_absence(self):
-        await self.maximum()
-        row=self.c.execute('SELECT scene_id FROM mind_context_uses ORDER BY rowid DESC LIMIT 1').fetchone()
+        result=await self.maximum()
+        row=self.c.execute("SELECT scene_id FROM mind_context_uses WHERE json_extract(data_json,'$.turn')=?",
+                           (result['turn']['id'],)).fetchone()
         scene=SceneId(uuid.UUID(row[0]))
         self.assertEqual(inspect_effects(self.c,scene).stage,'completed')
         self.c.execute('BEGIN')
@@ -86,10 +87,11 @@ class ContextRecoveryLimitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inspect_effects(self.c,scene).stage,'completed')
 
     async def test_forged_c1_done_does_not_replace_missing_historical_proof(self):
-        await self.maximum()
+        result=await self.maximum()
         from app.whole_mind.context_checks import PROFILE
         from app.db.reply_acceptance import read_completion, digest as home_digest
-        row=self.c.execute('SELECT scene_id FROM mind_context_uses ORDER BY rowid DESC LIMIT 1').fetchone()
+        row=self.c.execute("SELECT scene_id FROM mind_context_uses WHERE json_extract(data_json,'$.turn')=?",
+                           (result['turn']['id'],)).fetchone()
         use=ContextRepository(self.c).use(row[0]);acceptance,_=read_completion(self.c,use['turn'])
         state=json.loads(self.c.execute('SELECT data_json FROM mind_scenes WHERE id=?',(row[0],)).fetchone()[0])
         desc=dict(scene=row[0],turn=use['turn'],use=digest(use),acceptance=home_digest(acceptance),kind='context')
