@@ -73,6 +73,7 @@ class ContextExecution(SceneExecution):
         self.reader=None; self.material=None; self.refs=None; self.omission=None
         self.phase='g0'; self.read_stats=None; self.last_denial=None
         self.search_request=self.search_wire=None
+        self.search_scope=None
         # Named application composition is sampled for this execution, not
         # inferred later from a mutable flag while reading historical calls.
         self.read_profile=(dict(contract='context-call-profile-v1',
@@ -151,14 +152,22 @@ class ContextExecution(SceneExecution):
 
     def scope_current(self,request,operation,scope=None):
         from .recall_runtime import RecallExecution
-        return RecallExecution.scope_current(self,request,operation,scope)
+        return RecallExecution.scope_current(self,request,operation,scope or self.search_scope)
 
 
 def run_context(e,home,messages,evidence):
-    """Early B1 vertical slice; search is fail-closed until its real port lands."""
+    """Finite no-search or named search-answer path, never a generation loop."""
     from ..turn_service import _normalize_provider_output
-    output=validate_output(e.generate(messages,evidence),'g0')
-    phases=[['g0',e.home.attempt_no]]
+    from .recall_repository import RecallRepository
+    from .context_search import restore_accepted_query
+    request=RecallRepository(e.connection).for_scene(e.permit.scene)
+    if request is not None:
+        original=restore_accepted_query(e,request)
+        output=request['output']
+    else:
+        original=e.home.attempt_no
+        output=validate_output(e.generate(messages,evidence),'g0')
+    phases=[['g0',original]]
     if output['branch']=='recall_proposal':
         from .context_search import search_then_answer
         output=search_then_answer(e,output,messages,evidence)

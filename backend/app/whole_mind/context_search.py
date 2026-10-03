@@ -200,16 +200,17 @@ def search_then_answer(e,output,messages,evidence):
     from .context_runtime import validate_output
     from .decision_scope import DecisionScopeRepository
     require(e.read_profile is not None and e.composition.recall is not None,'Context Recall issuer not installed')
-    with immediate_transaction(e.connection):
-        allowed=e.accepting('recall_accept')
-        if allowed:
-            scopes=DecisionScopeRepository(e.connection)
-            scopes.initialize(e)
-            e.subjective_pins=scopes.snapshot(e.access.subject,e.home.id)
-            scope=e.composition.recall.issue(e,RecallQuery.parse(output['query']))
-            e.search_request=RecallRepository(e.connection).append(e,output,scope)
-    require(allowed,'Context query acceptance refused')
-    e.composition.phase_hook('context_query_accepted')
+    if e.search_request is None:
+        with immediate_transaction(e.connection):
+            allowed=e.accepting('recall_accept')
+            if allowed:
+                scopes=DecisionScopeRepository(e.connection)
+                scopes.initialize(e)
+                e.subjective_pins=scopes.snapshot(e.access.subject,e.home.id)
+                scope=e.composition.recall.issue(e,RecallQuery.parse(output['query']))
+                e.search_request=RecallRepository(e.connection).append(e,output,scope)
+        require(allowed,'Context query acceptance refused')
+        e.composition.phase_hook('context_query_accepted')
     wire=RecallDispatcher(e).run(e.search_request)
     e.search_wire=wire;e.search_refs=None
     with immediate_transaction(e.connection):
@@ -223,3 +224,39 @@ def search_then_answer(e,output,messages,evidence):
     e.phase='g1'
     e.composition.phase_hook('context_before_g1')
     return validate_output(e.generate(messages,evidence),'g1')
+
+
+def restore_accepted_query(e,request):
+    """Fresh current authority over exact G0 inputs, not another G0 decision.
+
+    Only the pre-search accepted state is continued here. Previously supplied
+    content is not re-exposed from historical audit or an expired page grant.
+    """
+    from .context_input import RecentReader
+    from .context_repository import ContextRepository
+    require(request['contract']=='context-recall-acceptance-v1' and e.read_profile is not None,
+            'Unknown Context continuation')
+    repo=ContextRepository(e.connection)
+    rows=e.connection.execute("SELECT attempt FROM mind_context_calls WHERE scene_id=? AND phase='g0' "
+        "AND json_extract(data_json,'$.reservation')=? LIMIT 2",(request['scene'],request['reservation'])).fetchall()
+    require(len(rows)==1,'Missing exact accepted query input')
+    original=rows[0][0]; call=repo.call(request['scene'],'g0',original)
+    require(repo.profile(request['scene'],'g0',original)==e.read_profile,'Changed Context read purpose')
+    require(not RecallRepository(e.connection).events(request['id']),
+            'Existing search handoff requires explicit current paid result continuation')
+    e.reader=RecentReader(e);e.refs=call['refs'];e.omission=call['omission']
+    e.search_request=request
+    e.search_scope=e.composition.recall.issue(e,RecallQuery.parse(request['output']['query']))
+    require({k:v for k,v in e.search_scope.items() if k not in ('issued','expires')}==
+            {k:v for k,v in request['scope'].items() if k not in ('issued','expires')},
+            'Recovery cannot expand accepted search scope')
+    with immediate_transaction(e.connection):
+        try:
+            e.reader.authority()
+            values,e.read_stats=e.reader.validate(e.refs)
+            e.material=dict(messages=values,omission=e.omission,recall=None)
+            allowed=e.accepting('context_query_resume')
+        except (ValueError,RuntimeError) as error:
+            e.last_denial=str(error);allowed=False
+    require(allowed,'Accepted query inputs no longer available')
+    return original

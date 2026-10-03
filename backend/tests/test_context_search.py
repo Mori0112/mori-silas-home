@@ -184,6 +184,7 @@ class ContextSearchTests(unittest.IsolatedAsyncioTestCase):
             self.scene.phase_hook=lambda p:None
             _,second=await http(app,'POST',f"/api/sessions/{DEFAULT_SESSION_ID}/turns/{body['client_turn_id']}/retry",
                                 {'expected_attempt_no':1})
+        self.assertIsNotNone(second['data'],second)
         self.assertEqual(second['data']['turn']['status'],'completed',second)
         self.assertEqual([w['kind'] for w in self.adapter.received],['g0','g1'])
         self.assertEqual(RecallRepository(self.c).read(accepted['id']),accepted)
