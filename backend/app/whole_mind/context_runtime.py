@@ -1,6 +1,7 @@
 """Explicitly installed bounded Context composition. Not production activation."""
 import json
 import uuid
+from contextlib import nullcontext
 
 from ..db.connection import immediate_transaction
 from .budget_dispatch import BudgetExecution, ControlledFixedAdapter, FrozenRequest
@@ -174,12 +175,14 @@ def run_context(e,home,messages,evidence):
         phases.append(['g1',e.home.attempt_no])
     final=_normalize_provider_output(output['reply'])
     e.composition.phase_hook('context_before_reply')
-    with immediate_transaction(e.connection):
+    with immediate_transaction(e.connection), (e.reader.check_service.reply_reads()
+            if e.read_profile is not None else nullcontext()):
         allowed=e.accepting('reply')
         if allowed:
             done=home.complete(e.home.id,e.home.attempt_no,final,_scene_guard=lambda c,r,op:e.accepting('reply'))
-            require(done.applied,'Context reply not accepted')
-            ContextRepository(e.connection).accept_reply(e,phases)
-            e.repo.advance(e.access,e.permit,'finish',dict(reason='context_reply_accepted'))
+            allowed=done.applied
+            if allowed:
+                ContextRepository(e.connection).accept_reply(e,phases)
+                e.repo.advance(e.access,e.permit,'finish',dict(reason='context_reply_accepted'))
     require(allowed,'Context final source authority refused: '+str(e.last_denial))
     e.composition.phase_hook('completed')

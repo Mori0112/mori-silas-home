@@ -285,6 +285,33 @@ class DisclosureService:
         self.last_time = None
         self.schema = None
         self.read_connection=None
+        self._reply_reads=None
+
+    @contextmanager
+    def reply_reads(self):
+        """One final reply transaction; decoded history only, never permission.
+
+        The private savepoint detects loss/replacement of the containing
+        transaction (including rollback to an earlier savepoint). No rollback
+        or alternate transaction is opened here. Every validate still runs its
+        current headers/time/authority and exact body checks.
+        """
+        from .context_work import work, OwnerReadConnection
+        c=self.e.connection
+        require(c.in_transaction and self._reply_reads is None and self.read_connection is None,
+                'Reply history needs one accepting transaction')
+        meter=work(c)
+        repo=DisclosureRepository(OwnerReadConnection(meter))
+        marker='recent_reply_'+uuid.uuid4().hex
+        c.execute('SAVEPOINT '+marker)
+        self._reply_reads=(meter,repo,marker)
+        try:
+            with repo.input_reads():
+                yield
+            c.execute('RELEASE SAVEPOINT '+marker)
+        finally:
+            repo._reads.clear()
+            self._reply_reads=None
 
     @property
     def connection(self):
@@ -430,17 +457,24 @@ class DisclosureService:
     def validate(self, refs):
         from .context_work import work,OwnerReadConnection
         require(self.read_connection is None,'Nested Context owner budget')
-        meter=work(self.e.connection)
-        self.read_connection=OwnerReadConnection(meter)
-        repo=DisclosureRepository(self.read_connection)
+        if self._reply_reads is None:
+            meter=work(self.e.connection)
+            repo=DisclosureRepository(OwnerReadConnection(meter))
+        else:
+            meter,repo,marker=self._reply_reads
+            # Fail before any cached read if the original transaction ended.
+            self.e.connection.execute('RELEASE SAVEPOINT '+marker)
+            self.e.connection.execute('SAVEPOINT '+marker)
+        self.read_connection=repo.c
+        before_bytes,before_vm=meter.bytes,meter.vm
         try:
             with meter.sql(),repo.input_reads():
                 values,_=self._validate(refs,repo)
-            return values,dict(self.stats,owner_payload_bytes=meter.bytes,sql_vm=meter.vm)
+            return values,dict(self.stats,owner_payload_bytes=meter.bytes-before_bytes,sql_vm=meter.vm-before_vm)
         finally:
             self.read_connection=None
-            self.stats['owner_payload_bytes']=self.stats.get('owner_payload_bytes',0)+meter.bytes
-            self.stats['sql_vm']=(self.stats['sql_vm'] or 0)+meter.vm
+            self.stats['owner_payload_bytes']=self.stats.get('owner_payload_bytes',0)+meter.bytes-before_bytes
+            self.stats['sql_vm']=(self.stats['sql_vm'] or 0)+meter.vm-before_vm
 
     def _validate(self, refs, repo):
         c = repo.c
