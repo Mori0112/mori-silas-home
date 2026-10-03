@@ -313,7 +313,8 @@ class RecentDisclosureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(record.current_use_eligibility.value,'quarantined')
                 self.assertEqual(self.c.execute('SELECT status FROM messages WHERE id=?',(root,)).fetchone()[0],'sent')
         if upgrade:
-            self.assertEqual(migrator.upgrade_database(self.path).applied_versions,tuple(range(version+1,24)))
+            self.assertEqual(migrator.upgrade_database(self.path).applied_versions,
+                             tuple(m.version for m in migrator.load_migrations() if m.version>version))
         return root,reply
 
     async def test_v1_first_coverage_insert_cannot_skip_owner_rejection(self):

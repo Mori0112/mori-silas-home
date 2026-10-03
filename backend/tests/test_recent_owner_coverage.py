@@ -125,6 +125,13 @@ class OwnerCoverageTests(unittest.IsolatedAsyncioTestCase):
                          tuple(m.version for m in migrator.load_migrations() if m.version>21))
         after=snapshot()
         for name,rows in before.items():
+            if name=='mind_recent_pending_coverage':
+                # 0026 repairs this old weak, already-cleared projection from
+                # independently accepted targets. No accepted history changes.
+                self.assertEqual(after[name],[(reply,)])
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.c.execute('DELETE FROM mind_recent_pending_coverage WHERE target=?',(reply,))
+                continue
             self.assertEqual([r for r in after[name] if r[0]<=21] if name=='schema_migrations' else after[name],rows,name)
         self.assertEqual(self.counts(reply),(0,1,1,1))
         self.assertEqual(migrator.upgrade_database(self.path).applied_versions,())
