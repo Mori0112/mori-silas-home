@@ -53,7 +53,7 @@ class ContextForwardCompatibilityTests(unittest.IsolatedAsyncioTestCase):
                     for r in self.c.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         original=snapshot()
         self.assertEqual(len(original['mind_context_calls']),1)
-        for version in range(24,28):
+        for version in range(24,29):
             directory=temporary/('migration-'+str(version));directory.mkdir()
             for source in migrator.MIGRATIONS_DIR.glob('*.sql'):
                 if int(source.name[:4])<=version:shutil.copy2(source,directory/source.name)
