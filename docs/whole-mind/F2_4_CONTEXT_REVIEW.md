@@ -1218,3 +1218,118 @@ diagnostic source/old comparison events, read-only report and manifest/hashes.
 **NOT APPROVED / pending limited external review. Cost improvement at the
 larger shape remains unresolved.** Do not continue G1/B2/recovery, run full
 backend, push/PR/merge or enable production. Stage2D INCOMPLETE; D-1C Move-in.
+
+## 2026-10-03: bounded memo admission checkpoint — STOPPED, NOT APPROVED
+
+Authorization: `F2-4_同事务修补复核与缓存取舍限定收口_2026-10-03.md`,
+sections5–6. Start `5cd151e8189b46054250c12b31e7d6a7cbcb0748`, clean;
+remote main reread at start remains `676665600934ac2119db036c808d5a51ae338dfc`.
+Only existing transaction-local admission/eviction is changed; no SQL,
+migration, F0, Context runtime, quota, timing, C1 or B2 change this round.
+
+### Small implementation and limits
+
+`recent_disclosure.py::_read_once` now retains expensive producer/historical-wire
+preimages preferentially. A full dictionary evicts one least-recently-used
+auxiliary entry; if all128 are expensive, an auxiliary miss is read normally
+but not cached, or a new expensive entry replaces the oldest expensive entry.
+Admission is checked AFTER the callback, including nested callbacks. There is
+one dictionary, not a second protected cache. Scope cleanup and first INSERT
+fresh owner verification are unchanged. No allowed/current time/header/Scene/
+pending/fence/wire/Budget decision is memoized.
+
+The red test also exposed a nested-write invalidation gap: a child could update
+the shared change counter, allowing its parent to cache a prewrite value. The
+parent now compares its own total_changes snapshot and clears on mutation.
+This enforces the existing write invalidation rule; no new authority is added.
+
+128 bounds retained entries, not Python peak RAM. Retained values are the
+existing owner outputs: producer<=32 exact direct refs/expected rows;
+historical call JSON<=64KiB and use<=4KiB (0019/current owner), completion
+witness<=16KiB and accepted batch<=8; evidence memo retains the existing
+historical-check result. The same OwnerReadConnection preflight and cumulative
+8MiB payload /4M SQL VM limits remain, with the existing model material1MiB
+bound and all row/field/schema checks. Decoded-object overhead is not measured
+RAM; byte meters are not token fees. Cache hits do not replenish counters.
+
+### Versioned evidence (not additive)
+
+- `10a989a0f7098c9b31ef17e89800a659ade59d1d`, admission-red.log:
+  3 FAIL, including nested capacity129, lost expensive entries, nested write.
+- Runtime `60d6d822fba9cd97c327850281ace2365b0a78ad`,
+  admission-and-scope-green.log:18/18, including the three repaired negatives.
+- Final code/tests `18989c85e5921fc58c7489623d26c857b33c0ed0`,
+  short-final-boundaries.log:21/21. Includes real Home earlier-savepoint loss,
+  current time without writes, authority/cancel/fence, commit/rollback,
+  exception cleanup, cumulative meter and first INSERT corruption/callback
+  refusal. The18 and21 overlap; they are not39 independent tests.
+- Same final SHA, saturated.log: **1 run /0 assertion failures /1 cleanup
+  ERROR**,84.242s. Do NOT label this a passed saturation gate.
+
+The saturation test makes47 real Home turns using the original short input,
+policy and cadence, clones this same disposable history into two file DBs,
+then executes each actual48th turn once with/without shared final scope. This
+is not production backup restore. Exact complete messages (including body,
+ID/version/turn/order) equal the prior15 complete pairs plus the new input.
+Both guard checks execute, both Home sinks complete, one settled reservation
+per new work has usage[1,6612,144], no legacy provider call, C1 forbidden.
+
+|Observed actual guard|Producer rebuilds|Peak/evictions|Formal payload preflights|Payload bytes|VM|
+|---|---:|---:|---:|---:|---:|
+|Unshared outer|30|128/7|2898|2195834|321300|
+|Unshared inner|30|128/7|2898|2195834|322100|
+|Shared outer|30|128/7|2898|2195834|321300|
+|Shared inner|0|128/1|515|6681|51700|
+
+Both branches use the NEW admission policy; the old45/55 result is historical,
+not this paired baseline. Shared cumulative payload2202515 and VM373000 equal
+the two guard deltas. Independent timing hooks also count30/0 preimages and
+2898/515 preflights. Final owned transaction held1.111273s unshared versus
+0.742890s shared in this observed run; no guaranteed latency or causal walltime
+percentage claimed. Whole-request returned-value observations23533220→20294271
+bytes and sampledVM1827500→1557200 include observation overhead and repeated
+values, not provider input or physical I/O. Actual provider usage is unchanged.
+
+### Why stopped despite reduced rebuilds
+
+All test-body assertions reached completion, but external observed_runner.py
+postread cleanup uses `case.c` AFTER the test-added connection close cleanups
+(unittest LIFO ordering). It raises `sqlite3.ProgrammingError: Cannot operate
+on a closed database.` The separate post-shutdown summary has sinks=[]; it
+does not prove absence. Runtime diagnostics contain0 errors/0 dropped events,
+but those counters do not cancel this runner error. Test-body Home/Budget
+assertions and raw events remain evidence, not a replacement successful run.
+
+Per failure-stop instruction, no script/test repair or rerun was attempted,
+and the unchanged original146-round cost test was **NOT RUN this round**.
+Its blob remains `7af02e5aafca0be055453902f6a5c3164420d323`, identical to start.
+The narrow next repair would be observer cleanup readback ordering/lifetime,
+not runtime/limits/permissions. It needs continuation direction before any
+new comparison/long run. The original5s heartbeat positive is reused only as
+old evidence; no mechanical heartbeat rerun. No heartbeat transaction occurred
+in this shorter paired run, so it provides no fresh renewal positive.
+
+### E1 erratum to the preceding historical summary
+
+The preceding C description of5 successful/43 failed heartbeat transactions
+was incorrect. Recounting the unchanged original c/events.jsonl gives48 owned
+heartbeat transactions: **4 success /44 SceneError**, with43 detailed first
+exceptions. Round87 has SceneError after Home.complete applied=true, but no
+detailed message; its cause remains unknown. The old id(heartbeat) dedup risks
+address reuse; not proven as that event's cause. Raw logs are preserved. The
+new external observer dedup keys SceneId/AttemptId/fence, with unchanged
+exception behavior. No rerun was used to correct E1. The old failed round39
+root cause remains UNKNOWN; neither these counts nor this memo patch closes it.
+
+One existing readonly reviewer inspected5cd151e8..18989c85 statically and found
+no confirmed new blocker/high/medium in runtime or paired oracle. It did not
+execute the wrapper and does not erase the subsequent cleanup ERROR. Raw
+report and actual results are separate. After18989c85 only this review record
+changes; no further runtime/test edit following the stop.
+
+Deliver limited start→final and cumulative main→final patches, all new red/
+green/error logs, observer sources/metrics, prior E1 and original39 evidence,
+manifest/hash and exact-tree patch verification. **Candidate pending external
+review / NOT APPROVED; saturation run incomplete;146 NOT RUN.** No B2/full
+backend/push/PR/merge. Production durable Active BLOCKED; Stage2D INCOMPLETE;
+D-1C deferred to Move-in Gate.
