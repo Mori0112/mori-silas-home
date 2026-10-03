@@ -47,6 +47,10 @@ def observe_guards(rows, between=None):
             row.update(allowed=result,denial=e.last_denial,
                 payload_delta=service.stats.get('owner_payload_bytes',0)-before.get('owner_payload_bytes',0),
                 vm_delta=(service.stats['sql_vm'] or 0)-(before['sql_vm'] or 0))
+            if service._reply_reads is not None:
+                meter=service._reply_reads[0]
+                row.update(meter_bytes=meter.bytes,meter_vm=meter.vm,
+                           reported_bytes=e.read_stats['owner_payload_bytes'],reported_vm=e.read_stats['sql_vm'])
             if between is not None and result and sum(r['turn']==e.home.id for r in rows)==1:
                 between(e)
             return result
@@ -106,6 +110,10 @@ class ContextReplyScopeTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(rows[1]['hits'],0)
         self.assertGreater(rows[1]['payload_delta'],0)  # current reads still metered
         self.assertLess(rows[1]['payload_delta'],rows[0]['payload_delta'])
+        for name in ('bytes','vm'):
+            field='payload_delta' if name=='bytes' else 'vm_delta'
+            self.assertEqual(sum(r[field] for r in rows),rows[1]['meter_'+name])
+            self.assertTrue(all(r['reported_'+name]==r[field] for r in rows))
         self.assertEqual(self.provider.calls,0)
 
     async def test_same_small_shape_without_shared_scope_rebuilds_twice(self):
@@ -118,15 +126,13 @@ class ContextReplyScopeTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_connection_write_invalidates_preimage_before_home_guard(self):
         def write(e):
             repo=e.reader.check_service._reply_reads[1]
-            key=next(k for k in repo._reads if k[0]=='producer')
             e.connection.execute('CREATE TEMP TABLE scope_marker(value INTEGER)')
             e.connection.execute('INSERT INTO scope_marker VALUES(1)')
-            before=repo._read_changes
-            repo._owner_inputs(*key[1:])
-            self.assertNotEqual(before,repo._read_changes)
+            self.assertNotEqual(repo._read_changes,e.connection.total_changes)
         r,rows=await self.pair(between=write)
         self.assertEqual(r['data']['turn']['status'],'completed',r)
-        self.assertGreater(rows[0]['write_invalidations'],0)
+        self.assertEqual(rows[1]['write_invalidations'],1)
+        self.assertEqual(rows[1]['preimages'],rows[0]['preimages'])
 
     def assert_denied_paid(self,r):
         turn=r['data']['turn']['id']
@@ -187,6 +193,28 @@ class ContextReplyScopeTests(unittest.IsolatedAsyncioTestCase):
         self.assert_denied_paid(r)
         self.assertEqual(rows[0]['allowed'],True)
         self.assertNotIn('allowed',rows[-1])  # savepoint fence fails before reads
+
+    async def test_commit_and_new_transaction_does_not_reuse_scope(self):
+        def commit(e):
+            e.connection.commit()
+            e.connection.execute('BEGIN IMMEDIATE')
+        r,rows=await self.pair(between=commit)
+        self.assert_denied_paid(r)
+        self.assertNotIn('allowed',rows[-1])
+
+    async def test_changed_material_is_not_authorized_by_cached_history(self):
+        def change(e): e.material['messages'][0]['content']='not the accepted exact wire'
+        r,rows=await self.pair(between=change)
+        self.assertEqual([v['allowed'] for v in rows],[True,False]);self.assert_denied_paid(r)
+
+    async def test_second_current_reads_still_consume_same_bounded_meter(self):
+        def bound(e):
+            meter=e.reader.check_service._reply_reads[0]
+            # Lower only this test's allowance after the first real guard.
+            # No application/default/policy limit is raised or changed.
+            meter.limits=replace(meter.limits,bytes=meter.bytes+1)
+        r,rows=await self.pair(between=bound)
+        self.assertEqual([v['allowed'] for v in rows],[True,False]);self.assert_denied_paid(r)
 
     async def test_exception_clears_scope_and_next_request_reads_fresh(self):
         def fail(e): raise sqlite3.OperationalError('controlled final-transaction failure')
