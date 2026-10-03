@@ -8,6 +8,7 @@ from .identity import SubjectIdentityRepository
 from .scene import canonical, digest, require, SceneId
 from .scene_repository import SceneRepository
 from .source_lineage_storage import evidence_read_snapshot
+from .context_history import audit_call
 
 
 class ContextCheckAudit:
@@ -74,8 +75,8 @@ class ContextCheckAudit:
         require(c.execute('SELECT coverage FROM mind_context_revision').fetchone()[0]==PROFILE,'Unknown C1 coverage')
         repo=ContextRepository(c); counts=[0,0,0,0,0]
         for row in c.execute('SELECT scene_id,phase,attempt FROM mind_context_calls ORDER BY scene_id,phase,attempt'):
-            call=repo.call(*tuple(row))
-            require(call is not None and call['phase']=='g0','Uninstalled Context recovery phase')
+            call=audit_call(c,*tuple(row))
+            require(call is not None and call['phase'] in ('g0','g1'),'Uninstalled Context recovery phase')
             counts[0]+=1
         for row in c.execute('SELECT scene_id FROM mind_context_uses ORDER BY scene_id'):
             require(repo.use(row[0]) is not None,'Missing Context use'); counts[1]+=1

@@ -61,10 +61,13 @@ class ContextRepository:
         import json
         v=json.loads(row['data_json'])
         require(canonical(v)==row['data_json'] and digest(v)==row['digest'] and v['contract']=='context-use-v1'
-                and v['scene']==scene and v['subject']==row['subject_id'],'Corrupt Context use')
+                and v['scene']==scene and v['subject']==row['subject_id']
+                and set(v)=={'contract','scene','subject','turn','acceptance','phases'},'Corrupt Context use')
         from ..db.reply_acceptance import read_completion, digest as home_digest
         acceptance,_=read_completion(self.connection,v['turn'])
-        require(v['acceptance']==home_digest(acceptance) and 1<=len(v['phases'])<=2,'Missing Home Context acceptance')
+        require(v['acceptance']==home_digest(acceptance) and 1<=len(v['phases'])<=2
+                and [p[0] for p in v['phases']] in (['g0'],['g0','g1'])
+                and v['phases'][-1][1]==acceptance['attempt'],'Missing Home Context acceptance')
         for phase,attempt in v['phases']:
             call=self.call(scene,phase,attempt)
             require(call is not None and call['subject']==v['subject'],'Missing Context call/use')

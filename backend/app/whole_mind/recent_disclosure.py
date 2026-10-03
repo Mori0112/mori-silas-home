@@ -159,10 +159,13 @@ class DisclosureRepository:
             require(use['phases'][0][0]=='g0' and (len(use['phases'])==1 or
                     len(use['phases'])==2 and use['phases'][1][0]=='g1'), 'Unsupported producer')
             call = repo.call(expected[0]['scene_id'], *use['phases'][0])
+            from .context_history import audit_call
+            audit_call(self.c,expected[0]['scene_id'],*use['phases'][0])
             inputs = list(call['refs'])
             if len(use['phases'])==2:
                 from .context_search import historical_input_refs
                 last=repo.call(expected[0]['scene_id'],*use['phases'][1])
+                audit_call(self.c,expected[0]['scene_id'],*use['phases'][1])
                 require(last['refs']==call['refs'],'G1 lost G0 influence')
                 inputs+=historical_input_refs(self.c,last,SubjectId.from_database(subject))
             require(call['turn']==target_row['turn_id'] and use['turn']==target_row['turn_id'], 'Foreign producer turn')
