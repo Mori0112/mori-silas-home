@@ -28,6 +28,18 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
             return connect(*args,**kwargs,factory=Connection)
         number=0
         observations=[]
+        from app.whole_mind.context_runtime import run_context
+        def observed_context(e,*args):
+            try:return run_context(e,*args)
+            except Exception as error:
+                import traceback
+                print('RESUME_FAILURE='+json.dumps(dict(round=number,error=repr(error),
+                    denial=e.last_denial,stats=e.read_stats,selected=len(e.refs or []),
+                    service_stats=e.reader.check_service.stats if e.reader else None,
+                    pulse_lost=e.pulse.lost.is_set(),
+                    context_accepted=self.c.execute('SELECT count(*) FROM mind_context_uses').fetchone()[0])),flush=True)
+                traceback.print_exc()
+                raise
         async def turn(app,session,label,observe=False):
             nonlocal number
             if number%3==0: await asyncio.sleep(1.05)
@@ -56,7 +68,8 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
                 print('RESUME_READS='+json.dumps(dict(label=label,queries=sorted(
                     Work.reads.items(),key=lambda item:item[1][1],reverse=True))),flush=True)
             return result
-        with patch.object(sqlite3,'connect',measured):
+        with patch.object(sqlite3,'connect',measured),patch(
+                'app.whole_mind.context_runtime.run_context',side_effect=observed_context):
             app=self.app()
             async with app.router.lifespan_context(app):
                 # Coverage verifies a selected reply plus its direct parent's
