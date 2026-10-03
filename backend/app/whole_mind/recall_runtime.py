@@ -249,10 +249,15 @@ class RecallDispatcher:
                             work=work.value())
                     else:
                         encoded,evidence=self.resolve_part(request,resolve,view,query,events,p.output_limit)
+                    if e.access.capability=='controlled-context-v1':
+                        from .context_search import disclosure_supply
+                        if not disclosure_supply(e,decode(encoded.decode(),10000)):
+                            encoded=None
                     require(self.connection.in_transaction,'Recall accepting transaction interrupted')
-                    self.repository.append_event(request['id'],attempt,'supplied',kind,dict(**evidence,
-                        wire_digest=hashlib.sha256(encoded).hexdigest(),output_bytes=len(encoded),
-                        at=e.composition.clock(),reservation=r['id']))
+                    if encoded is not None:
+                        self.repository.append_event(request['id'],attempt,'supplied',kind,dict(**evidence,
+                            wire_digest=hashlib.sha256(encoded).hexdigest(),output_bytes=len(encoded),
+                            at=e.composition.clock(),reservation=r['id']))
                 # Known local output withheld by a final denial is zero bytes,
                 # not zero dispatch/input consumption. Accounting has its own
                 # current authority; no former Scene permit is resurrected.

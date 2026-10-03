@@ -96,3 +96,60 @@ class ContextSearchTests(unittest.IsolatedAsyncioTestCase):
         print('G0_S0_G1='+json.dumps(dict(phases=[w['kind'] for w in self.adapter.received],
             bytes=[len(canonical(w).encode()) for w in self.adapter.received],
             actual_calls=len(reservations),cap=[4,100000,10000],home=result['data']['turn']['status'])),flush=True)
+
+    async def test_recall_source_withdrawal_after_supply_blocks_g1_keeps_consumption(self):
+        await self.seed()
+        from app.db.connection import connect_existing_database
+        from app.db.repositories import MessageRepository
+        from contextlib import closing
+        root=self.seed_result['mori_messages'][0]['id']
+        def hook(phase):
+            if phase=='context_before_g1':
+                with closing(connect_existing_database(self.path)) as other:
+                    MessageRepository(other).soft_delete(root)
+        app=self.app(hook=hook)
+        _,result=await self.execute(app,'请找旧雨')
+        self.assertEqual(result['data']['turn']['status'],'failed')
+        self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
+        self.assertFalse(result['data']['silas_messages'])
+        request=RecallRepository(self.c).read(self.c.execute('SELECT id FROM mind_recall_requests').fetchone()[0])
+        events=RecallRepository(self.c).events(request['id'])
+        self.assertEqual(len(events),2)
+        self.assertEqual(BudgetRepository(self.c).read(events[-1]['body']['reservation'])['state'],'settled')
+        self.assertEqual(self.c.execute("SELECT count(*) FROM mind_context_calls WHERE phase='g1'").fetchone()[0],0)
+
+    async def test_indirect_recall_influence_blocks_later_expression_not_clean_input(self):
+        await self.seed()
+        app=self.app()
+        _,first=await self.execute(app,'这次搜索')
+        self.assertEqual(first['data']['turn']['status'],'completed',first)
+        reply=first['data']['silas_messages'][0]['id']
+        root=self.seed_result['mori_messages'][0]['id']
+        from app.whole_mind.recent_disclosure import DisclosureRepository,DisclosureChange
+        from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID
+        import uuid
+        change=DisclosureChange(str(uuid.uuid4()),CANONICAL_SILAS_SUBJECT_ID.to_database(),root,0)
+        DisclosureRepository(self.c,lambda c,r:r==change).restrict(change)
+        await asyncio.sleep(1.05)
+        app=self.app();self.adapter=ContextAdapter()
+        app=fixture.SceneDispatchTests.app(self,adapter=self.adapter,scene=self.scene)
+        _,later=await self.execute(app,'新的干净输入')
+        self.assertEqual(later['data']['turn']['status'],'completed',later)
+        actual=[m['id'] for m in self.adapter.received[0]['messages']]
+        self.assertNotIn(root,actual);self.assertNotIn(reply,actual)
+        self.assertEqual(actual,[later['data']['mori_messages'][0]['id']])
+        self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
+
+    async def test_preexisting_disclosure_restriction_does_not_supply_search_body(self):
+        await self.seed()
+        from app.whole_mind.recent_disclosure import DisclosureRepository,DisclosureChange
+        from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID
+        import uuid
+        root=self.seed_result['mori_messages'][0]['id']
+        change=DisclosureChange(str(uuid.uuid4()),CANONICAL_SILAS_SUBJECT_ID.to_database(),root,0)
+        DisclosureRepository(self.c,lambda c,r:r==change).restrict(change)
+        _,result=await self.execute(self.app(),'搜索已不可披露的雨')
+        self.assertEqual(result['data']['turn']['status'],'failed')
+        self.assertEqual((self.adapter.calls,self.provider.calls),(1,0))
+        self.assertEqual(self.c.execute("SELECT count(*) FROM mind_recall_events WHERE stage='supplied'").fetchone()[0],0)
+        self.assertFalse(result['data']['silas_messages'])

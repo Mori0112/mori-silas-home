@@ -19,7 +19,7 @@ from .raw_evidence import RawEvidenceId
 from .memory_repository import MemoryRepository
 from .recall_repository import RecallRepository
 from .recall_runtime import RecallDispatcher
-from .recall import RecallQuery
+from .recall import RecallQuery, RESULT
 from .recall_sources import MemoryReadView
 from .recall_scan import SearchWork, SearchReadConnection
 from . import memory
@@ -184,6 +184,18 @@ def validate_supply(e):
     return True
 
 
+def disclosure_supply(e,wire):
+    """Final Context recipient checks, preserving synchronized owner denials."""
+    try:
+        require(e.read_profile is not None and wire.get('v')==RESULT,
+                'Unsupported Context handoff')
+        make_recall_refs(e,wire)
+        return True
+    except (ValueError,RuntimeError) as error:
+        e.last_denial=str(error)
+        return False
+
+
 def search_then_answer(e,output,messages,evidence):
     from .context_runtime import validate_output
     from .decision_scope import DecisionScopeRepository
@@ -201,8 +213,11 @@ def search_then_answer(e,output,messages,evidence):
     wire=RecallDispatcher(e).run(e.search_request)
     e.search_wire=wire;e.search_refs=None
     with immediate_transaction(e.connection):
-        allowed=e.accepting('context_result') and validate_supply(e)
-        if allowed: e.search_refs=make_recall_refs(e,wire)
+        try:
+            allowed=e.accepting('context_result') and validate_supply(e)
+            if allowed: e.search_refs=make_recall_refs(e,wire)
+        except (ValueError,RuntimeError) as error:
+            e.last_denial=str(error);allowed=False
     require(allowed,'Context Recall consumer refused')
     e.material=dict(e.material,recall=wire)
     e.phase='g1'
