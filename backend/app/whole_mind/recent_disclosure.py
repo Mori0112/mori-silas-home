@@ -95,14 +95,28 @@ class DisclosureRepository:
         if self._read_changes != self.c.total_changes:
             self._reads.clear()
         self._read_changes = self.c.total_changes
-        if key not in self._reads:
-            if len(self._reads) >= 128:
-                self._reads.clear()  # finite optimization, not a new permission
-            value = read()
-            if self._read_changes == self.c.total_changes:
-                self._reads[key] = value
+        if key in self._reads:
+            value = self._reads.pop(key)
+            self._reads[key] = value  # least recently used within each class
             return value
-        return self._reads[key]
+        before = self.c.total_changes
+        value = read()
+        # A nested callback may itself admit values or observe a write. Its
+        # updated _read_changes must not hide a mutation from this parent.
+        if before != self.c.total_changes:
+            self._reads.clear()
+            return value
+        if len(self._reads) >= 128:
+            def expensive(item):
+                return isinstance(item, tuple) and item[0] in ('producer', 'historical-wire')
+            victim = next((item for item in self._reads if not expensive(item)), None)
+            if victim is None:
+                if not expensive(key):
+                    return value  # auxiliary miss still performed a real read
+                victim = next(iter(self._reads))
+            del self._reads[victim]  # one capacity eviction, never invalidation
+        self._reads[key] = value
+        return value
 
     def restrict(self, change):
         require(type(change) is DisclosureChange and callable(self.authorize), 'Named source authority required')

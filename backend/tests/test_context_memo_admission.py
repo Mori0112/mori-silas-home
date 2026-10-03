@@ -46,6 +46,23 @@ class MemoAdmissionTests(unittest.TestCase):
             self.assertNotIn(('producer', 'parent'), repo._reads)
             self.assertEqual(repo._read_once(('producer', 'parent'), lambda: 2), 2)
 
+    def test_all_expensive_full_rejects_auxiliary_admission_not_its_read(self):
+        repo = DisclosureRepository(self.c)
+        calls = []
+        with immediate_transaction(self.c), repo.input_reads():
+            for n in range(128):
+                repo._read_once(('producer', n), lambda n=n: n)
+            for _ in range(2):
+                repo._read_once(('completion', 0), lambda: calls.append('read'))
+            self.assertEqual(calls, ['read', 'read'])
+            self.assertEqual(len(repo._reads), 128)
+            self.assertNotIn(('completion', 0), repo._reads)
+            repo._read_once(('producer', 0), lambda: self.fail('not retained'))
+            repo._read_once(('producer', 128), lambda: 128)
+            self.assertNotIn(('producer', 1), repo._reads)
+            self.assertIn(('producer', 0), repo._reads)
+            self.assertEqual(len(repo._reads), 128)
+
 
 if __name__ == '__main__':
     unittest.main()

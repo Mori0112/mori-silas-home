@@ -233,7 +233,7 @@ class ContextReplyScopeTests(unittest.IsolatedAsyncioTestCase):
         def read(n): reads.append(n);return n
         with immediate_transaction(c),repo.input_reads():
             for n in range(129): self.assertEqual(repo._read_once(n,lambda n=n:read(n)),n)
-            self.assertEqual(len(repo._reads),1)
+            self.assertEqual(len(repo._reads),128)
             repo._read_once(0,lambda:read(0));self.assertEqual(len(reads),130)
         self.assertEqual(repo._reads,{})
         with self.assertRaises(RuntimeError):
