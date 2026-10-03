@@ -193,6 +193,16 @@ class RecallDispatcher:
         require(resolve is not None or not prior or after is not None,
                 'Recall range already ended; no implicit restart or free replay')
         kind='resolve' if resolve else 'search'
+        if e.access.capability=='controlled-context-v1':
+            # Before optional/local spending preserve a conservative G1 slot on
+            # every original chain pool. Real shared-pool races still resolve in
+            # the authoritative reserve transaction; this is not a spend permit.
+            chain=self.budget.read(request['chain'])
+            for identity in chain['pools']:
+                pool=self.budget.read(identity)
+                need=[2,2*p.request_limit,2*p.output_limit]
+                require(all(pool['used'][i]+pool['held'][i]+need[i]<=pool['cap'][i] for i in range(3)),
+                        'Context search must leave room for final answer')
         body=dict(contract='recall-dispatch-v1',request=request['id'],scope=scope,query=query.value(),
             attempt=attempt,kind=kind,after=after,resolve=resolve,configuration=p.configuration,
             capability=recall.CAPABILITY,output_limit=p.output_limit,unit=UNIT,
@@ -251,7 +261,7 @@ class RecallDispatcher:
                         encoded,evidence=self.resolve_part(request,resolve,view,query,events,p.output_limit)
                     if e.access.capability=='controlled-context-v1':
                         from .context_search import disclosure_supply
-                        if not disclosure_supply(e,decode(encoded.decode(),10000)):
+                        if encoded is not None and not disclosure_supply(e,decode(encoded.decode(),10000)):
                             encoded=None
                     require(self.connection.in_transaction,'Recall accepting transaction interrupted')
                     if encoded is not None:
@@ -283,11 +293,14 @@ class RecallDispatcher:
     def resolve_part(self,request,selection,view,query,events,output_limit):
         """Finite authorized expansion, itself a real same-chain invocation."""
         keys(selection,'page section candidate offset')
-        require(selection['section'] in ('context','candidate','trace') and type(selection['offset']) is int
+        require(selection['section'] in ('context','candidate','trace','context_handoff') and type(selection['offset']) is int
                 and selection['offset']>=0 and type(selection['page']) is int,'Unknown Recall resolver request')
         supplied=[v for v in events if v['stage']=='supplied' and v['kind']=='search']
         require(0<=selection['page']<len(supplied),'Missing Recall page reader')
         page=supplied[selection['page']]
+        if selection['section']=='context_handoff':
+            from .context_search import reacquire_page
+            return reacquire_page(self,request,selection,view,query,events,output_limit)
         if selection['section']=='context':
             require(selection['candidate'] is None,'Context resolver has no candidate')
             value=context_metadata(request,page,selection['page'],query.source)

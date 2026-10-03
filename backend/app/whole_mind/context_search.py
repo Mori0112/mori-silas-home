@@ -116,7 +116,10 @@ def page_for(c,request,wire):
     require(repository.read(request['id'])==request,'Changed Context query acceptance')
     pages=[v for v in repository.events(request['id']) if v['stage']=='supplied' and v['kind']=='search']
     require(len(pages)==1 and wire['page']==0,'Only one Context search page is installed')
-    page=pages[0];raw=canonical(wire).encode()
+    reacquired=[v for v in repository.events(request['id']) if v['stage']=='supplied'
+                and v['kind']=='resolve' and v['body'].get('selection',{}).get('section')=='context_handoff']
+    require(len(reacquired)<=1,'Repeated Context reacquisition')
+    page=reacquired[0] if reacquired else pages[0];raw=canonical(wire).encode()
     require(page['body']['metadata']==repository.evidence_wire(wire)
             and page['body']['wire_digest']==hashlib.sha256(raw).hexdigest()
             and page['body']['output_bytes']==len(raw),'Changed actual Recall supply')
@@ -133,7 +136,8 @@ def historical_input_refs(c,call,subject):
             and request['subject']==subject.to_database(),'Foreign G1 request')
     events=repository.events(item['request'])
     page=next((v for v in events if v['id']==item['event']),None)
-    require(page is not None and page['stage']=='supplied' and page['kind']=='search'
+    require(page is not None and page['stage']=='supplied' and (page['kind']=='search' or
+            page['kind']=='resolve' and page['body'].get('selection',{}).get('section')=='context_handoff')
             and page['body']['wire_digest']==item['wire_digest'],'Missing exact G1 handoff')
     leaves=source_leaves(c,subject,page['body']['metadata'])
     ids=list(dict.fromkeys(identity for identity,pin in leaves))
@@ -211,7 +215,10 @@ def search_then_answer(e,output,messages,evidence):
                 e.search_request=RecallRepository(e.connection).append(e,output,scope)
         require(allowed,'Context query acceptance refused')
         e.composition.phase_hook('context_query_accepted')
-    wire=RecallDispatcher(e).run(e.search_request)
+    prior=RecallRepository(e.connection).events(e.search_request['id'])
+    supplied=[v for v in prior if v['stage']=='supplied' and v['kind']=='search']
+    selection=dict(page=0,section='context_handoff',candidate=None,offset=0) if supplied else None
+    wire=RecallDispatcher(e).run(e.search_request,resolve=selection)
     e.search_wire=wire;e.search_refs=None
     with immediate_transaction(e.connection):
         try:
@@ -242,8 +249,10 @@ def restore_accepted_query(e,request):
     require(len(rows)==1,'Missing exact accepted query input')
     original=rows[0][0]; call=repo.call(request['scene'],'g0',original)
     require(repo.profile(request['scene'],'g0',original)==e.read_profile,'Changed Context read purpose')
-    require(not RecallRepository(e.connection).events(request['id']),
-            'Existing search handoff requires explicit current paid result continuation')
+    events=RecallRepository(e.connection).events(request['id'])
+    require(not events or len(events)==2 and events[0]['stage']=='started'
+            and events[1]['stage']=='supplied' and all(v['kind']=='search' for v in events),
+            'Only one settled search can be reacquired; unknown/repeated invocation refused')
     e.reader=RecentReader(e);e.refs=call['refs'];e.omission=call['omission']
     e.search_request=request
     e.search_scope=e.composition.recall.issue(e,RecallQuery.parse(request['output']['query']))
@@ -260,3 +269,41 @@ def restore_accepted_query(e,request):
             e.last_denial=str(error);allowed=False
     require(allowed,'Accepted query inputs no longer available')
     return original
+
+
+def reacquire_page(dispatcher, request, selection, view, query, events, output_limit):
+    """Paid exact slice read, never historical_wire or a second scan/rerank.
+
+    Called only inside the current Recall supply transaction after one new
+    budget handoff. Old metadata fixes identity/range, not current permission.
+    """
+    e=dispatcher.e
+    require(request['contract']=='context-recall-acceptance-v1' and e.read_profile is not None
+            and selection==dict(page=0,section='context_handoff',candidate=None,offset=0),
+            'Context reacquisition is not a general resolver')
+    pages=[v for v in events if v['stage']=='supplied' and v['kind']=='search']
+    require(len(events)==2 and len(pages)==1,'Only one paid Context reacquisition installed')
+    page=pages[0]
+    wire=json.loads(canonical(page['body']['metadata']))
+    for item in wire['candidates']:
+        kind,identity,version=item['source']
+        if kind=='memory':
+            pin=OwnerPin('memory',uuid.UUID(identity),version,memory.CONTRACT,e.access.subject)
+            accepted,reason=view.read(pin,query.purpose)
+            if accepted is None: return None,None
+            text=json.loads(accepted.record)['content']
+        else:
+            with view.work.sql(): value,reason=view.read(identity,current=True)
+            if value is None: return None,None
+            require(value['version']==version,'Reacquisition cannot repoint source')
+            text=value['content']
+        bounds,stored,sha,whole=item['body']
+        require(stored is None and digest(text)==whole,'Changed reacquisition source')
+        raw=text.encode()[bounds[0]:bounds[1]]
+        require(hashlib.sha256(raw).hexdigest()==sha,'Changed reacquisition slice')
+        item['body'][1]=raw.decode('utf-8')
+    raw=canonical(wire).encode()
+    require(len(raw)<=output_limit and hashlib.sha256(raw).hexdigest()==page['body']['wire_digest'],
+            'Reacquisition changed original handoff')
+    return raw,dict(selection=selection,original_event=page['id'],metadata=page['body']['metadata'],
+                    work=view.work.value())

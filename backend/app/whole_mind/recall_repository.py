@@ -370,7 +370,16 @@ class RecallRepository:
                             and 0<=selection['page']<len(pages),'Resolver lacks previously supplied page')
                     page=pages[selection['page']]
                     from .recall_handoff import context_metadata, trace_metadata, resolver_wire
-                    if body.get('denied'):
+                    if selection['section']=='context_handoff':
+                        keys(body,'selection original_event metadata work wire_digest output_bytes at reservation')
+                        require(value['contract']=='context-recall-acceptance-v1'
+                                and selection==dict(page=0,section='context_handoff',candidate=None,offset=0)
+                                and len(starts)==2 and body['original_event']==page['id']
+                                and body['metadata']==page['body']['metadata'],
+                                'Changed or repeated Context slice reacquisition')
+                        raw=canonical(self.historical_wire(body['metadata'],SubjectId.from_database(value['subject']))).encode()
+                        require(body['wire_digest']==page['body']['wire_digest'],'Reacquisition changed original slice')
+                    elif body.get('denied'):
                         keys(body,'selection denied work wire_digest output_bytes at reservation')
                         require(body['denied']=='owner_denied' and selection['section']=='candidate','Unknown resolver denial')
                         raw=canonical(dict(v='recall-resolver-v1',ref=identity,denied=body['denied'])).encode()
