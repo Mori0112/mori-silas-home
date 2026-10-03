@@ -162,13 +162,13 @@ class DisclosureRepository:
             scene=expected[0]['scene_id']
             phase,attempt=use['phases'][0]
             call=self._read_once(('historical-wire',scene,phase,attempt),
-                                lambda:audit_call(self.c,scene,phase,attempt))
+                                lambda:audit_call(self.c,scene,phase,attempt,evidence_reader=self._historical_evidence))
             inputs = list(call['refs'])
             if len(use['phases'])==2:
                 from .context_search import historical_input_refs
                 phase,attempt=use['phases'][1]
                 last=self._read_once(('historical-wire',scene,phase,attempt),
-                                    lambda:audit_call(self.c,scene,phase,attempt))
+                                    lambda:audit_call(self.c,scene,phase,attempt,evidence_reader=self._historical_evidence))
                 require(last['refs']==call['refs'],'G1 lost G0 influence')
                 inputs+=historical_input_refs(self.c,last,SubjectId.from_database(subject))
             require(call['turn']==target_row['turn_id'] and use['turn']==target_row['turn_id'], 'Foreign producer turn')

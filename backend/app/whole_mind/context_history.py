@@ -36,7 +36,7 @@ def historical_evidence(c,pin,subject,source):
         'Input was not eligible at acceptance')
 
 
-def message(c,ref,subject):
+def message(c,ref,subject,*,evidence_reader=None):
     from .context_input import model_message
     require(type(ref) is dict and set(ref)=={'id','version','session','turn','role','captured_at','digest'}|
             ({'evidence'} if ref.get('role')=='mori' else {'acceptance','producer'}),'Unknown historical Context ref')
@@ -47,7 +47,8 @@ def message(c,ref,subject):
             and type(ref['captured_at']) is int and ref['captured_at']>=0,'Unknown historical Context source')
     if ref['role']=='mori':
         pin=decode_pin(ref['evidence'])
-        historical_evidence(c,pin,subject.to_database(),row)
+        if evidence_reader is None: historical_evidence(c,pin,subject.to_database(),row)
+        else: evidence_reader(pin,subject.to_database(),row)
     else:
         require(ref['role']=='silas','Unsupported Context historical role')
         accepted,_=read_completion(c,row['turn_id'])
@@ -60,7 +61,7 @@ def message(c,ref,subject):
     return value
 
 
-def audit_call(c,scene,phase,attempt):
+def audit_call(c,scene,phase,attempt,*,evidence_reader=None):
     """Independent local wire/owner validation, without recursive old chains."""
     from .context_runtime import PREFIX
     repo=ContextRepository(c);v=repo.call(scene,phase,attempt)
@@ -79,7 +80,7 @@ def audit_call(c,scene,phase,attempt):
         "AND json_extract(state_json,'$.status')='running' AND json_extract(state_json,'$.sealed')=? LIMIT 1",
         (scene,v['attempt'],v['fence'],v['epoch'],attempt,state['sealed'])).fetchone()
     require(history is not None,'Missing Context accepted running history')
-    values=[message(c,r,subject) for r in v['refs']]
+    values=[message(c,r,subject,evidence_reader=evidence_reader) for r in v['refs']]
     require(values==sorted(values,key=lambda m:(m['at'],m['id'])),'Historical Context order changed')
     require({m['id'] for m in snapshot['messages']} <= {m['id'] for m in values},'Missing current Scene input')
     recall=None
@@ -87,7 +88,7 @@ def audit_call(c,scene,phase,attempt):
         from .context_search import historical_input_refs
         from .recall_repository import RecallRepository
         refs=historical_input_refs(c,v,subject)
-        for ref in refs: message(c,ref,subject)
+        for ref in refs: message(c,ref,subject,evidence_reader=evidence_reader)
         r=RecallRepository(c)
         pages=r.events(v['recall']['request'])
         page=next(p for p in pages if p['id']==v['recall']['event'])
