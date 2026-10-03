@@ -182,7 +182,7 @@ def transition(command, old):
             require(old["status"] != "completed" and (old["status"] not in ACTIVE or now >= old["deadline"]
                     or args["epoch"] > old["epoch"]), "Scene is still owned")
             require(args["assessment"] in ("prepare", "sealed", "reserved", "explicit_retry", "committed"), "Recovery requires verified continuation")
-            require(args["assessment"] != "committed" or old["capability"] in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1"), "Wrong continuation capability")
+            require(args["assessment"] != "committed" or old["capability"] in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1", "controlled-context-v1"), "Wrong continuation capability")
             require(integer(args["epoch"]) >= old["epoch"], "Old deployment epoch")
             if old["home_turn"] is not None:
                 require(old["home_attempt"] < integer(args["home_attempt"]) <= MAX_ATTEMPTS, "Home/Scene attempts cannot diverge")
