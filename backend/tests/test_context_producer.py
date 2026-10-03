@@ -90,7 +90,7 @@ class ContextProducerTests(unittest.IsolatedAsyncioTestCase):
         from app.whole_mind.recall_scan import SearchWork
         from app.db.repositories import DEFAULT_SESSION_ID
         from app.db.connection import immediate_transaction
-        query=RecallQuery(source='accepted_silas_reply',reason='original_words',exact_id=identity)
+        query=RecallQuery(source='accepted_silas_reply',reason='original_words',exact=identity)
         with immediate_transaction(self.c):
             view=ChatReadView(self.c,SUBJECT,DEFAULT_SESSION_ID,query,lambda:True,SearchWork(self.c))
             value,reason=view.read(identity,current=True)

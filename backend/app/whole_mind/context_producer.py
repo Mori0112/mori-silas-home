@@ -57,7 +57,10 @@ def walk_producer(walk, value, depth, semantic):
             raise _Denied('historical_context_result_cannot_upgrade_to_fact')
         for item in event['body']['metadata']['candidates']:
             kind,identity,version=item['source']
-            qualified=next(q for q in event['body']['qualified'] if q['source']==dict(kind=kind,id=identity,version=version))
+            matches=[q for q in event['body']['qualified'] if
+                     [q['source'][k] for k in ('kind','id','version')]==[kind,identity,version]]
+            require(len(matches)==1,'Missing/duplicate exact supplied source')
+            qualified=matches[0]
             if kind=='memory':
                 pin=OwnerPin('memory',uuid.UUID(identity),version,memory.CONTRACT,walk.subject)
                 h=walk.walk(DependencyInput(pin,Purpose.SEMANTIC_CONTENT),depth+1)
