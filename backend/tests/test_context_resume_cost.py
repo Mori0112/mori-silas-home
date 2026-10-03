@@ -54,7 +54,9 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(sqlite3,'connect',measured):
             app=self.app()
             async with app.router.lifespan_context(app):
-                for _ in range(16): await turn(app,DEFAULT_SESSION_ID,'warmup')
+                # Two full windows remove the legacy/Context boundary from
+                # both direct owner-preimage shapes before comparing costs.
+                for _ in range(32): await turn(app,DEFAULT_SESSION_ID,'warmup')
                 await turn(app,DEFAULT_SESSION_ID,'before',True)
             # Public Home intentionally supports only its default session.
             # Separate legacy calls consume their own current batch (no recent
@@ -66,9 +68,15 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
                 for _ in range(48): await turn(old,DEFAULT_SESSION_ID,'independent-history')
             app=self.app()
             async with app.router.lifespan_context(app):
-                for _ in range(16): await turn(app,DEFAULT_SESSION_ID,'warmup-after')
+                for _ in range(32): await turn(app,DEFAULT_SESSION_ID,'warmup-after')
                 await turn(app,DEFAULT_SESSION_ID,'after',True)
         self.assertEqual([r['sources'] for r in observations],[31,31])
+        # Returned preimages must not scale with the unrelated old chain. VM
+        # can differ with indexed lookup depth; these are finite observations,
+        # not a claim of constant-time operation for every database size.
+        self.assertLessEqual(observations[1]['costs']['rows'],observations[0]['costs']['rows']+64)
+        self.assertLessEqual(observations[1]['costs']['value_bytes'],
+                             observations[0]['costs']['value_bytes']+65536)
         self.assertEqual(self.provider.calls,0)
         for sql in ('SELECT * FROM mind_recent_expected_edges WHERE target=?',
                     'SELECT 1 FROM mind_recent_owner_pending LIMIT 1'):
