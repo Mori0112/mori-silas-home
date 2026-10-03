@@ -122,9 +122,9 @@ class ContextCandidateMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ContextCheckAudit(self.c).audit_recovery_state(),(2,2,0,0,0))
         self.assertEqual(list(self.c.execute('PRAGMA foreign_key_check')),[])
         for table in ('mind_context_calls','mind_context_uses'):
-            for sql in ('UPDATE '+table+' SET data_json=data_json', 'DELETE FROM '+table,
+            for statement in ('UPDATE '+table+' SET data_json=data_json', 'DELETE FROM '+table,
                         'INSERT OR REPLACE INTO '+table+' SELECT * FROM '+table):
-                with self.assertRaises(sqlite3.IntegrityError):self.c.execute(sql)
+                with self.assertRaises(sqlite3.IntegrityError):self.c.execute(statement)
         self.assertEqual(migrator.upgrade_database(self.path).applied_versions,())
         self.assertEqual(self.c.execute('SELECT checksum FROM schema_migrations WHERE version=20').fetchone()[0],hashlib.sha256(raw).hexdigest())
         sql.write_bytes(raw+b'\n-- different checksum\n')
