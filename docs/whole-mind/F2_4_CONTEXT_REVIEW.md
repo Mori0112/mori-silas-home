@@ -996,3 +996,118 @@ whole-package prereview. Full B2, mandatory old C1 audit defects, whole-work
 hard bounds, strict inventory/compatibility/encrypted recovery and final freeze
 remain incomplete. C1 stays frozen; its reader is not removed. No whole-backend
 run yet. NOT APPROVED / production durable Active BLOCKED / Stage2D INCOMPLETE.
+
+## 2026-10-03 continuation checkpoint — cost/liveness FAILED; expansion stopped
+
+This section supersedes the immediately preceding in-progress status, not its
+historical results. Authority §6.2 explicitly requires a stop if local remedies
+cannot establish acceptable finite behavior. That condition has been reached.
+Frozen runtime/tests: `571fae12ab08f66121b52987f03b949873214c0a`; subsequent
+changes are restricted to PROJECT_STATUS and this record. Same original
+worktree/branch/base; no reset/stash/cleanup, quota/lease increase, C1 fallback,
+production activation, push, PR, merge, or whole-backend run.
+
+### Actual outcome, not a completed B1/B2
+
+- Narrow SQL/range/pending work, per-call profile binding and a small genuine
+  G0→paid S0→G1→Home path exist. The old Recall protocol is not silently renamed.
+  Already-accepted query continuation is limited to the pre-S0-event case;
+  settled/unknown effects are read back rather than blindly regenerated.
+- Historical Context inputs are now independently reconstructed against the
+  actual paid wire and exact pins. Tests first exposed a self-consistent altered
+  refs/hash passing the former audit. Historical validity does not require
+  present disclosure permission; current acceptance still does.
+- Mandatory ContextCheckAudit checks closed fields, actual issued attempt/fence,
+  immutable job fields across contiguous pages, nondecreasing root and no
+  post-terminal continuation. This is NOT a replay proof of every frontier
+  transition or closure of the frozen C1 H1/H2/M1/M2/M3/cold failures.
+- A named owner-read byte/VM meter was added at final disclosure verification.
+  Its 8MiB/4m-VM engineering bounds are per check, not a whole-operation bound.
+  Capture/maintenance/accept-reply parts are not all covered. Returned payload
+  bytes are not peak RAM, all SQLite allocations, provider tokens or billing.
+  Stronger historical reads exposed the remaining cost/liveness problem.
+
+### New evidence after the preceding table (results never added together)
+
+| Commit / original log | Actual result and limit |
+|---|---|
+| `49fed7a2` / context-history-red.log | 2 run /1 pass /1 genuine FAIL: self-consistent refs/hash accepted without exact paid-wire proof. |
+| `2e4ae688` / context-history-first-fix.log | 20/20, historical wire + adjacent scope. |
+| `35a5d12e` / history-integrity-cost-forward.log | 2/2, 363.470s: same-window history49→146 and actual pinned-v23 nonempty upgrade through0028, failure rollback/schema/checksum/repeat. |
+| `94707ed8` / bounded-owner-first.log | 10/10, 78.336s:2 historical+7 search+real24+new-process2. This precedes the later exact-pin/meter changes. |
+| `66357fac` / context-legacy-audit-red.log | 4 run /2 pass /1 FAIL /1 ERROR: cross-page immutable-job mismatch accepted; meter cursor lacked rowcount. |
+| `98c8f064` / context-legacy-audit-green.log | Misleading historical filename preserved:13 run /12 pass /1 missing-module loader ERROR, NOT13/13. |
+| Same / bounded-cost-and-owner-regression.log | 12 run /11 pass /1 cost FAIL,98.981s. The11 strict-owner tests pass. |
+| `ea86da52` / bounded-cost-denial-diagnostic.log | 1 FAIL; diagnostic itself used the fixture connection across threads and masked the original exception. Not cause evidence. |
+| `857d33c3` / bounded-cost-denial-owned-connection.log | 1 FAIL,78.035s; observer uses the execution-owned connection:round25, pulse_lost, no new reply. |
+| `571fae12` / bounded-cost-exact-preimage-reuse.log | **17 run /16 pass /1 FAIL**,166.977s;5 historical and11 strict-owner tests pass, cost test fails at round39. Clean start/end SHA identical. |
+
+The final narrow change reuses exact historical Evidence preimages through the
+existing same-transaction128-entry memo. It does not cache current authority;
+writes invalidate it and first-INSERT callbacks still clear/recheck. It delayed
+the failure from25 to39; this is NOT a fix or evidence of acceptable continuity.
+No additional implementation or test run follows this stop.
+
+### Concrete cost/liveness boundary
+
+At857d33c3 round25: selected31; accepted Context replies24; last completed check
+1290475 returned owner-payload bytes /256800 sampled VM; aggregate service meter
+6158757 bytes /1221600 VM. At571fae12 round39: selected31; accepted replies38;
+last check2086702 bytes /305600 VM; aggregate9405882 bytes /1357300 VM.
+Both report `Recent grant expired/revoked`, `pulse_lost=true`,
+`Context reply not accepted`; failing Home turn has no Silas message.
+Turn timestamps span about5.426s and5.808s respectively. These are observations,
+not a fixed maximum supported number of chat turns.
+
+The precise underlying heartbeat exception was NOT captured. Static mechanism:
+scene_runtime.py's existing supervisor wakes every5000ms, opens a separate
+connection with0.25s timeout and attempts BEGIN IMMEDIATE/renew; any exception
+sets lost. Complete owner preimages and wire reconstruction are reread at
+multiple acceptance boundaries, some inside the writer transaction. Lock/busy
+contention is a plausible hot-path explanation, **not a captured SQLITE_BUSY
+or proven sole cause**. No Scene heartbeat/lease policy was changed.
+
+Before these later changes, the35a5d12 equal-shape run did reach49/146: Context
+reads930 /17275680 bytes at both; expected-edge reads5642 /4474470 at both;
+whole observed VM1514300→1566200, returned values40119224→40213766 bytes,
+5.0127→4.9451s. The final571fae12 run failed in its48-round warmup and never
+reached that comparison. Old stable measurements cannot certify the new SHA.
+Likewise94707ed8's24+2 and prior49e321a's39/39 remain only their own evidence.
+
+### Limited readonly review and unfinished scope
+
+The cost/profile limited review's Medium reverse-profile defect was fixed and
+rechecked at75c51565. A further readonly check covered only94707ed..571fae12
+historical audit/exact-pin/memo/meter changes; no confirmed new finding was
+reported. Its raw report predates the final failing run and is preserved as-is,
+with that timing identified in the export. Neither is the intended whole-package
+prereview or performance approval; no full review is claimed.
+
+Still incomplete:
+
+1. Acceptable bounded cost/liveness in the strengthened final path; scope-wide
+   SQL/callback/allocation accounting and final permissions under contention.
+2. Paid current re-acquisition when an already supplied Recall body is lost;
+   full G1 maximum-shape, omission/ambiguity/capacity and race matrix.
+3. Real process exits at G0/S0/G1/acceptance boundaries; earlier same-process
+   phase-hook recovery does not stand in for these.
+4. New recent-disclosure classes' strict inventory/schema attestation and
+   independent owner audit, proposed cumulative v13, actual encrypted restore/
+   old-version quarantine matrix. Current recovery format remains v12.
+5. Formal Context accepted-reply producer integration into all other consumers;
+   snapshot alone is not claimed to be the complete input manifest.
+6. Whole-package readonly prereview, remaining targeted acceptance, then the
+   authorized frozen full backend. None may be inferred from small green suites.
+
+0024–0028 nonempty forward evidence is at35a5d12, not a full recovery claim.
+0001–0023 remain byte-identical to29582f88; no F0 or production configuration
+change in this continuation. The main-based cumulative patch deliberately also
+contains earlier unapproved Context/C1 experiments: it is not all new or approved.
+
+Export: explicit continuation patch29582f88→final, cumulative patch6766656→final,
+per-tested-version diffs including571fae12→final docs-only, raw commands/logs
+including failures, readonly reports, exact file/state/hash manifest and patch
+application/tree checks. No databases, secrets, dependency trees or private
+history. **B1/B2 PARTIAL / NOT APPROVED; cost/liveness gate FAILED.**
+production durable Active BLOCKED; Stage2D INCOMPLETE; D-1C deferred to Move-in
+Gate. Stop for external review of the concrete blocker, not another feature.
