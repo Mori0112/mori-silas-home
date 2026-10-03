@@ -63,7 +63,7 @@ def walk_producer(walk, value, depth, semantic):
             qualified=matches[0]
             if kind=='memory':
                 pin=OwnerPin('memory',uuid.UUID(identity),version,memory.CONTRACT,walk.subject)
-                h=walk.walk(DependencyInput(pin,Purpose.SEMANTIC_CONTENT),depth+1)
+                h=walk.walk(DependencyInput(pin,Purpose.SEMANTIC_CONTENT if semantic else Purpose.CAUSAL_HISTORY),depth+1)
             elif kind=='mori_evidence':
                 h=walk.walk(DependencyInput(decode_pin(qualified['exact_pin']),Purpose.SEMANTIC_CONTENT),depth+1)
             else:

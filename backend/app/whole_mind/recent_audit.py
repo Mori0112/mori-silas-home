@@ -50,6 +50,9 @@ class RecentAudit:
             'Lost pending owner verification')
         require(not c.execute('SELECT 1 FROM mind_recent_owner_coverage v LEFT JOIN mind_recent_owner_targets t '
             'ON t.target=v.target WHERE t.target IS NULL LIMIT 1').fetchone(),'Unowned strict coverage')
+        require(not c.execute('SELECT 1 FROM mind_recent_pending_coverage p WHERE NOT EXISTS('
+            'SELECT 1 FROM mind_recent_owner_targets t WHERE t.target=p.target AND t.subject_id=?) LIMIT 1',
+            (subject,)).fetchone(),'Unowned pending coverage')
         for row in c.execute('SELECT * FROM mind_recent_coverage ORDER BY target'):
             expected=c.execute('SELECT ordinal,source,source_version FROM mind_recent_expected_edges '
                                'WHERE target=? ORDER BY ordinal LIMIT 33',(row['target'],)).fetchall()
