@@ -47,6 +47,9 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(r['session']==DEFAULT_SESSION_ID for r in pins))
                 observation=dict(label=label,history=number,sources=len(wire['messages']),
                     seconds=time.perf_counter()-tick,costs=dict(Work.counts),
+                    producing_reads={q:v for q,v in Work.reads.items() if q.startswith((
+                        'SELECT * FROM mind_context_calls WHERE',
+                        'SELECT * FROM mind_recent_expected_edges WHERE'))},
                     first_ids=[m['id'] for m in wire['messages'][:2]])
                 observations.append(observation)
                 print('RESUME_COST='+json.dumps(observation),flush=True)
@@ -56,9 +59,11 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(sqlite3,'connect',measured):
             app=self.app()
             async with app.router.lifespan_context(app):
-                # Two full windows remove the legacy/Context boundary from
-                # both direct owner-preimage shapes before comparing costs.
-                for _ in range(32): await turn(app,DEFAULT_SESSION_ID,'warmup')
+                # Coverage verifies a selected reply plus its direct parent's
+                # complete input. Three windows make those preimages equally
+                # full; 32 rounds still compares short startup calls to full
+                # calls, as the retained query-level diagnostic demonstrates.
+                for _ in range(48): await turn(app,DEFAULT_SESSION_ID,'warmup')
                 await turn(app,DEFAULT_SESSION_ID,'before',True)
             # Public Home intentionally supports only its default session.
             # Separate legacy calls consume their own current batch (no recent
@@ -70,15 +75,17 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
                 for _ in range(48): await turn(old,DEFAULT_SESSION_ID,'independent-history')
             app=self.app()
             async with app.router.lifespan_context(app):
-                for _ in range(32): await turn(app,DEFAULT_SESSION_ID,'warmup-after')
+                for _ in range(48): await turn(app,DEFAULT_SESSION_ID,'warmup-after')
                 await turn(app,DEFAULT_SESSION_ID,'after',True)
         self.assertEqual([r['sources'] for r in observations],[31,31])
-        # Returned preimages must not scale with the unrelated old chain. VM
-        # can differ with indexed lookup depth; these are finite observations,
-        # not a claim of constant-time operation for every database size.
-        self.assertLessEqual(observations[1]['costs']['rows'],observations[0]['costs']['rows']+64)
-        self.assertLessEqual(observations[1]['costs']['value_bytes'],
-                             observations[0]['costs']['value_bytes']+65536)
+        # Exact owner-preimage rows cannot scale with unrelated histories.
+        # The existing, separately bounded <=64 lifecycle recovery page can
+        # contain different amounts of work; do not call that graph traversal.
+        before,after=(r['producing_reads'] for r in observations)
+        self.assertEqual(set(before),set(after))
+        for query in before:
+            self.assertEqual(before[query][0],after[query][0],query)
+            self.assertLessEqual(abs(before[query][1]-after[query][1]),4096,query)
         self.assertEqual(self.provider.calls,0)
         for sql in ('SELECT * FROM mind_recent_expected_edges WHERE target=?',
                     'SELECT 1 FROM mind_recent_owner_pending LIMIT 1'):
