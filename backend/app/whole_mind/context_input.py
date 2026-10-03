@@ -185,13 +185,14 @@ class RecentReader:
     def __init__(self, execution):
         self.e = execution
         e = execution
-        require(e.home is not None and e.authority() and e.composition.context.permits(e,'read'), 'Recent issuer refused')
+        require(e.home is not None and e.authority() and e.profile_current()
+                and e.composition.context.permits(e,'read'), 'Recent issuer refused')
         snapshot = e.repo.snapshot(e.permit.scene)
         now = e.composition.clock()
         upper=max((m['created_at_ms'],m['id']) for m in snapshot['messages'])
         self.grant=RecentGrant(e.access.subject.to_database(),e.permit.scene.encode(),e.permit.attempt.encode(),
             e.permit.fence,e.home.session_id,e.home.id,now,now+300000,upper,e.access.configuration,snapshot['chain'])
-        if getattr(e.composition.context, 'recent_disclosure', False) is True:
+        if e.read_profile is not None:
             from .recent_disclosure import DisclosureService
             self.check_service=DisclosureService(self)
             self.check_service.maintain()
@@ -201,14 +202,14 @@ class RecentReader:
 
     def authority(self):
         e,g=self.e,self.grant
-        require(e.authority() and e.composition.context.permits(e,'read') and g.subject==e.access.subject.to_database()
+        require(e.authority() and e.profile_current() and e.composition.context.permits(e,'read') and g.subject==e.access.subject.to_database()
                 and g.scene==e.permit.scene.encode() and g.attempt==e.permit.attempt.encode()
                 and g.fence==e.permit.fence and g.issued<=e.composition.clock()<g.expires,'Recent grant expired/revoked')
 
     def reference(self, row, *, synchronized=None):
         self.authority()
         e,g=self.e,self.grant
-        if getattr(e.composition.context, 'recent_disclosure', False) is True:
+        if e.read_profile is not None:
             with immediate_transaction(e.connection):
                 self.check_service.header(row,synchronized=synchronized)
         require(row['session_id']==g.session and (row['created_at_ms'],row['id'])<=g.upper
@@ -235,7 +236,7 @@ class RecentReader:
         return ref,value
 
     def capture(self, fits):
-        if getattr(self.e.composition.context,'recent_disclosure',False) is not True:
+        if self.e.read_profile is None:
             return self._capture(fits)
         # One bounded header/complete-unit capture; <=32 selected inputs. No model
         # or network work. Current authority/time is still checked per source;

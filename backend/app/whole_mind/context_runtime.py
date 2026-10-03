@@ -79,10 +79,14 @@ class ContextExecution(SceneExecution):
             if getattr(self.composition.context,'recent_disclosure',False) is True else None)
 
     def accepting(self,action):
-        if self.read_profile is not None and getattr(self.composition.context,'recent_disclosure',False) is not True:
+        if not self.profile_current():
             return False  # no switch to C1 or a different use after capture
         if not self.composition.context.permits(self,action) or not super().accepting(action):
             return False
+
+    def profile_current(self):
+        return ((self.read_profile is not None) ==
+                (getattr(self.composition.context,'recent_disclosure',False) is True))
         if action in ('admit','cancel') or self.refs is None: return True
         try:
             values,self.read_stats=self.reader.validate(self.refs)
