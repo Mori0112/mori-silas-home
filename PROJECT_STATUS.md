@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-10-03
-> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 近期披露 RD-V1-1/2 CLOSED；原 V2/V3 有限证据保留原版本归属。2026-10-03 续工的成本/活性门槛 FAILED，按授权§6.2停止扩展并交回检查点；B1/B2 PARTIAL / NOT APPROVED。C1 冻结，不作为正常或兜底路径。F2 整体未完成。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F3 未开始。
+> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 缓存/runner停点获准解除后完成剩余接线与定向补证；冻结完整回归 @5d78a2b 为982 run /34 failure /12 error /1 skipped，近期披露96轮用例第46请求接受前失权，按最新授权§2.4停止并交回。B1/B2 PARTIAL / NOT APPROVED。C1冻结、不作兜底。F2整体未完成；production durable Active BLOCKED；Stage2D INCOMPLETE，D-1C延至Move-in Gate；F3未开始。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,15 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前在原隔离工位交回 F2-4 成本/活性失败检查点，等待外部复核，不继续扩展或开放生产。
+> 长期成长路线见 `docs/ROADMAP.md`；当前在原隔离工位交回F2-4剩余B1/B2实现与冻结回归失败检查点，等待外部复核，不继续扩展或开放生产。
 
 ## 现在在哪
+
+2026-10-03 最新续工交回：原clean `b6806b9053f949ee4a9efd2c07f75863960128cf` 至冻结 `5d78a2be5a5e916a01cef2fbe2665d20833cb077`。完成同Scene/原预算根G0→S0→G1、已供给正文丢失后的付费精确再取、完整产生关系消费者、v13严格近期披露清单/独立审计、8个真实退出断点及pinned v11/v12真实age恢复/quarantine。一次只读预审2 Medium先红后窄修、同代理限定复核关闭；21/21与4/4等相互重叠，详见唯一记录。最后runtime `1ebeb2c`，之后仅测试。0001–0028、F0、前端和生产配置本次续工不改。
+
+冻结完整后端一次有效运行4421.959秒：**982 run /34 failure /12 error /1 skipped，不是全绿**。近期披露96轮在0-based45失败：pulse_lost=true、grant未到期、Home仍pending，controlled/settled46但Home Silas45；完整31项输入一致，当前回复未接受、已消费保留。底层心跳首异常未记录，原因UNKNOWN，不能推定锁争用。按最新授权§2.4停止，不重复96/146、不改超时、不补跑全量。迁移/恢复夹具静态建议未应用；9个offsite导入ERROR及未配置pinned-v10的skip未补验；冻结C1冷失败与旧0019 seed失败分别保持OPEN。原146、24+2、mixed32等本轮通过不覆盖96失败。首次完整runner缺Windows spawn保护的中止日志单列保留，不算完成的全量；外部脚本修正和同SHA单项spawn1/1后才开始有效冻结运行。
+
+之后仅本文件及 `docs/whole-mind/F2_4_CONTEXT_REVIEW.md` 记录真实停点，并导出累计/续工patch、所有原始红绿/错误日志、预审/停点跟进及清单哈希。**剩余B1/B2未获完整验收，待外部复核**，不是F2-4 COMPLETE。未push/PR/merge/启用生产。下方各次“待审/停止/未完成”均保留当时版本归属。
 
 2026-10-03 续工停止点：原 clean `29582f88` 至冻结实现/测试 `571fae12ab08f66121b52987f03b949873214c0a`，最后定向 **17 run /16 pass /1 FAIL（166.977秒）**。历史读回5项及严格覆盖11项通过；相同近期窗口成本用例在第39轮 `pulse_lost=true`、拒绝新回复，前38条 Context 接受事实保留。更早独立诊断在第25轮失败；局部复用仅推迟失败，不能算门槛通过。心跳底层异常未直接捕获，写锁争用只是结合热路径/时序的推断。按续工授权§6.2停止扩展，不改额度/lease、不继续完整恢复或全量。逐调用用途、G0→S0→G1小样本和有限同Scene继续有分版本证据，但已供给页丢失后的付费再取、完整严格审计/恢复、整体工作上界、整包预审尚未完成。前向0024–0028已留非空升级/回滚证据，0001–0023原字节不改；本次未修改F0。之后仅本文件与唯一审查记录收尾，交回累计/限定patch、全部本轮红绿日志和局部只读复核，不将早期成本通过/24+2重启或原39/39冒充最终版本全绿。**B1/B2 PARTIAL / NOT APPROVED**，无push/PR/merge/生产启用。下方“B2未授权”等仍为历史时点。
 
@@ -93,7 +99,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前边界：F2-4 成本/活性门槛失败检查点，按续工授权§6.2停止扩展、交回外部复核；B1/B2 PARTIAL / NOT APPROVED。不 push/PR/merge、不启用生产、不开始后续包/F3。下方旧阶段说明及上方历次交回记录保留原版本归属，其旧“尚未开始 / 待合并”不覆盖现行已核实状态。
+当前边界：F2-4剩余接线与恢复定向已交回，但冻结回归再次遇到近期披露接受前失权，按最新授权§2.4停止；B1/B2 PARTIAL / NOT APPROVED。先复核真实第46请求失败及未完成兼容/环境补证，不自行重跑或扩大设计。不push/PR/merge、不启用生产、不开始后续包/F3。下方旧阶段说明及上方历次交回记录保留原版本归属，其旧“尚未开始/待合并”不覆盖现行已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。

@@ -1,5 +1,7 @@
 # F2-4 Current Context — implementation / review record
 
+> 当前：2026-10-03剩余B1/B2续工已完成范围内接线和定向补证，但冻结完整回归再次出现近期披露接受前失权，按授权§2.4停止。982 run /34 failure /12 error /1 skipped @5d78a2b。B1/B2 PARTIAL / NOT APPROVED；production BLOCKED。详见末节；以下旧时点保留历史，不冒充当前全绿。
+
 ## 2026-10-02 C1 candidate checkpoint — FAILED / NOT APPROVED
 
 Stopped under candidate authorization §5 (scale brake). No B2/G1 expansion,
@@ -1373,3 +1375,157 @@ Context新producer显式引用真实use和全部阶段call，不把trigger manif
 不是把近期披露许可升级为事实。待新正反例与完整范围预审，不能将上述小样本拼成
 最终全量结果。状态仍 F2-4 NOT APPROVED / production durable Active BLOCKED /
 Stage2D INCOMPLETE / D-1C deferred to Move-in Gate。无push/PR/merge。
+## 2026-10-03 剩余 B1/B2 续工检查点（完整回归触发停点）
+
+本节替代前面历史时点的“成本暂停/不得B2”作为当前状态；不删除或修改历史结论。
+续工授权解除的是缓存/runner暂停，未授予 production。原工位/分支不变，
+起点 clean b6806b9053f949ee4a9efd2c07f75863960128cf；main 基线6766656。
+
+### 本轮实际接线
+
+- context_search.py：原已接受查询在 S0 supplied 正文遗失后，通过当前授权下一次
+  paid context_handoff resolver 重取精确原切片。原 request/query/G0输入及根链不变；
+  G0/S0/reacquire/G1计四次真实调用，仍原4次链额度。未提高池、窗口、输出上限。
+  resolver不重搜/重排、不从historical_wire免费取正文，不允许unknown盲重发。
+- context_producer.py / reply_source / formation_lineage：已安装消费者按新Context
+  producer显式读真实use、每阶段call和G1确切供给；完整G0影响不因G1较小而丢掉。
+  历史表达路径保留causal_history；semantic_content继续原gate，expression-only
+  不升级外部事实或独立原因。没有修改Dependency/Cause基础权限。
+- RecentAudit独立审计已有9张披露表；严格inventory/private manifest/set显式v13，
+  无新SQL或旧checksum变更。严格coverage从真实owner前像重验；合法pending允许，
+  反向无owner pending拒绝；传播状态不冒充当前许可，不写coverage/清pending。
+  Scene完成读回必须有真实Home接受、call/use和必要严格覆盖。
+- ContextCheckAudit仅补必经历史伪done的精确root proof检查。C1仍冻结、非运行
+  替代/失败退路，不据这个历史完整性修补关闭旧H1/H2/M1/M2/M3或冷失败。
+- 无搜索一次G0；有搜索G0→S0→G1。最终wire、profile、当前时间、来源、取消/fence/
+  mode/scope/预算仍在实际事务边界核验；外部调用不持SQLite长锁。
+  G1后失权拒收回复不抹掉此前消费；Off/Shadow/blocked无旧enabled写权。
+
+### 本轮新增与相邻验证（相互重叠，不加总）
+
+|日志 / 被测提交|实际结果与归属|
+|---|---|
+|search-resume-red /5af3804|1 FAIL，真实Home供应正文遗失后恢复缺口|
+|search-resume-first /7344097|8/8，付费精确重取及相邻搜索|
+|recovery-first /d9310f2|7 run/5 pass/2 ERROR，新审计connection字段缺失|
+|recovery-connection-green /eb0c153|2 run/1 pass/1 FAIL，age路径未配置；名字不是全绿声明|
+|recovery-configured-age /eb0c153|1/1，配置既有age路径后真实加密恢复；未安装依赖|
+|producer-consumers-first /ddc70fb|9 run/7 pass/2 ERROR：新qualified匹配及query夹具|
+|producer-consumers-fixed /f8d15a9|18/18，完整producer实际消费者|
+|process-boundaries-first /2d28e9d|1 test/3 subcase ERROR，夹具误查chain held而非pool|
+|process-readback-fixed /453787a|3/3；其中一个测试8个os._exit断点|
+|matrix-old-restore-first /d6de3d0|5/5，G1容量/歧义/空结果/失权/换payload及v12恢复|
+|recovery-limits-first /52c07f3|4 run/2 pass/2 ERROR，WITHOUT ROWID夹具定位错误；最大形状及v23升级通过|
+|recovery-limits-exact-target /ed3aa36|2/2，按实际turn精确定位|
+|context-modes-first /d2262be|5 run/2 pass/3 FAIL，夹具把停用pending误期望为failed；原实际5秒心跳正例通过|
+|context-modes-fixed /c9d93ce|10 run/9 pass/1 FAIL，仅作者权失效后的合法failed误期望recovery_required|
+|context-targeted-regression /100180e|39 run/37 pass/2 loader ERROR，两个不存在的测试模块名，非运行缺陷|
+|prereview-findings-red /97df88a|2 tests/3 failure assertions，两项预审问题真实复现|
+|prereview-findings-fixed /1ebeb2c|31 run/30 pass/1 ERROR，full audit已拒绝但夹具误期望未包装异常|
+|prereview-final-targeted /3d9685e|21/21，95.610s，修补/模式/进程/矩阵/恢复|
+|pinned-v11-forward-restore /5d78a2b|4/4，30.210s，v11/v12固定runtime实际age及非空升级/回滚/约束|
+
+全部原命令/环境/起止时间/完整SHA/失败日志在审查包logs和evidence index。
+第一轮mode失败只改fixture，不改变pending/取消/消费语义；模块别名避免unittest
+重复发现导入的TestCase，不删用例或skip。以上不拼成某个“新总通过数”。
+
+### 恢复、进程和上界的准确含义
+
+8个真实进程断点：queryaccepted/S0handoff/S0supplied/G1handoff/G1returned/
+settled-before-reply/uncommitted-reply/completed；独立连接核对Home/Scene/Budget/
+Context。合法继续保持同snapshot/query/root；unknown保留占用不重派，已结算但
+输出遗失保守result_missing，不凭checkpoint空值补造回复。
+
+G1返回时跨Off/Shadow/blocked保留原handed_off/pool占用/pending，不落新使用或回复；
+仅Context作者权撤销且当前接账权限仍合法时，记录真实用量但拒绝回复。无Off扩权。
+
+最大实际32直接输入及129条披露限制历史可通过真实本地age和独立owner读回；129不是
+129次传播分页，原日志maintenance page=1。缺owner/边/完成证据均有负例。当前历史
+扫描按记录有界并分owner流式读回；不宣称全库constant-time、无限量或最大RAM已测。
+
+pinned main6766656（v11）真实生成旧Home/Scene回复、旧runtime加密备份/恢复，再以
+本版显式升级0019–0028；旧Home/Scene/Budget/Evidence逐行保留。pinned b680（v12）
+同样实加密恢复，SQL已28，显式当前v13严格读回；都保留quarantine，普通读回不是新
+派发许可。v23真实非空历史→28及注入失败回滚沿既有test_context_forward_compat。
+没有VM/USB/真实B2/D-1C演练，没有真实模型/私人聊天。
+
+### 一次只读独立预审与限定复核
+
+同一只读代理对累计base→d6de3d0并纳入ed3aa36测试审查：2 Medium，未确认
+Blocker/High。历史表达Memory被强行SEMANTIC_CONTENT误拒；pending inventory
+缺反向owner验证。@97df88a先红测，@1ebeb2c两处runtime窄修；异常包装fixture修正后
+@3d9685e限定复核关闭两项，无新增确认的blocker/high/medium。
+原始报告和跟进报告均保留，审查是静态+指定日志核对，不冒充审查者独立运行。
+
+最后runtime提交1ebeb2c7e6ddf121602fbe413fd69e86e57cb3a6；最后测试提交
+5d78a2be5a5e916a01cef2fbe2665d20833cb077，v11补证只改测试。0001–0028、F0、
+前端/public协议/生产配置本次不动；累计前期实验不自动获得批准。本轮冻结完整回归
+结果及未完成补证单列，不能将旧全绿替代本版。
+
+### 未扩大与剩余边界
+
+单查询/单搜索页/最多一次已供给精确重取；切片不足/metadata过大/资源不足诚实拒绝，
+没有全文旁路、自动摘要、第二排序器、未来槽位假owner、Recall强化、自然浮现/
+Attention/Thought。受控固定adapter仅证明协议与字节工程单位，不证明真实模型体验、
+token/账单或任意大历史性能。全量包含冻结历史实验，失败必须单列而非过滤。
+最新代码仅本地提交，最终状态 NOT APPROVED / pending external review。
+
+### 冻结全量运行器的独立错误记录
+
+首轮仓库外full_runner.py未加Windows spawn主入口保护。日志frozen-full-backend.log
+@5d78a2b从12:43:02.827Z至12:56:20.111Z，Cause进程用例出现ERROR；核验本轮
+venv launcher10100→Python11720→spawn子10708后仅终止该测试树。原退出码-1，
+没有完整Ran汇总，不计为有效全量，也不将已打印的绿色片段拼为成绩。
+
+原runner/script原字节另存before-spawn-guard。只修外部脚本__main__保护；
+runner-spawn-smoke.log同SHA真实Cause进程用例1/1、3.552s，无runtime/fixture更改。
+确认旧进程已停后才启动guarded日志的完整discovery；不并行两轮，不覆盖原失败。
+最终完整结果以frozen-full-backend-guarded.log为准，不把runner错误归为已修业务bug。
+
+### 冻结完整回归：真实停点，不是最终全绿
+
+@5d78a2be5a5e916a01cef2fbe2665d20833cb077，clean起止。guarded完整discovery
+从2026-10-03T13:00:22.3579630Z至14:14:09.4512583Z，982 run，
+34 failure /12 error /1 skipped，4421.959s。原始日志SHA-256：
+37a6f97b56830c762b6e2c50a85e6cb24526ae7218630779a28ec39e138abc31。
+不是982/982；此前每组定向绿不覆盖本次失败。
+
+**当前路线的阻点：** recent-disclosure真实96轮用例在0-based45（第46请求）失败，
+尚未执行其后重启段。turn=8ec71ca3-9e00-4dfd-b24e-a6b292f8c7ae；
+pulse_lost=true、pending=true；now1791035962132仍在grant
+[1791035956747,1791036256747)内。预期/实际31项完整后缀一致、wire7407bytes；
+controlled46、legacy0、settled46、Home Silas45，当前reply未接受，已消费未抹掉。
+耗时5.5422s；计量value_bytes15905084、SQLVM采样1255800、trace28971、
+rows33289。上述是原worker实际adapter和同库Home/Budget读回，不是新取证重跑。
+
+_Heartbeat原实现捕获Exception仅置lost；该worker没有首异常观察器，因此底层首异常
+**UNKNOWN**。日志足以证明接受前失权，不足以证明SQLite争用/具体语句/线程原因；
+也不能把grant总括错误写成已过期。临时库已按夹具清理，未额外复制数据库；
+保留原日志中对应sink，不声称存在未采集的独立事后DB或首异常。旧第39轮原因也未关闭。
+
+依最新授权§2.4，遇到再次接受前失权后停止：未再跑96/146或全量，未放宽
+lease/heartbeat/限额；未启用C1；没有在全量后修改runtime/SQL/tests。
+静态准备的兼容夹具修正**未应用**，未执行offsite环境补验或pinned-v10补验。
+只做既有日志核对、停点只读跟进、两份状态文档与证据导出。本包是完整已做工作/
+失败证据检查点，不是“剩余B1/B2全部验证完成”的终审结论。
+
+其余结果精确分类：
+
+- 31 failure与3 error静态定位为当前迁移/恢复终点断言、临时迁移号冲突或一列表
+  ORDER BY1,2等夹具不兼容；没有修正/补跑，不能据静态判断宣称后续约束通过。
+- 9 error是cryptography.hazmat/exceptions或b2sdk.v3加载失败，未运行相关模块；
+  无安装/换依赖，不拿历史176/176冒充这版补验。
+- 另有冻结C1 96cold failure，仍OPEN，不修、不skip、不作为近期披露退路。
+- 另有test_context_candidate_recovery旧0019非空前像用例在line91 seed Home
+  failed，尚未到upgrade。**不能只归咎旧(20,)断言**；具体seed原因未核实。
+- 1 skipped为未配置显式pinned-v10 runtime；不是恢复通过。新v11/v12专门恢复
+  与旧v9本轮升级断言失败各自保留版本，不能互相代替。
+
+原146请求成本用例、同次47→48饱和配对、原5秒实际心跳、24+2进程续聊、
+32轮mixed、129限制/129待处理lineage、新搜索/恢复/模式/消费者定向在全量中
+通过，不相加为一个新总成绩，更不外推96成功。进度消息曾将96的逐轮输出误读为
+整项通过，已按最终FAIL明确更正；本记录和交接包以完整汇总为准。
+
+整包预审两项Medium限定修补关闭是全量前的结果；本次新实际阻点覆盖任何
+“无剩余问题”的过宽解释。保持 B1/B2 PARTIAL / NOT APPROVED / 待外部复核；
+production durable Active BLOCKED；Stage2D INCOMPLETE；D-1C Move-in Gate。
