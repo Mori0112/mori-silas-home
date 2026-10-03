@@ -6,22 +6,22 @@ from app.whole_mind.context_runtime import ContextAdapter
 from app.whole_mind.recall import RecallQuery
 from app.whole_mind.scene import canonical
 from app.whole_mind.recall_repository import RecallRepository
-from tests.test_context_search import ContextSearchTests,TwoPhaseAdapter
+from tests import test_context_search as search_fixture
 from tests import test_memory_core as memory
 from tests import test_scene_dispatch as fixture
 
 
 class ContextSearchMatrixTests(unittest.IsolatedAsyncioTestCase):
-    setUp=ContextSearchTests.setUp
-    body=ContextSearchTests.body
-    send=ContextSearchTests.send
-    seed=ContextSearchTests.seed
-    app=ContextSearchTests.app
-    execute=ContextSearchTests.execute
+    setUp=search_fixture.ContextSearchTests.setUp
+    body=search_fixture.ContextSearchTests.body
+    send=search_fixture.ContextSearchTests.send
+    seed=search_fixture.ContextSearchTests.seed
+    app=search_fixture.ContextSearchTests.app
+    execute=search_fixture.ContextSearchTests.execute
 
     def flexible(self,query):
         self.app(query=query)
-        class Flexible(TwoPhaseAdapter):
+        class Flexible(search_fixture.TwoPhaseAdapter):
             def dispatch(self,request):return ContextAdapter.dispatch(self,request)
         self.adapter=Flexible(query)
         return fixture.SceneDispatchTests.app(self,adapter=self.adapter,scene=self.scene)
@@ -73,7 +73,7 @@ class ContextSearchMatrixTests(unittest.IsolatedAsyncioTestCase):
         await self.seed()
         self.app()
         from app.whole_mind.budget_dispatch import FrozenRequest
-        class Changed(TwoPhaseAdapter):
+        class Changed(search_fixture.TwoPhaseAdapter):
             def validate(self,request,policy):
                 value=json.loads(request.wire)
                 if value['kind']=='g1':

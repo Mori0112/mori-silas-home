@@ -1,6 +1,6 @@
 """Same accepted search, paid exact reacquisition, no repeated G0 or new chain."""
 import unittest
-from tests.test_context_search import ContextSearchTests
+from tests import test_context_search as search_fixture
 from tests.asgi import request as http
 from app.db.repositories import DEFAULT_SESSION_ID
 from app.whole_mind.recall_repository import RecallRepository
@@ -9,11 +9,11 @@ from app.whole_mind.budget_repository import BudgetRepository
 
 
 class ContextSearchResumeTests(unittest.IsolatedAsyncioTestCase):
-    setUp=ContextSearchTests.setUp
-    body=ContextSearchTests.body
-    send=ContextSearchTests.send
-    seed=ContextSearchTests.seed
-    app=ContextSearchTests.app
+    setUp=search_fixture.ContextSearchTests.setUp
+    body=search_fixture.ContextSearchTests.body
+    send=search_fixture.ContextSearchTests.send
+    seed=search_fixture.ContextSearchTests.seed
+    app=search_fixture.ContextSearchTests.app
 
     async def test_supplied_body_loss_reacquires_exact_page_paid_then_g1(self):
         await self.seed()

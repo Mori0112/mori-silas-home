@@ -9,7 +9,7 @@ from app.whole_mind.recent_audit import RecentAudit
 from app.whole_mind.context_check_audit import ContextCheckAudit
 from app.whole_mind.recent_disclosure import DisclosureRepository,DisclosureChange
 from app.whole_mind.identity import CANONICAL_SILAS_SUBJECT_ID
-from app.recovery.audit import audit_database
+from app.recovery.audit import audit_database,RecoveryAuditError
 from app.recovery.service import create_encrypted_backup,restore_encrypted_backup
 from app.recovery.contracts import PrivateRecoveryManifest,RecoveryContractError,canonical_json_bytes
 from tests.recovery_test_support import create_clean_test_checkout,configured_age_tools,generate_pq_identity
@@ -37,11 +37,11 @@ class ContextFinalRecoveryTests(unittest.IsolatedAsyncioTestCase):
         audit_database(self.path,repository_revision=revision)
         import uuid
         self.c.execute('INSERT INTO mind_recent_pending_coverage VALUES(?)',(str(uuid.uuid4()),))
-        for name,read in (
-            ('owner',lambda:RecentAudit(self.c).audit_recovery_state()),
-            ('full',lambda:audit_database(self.path,repository_revision=revision))):
+        for name,error,read in (
+            ('owner',ValueError,lambda:RecentAudit(self.c).audit_recovery_state()),
+            ('full',RecoveryAuditError,lambda:audit_database(self.path,repository_revision=revision))):
             with self.subTest(reader=name):
-                with self.assertRaises(ValueError):read()
+                with self.assertRaises(error):read()
         self.assertEqual(before['whole_mind_recent_pending_coverage'],1)
         self.assertEqual(self.c.execute('SELECT count(*) FROM mind_recent_pending_coverage').fetchone()[0],2)
 

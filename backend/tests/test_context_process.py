@@ -16,16 +16,16 @@ from app.whole_mind.scene_recovery import inspect_effects
 from app.whole_mind.budget_repository import BudgetRepository
 from app.whole_mind.context_check_audit import ContextCheckAudit
 from app.whole_mind.recent_audit import RecentAudit
-from tests.test_context_search import ContextSearchTests
+from tests import test_context_search as search_fixture
 from tests.asgi import request
 
 
 class ContextProcessTests(unittest.IsolatedAsyncioTestCase):
-    setUp=ContextSearchTests.setUp
-    body=ContextSearchTests.body
-    send=ContextSearchTests.send
-    seed=ContextSearchTests.seed
-    app=ContextSearchTests.app
+    setUp=search_fixture.ContextSearchTests.setUp
+    body=search_fixture.ContextSearchTests.body
+    send=search_fixture.ContextSearchTests.send
+    seed=search_fixture.ContextSearchTests.seed
+    app=search_fixture.ContextSearchTests.app
 
     async def test_real_exits_same_query_scene_chain_and_no_unknown_replay(self):
         await self.seed()

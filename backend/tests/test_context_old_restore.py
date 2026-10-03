@@ -13,16 +13,16 @@ from app.recovery.audit import audit_database
 from app.whole_mind.budget_restore import read_restore_boundary
 from app.whole_mind.recent_audit import RecentAudit
 from tests.recovery_test_support import create_clean_test_checkout
-from tests.test_recent_disclosure import RecentDisclosureTests
+from tests import test_recent_disclosure as recent_fixture
 
 PINNED='b6806b9053f949ee4a9efd2c07f75863960128cf'
 
 
 class ContextOldRestoreTests(unittest.IsolatedAsyncioTestCase):
-    setUp=RecentDisclosureTests.setUp
-    app=RecentDisclosureTests.app
-    body=RecentDisclosureTests.body
-    send=RecentDisclosureTests.send
+    setUp=recent_fixture.RecentDisclosureTests.setUp
+    app=recent_fixture.RecentDisclosureTests.app
+    body=recent_fixture.RecentDisclosureTests.body
+    send=recent_fixture.RecentDisclosureTests.send
 
     async def test_pinned_v12_real_age_then_explicit_current_readback_quarantine(self):
         root=Path(self.tmp.name);source=Path(__file__).resolve().parents[2];old=root/'old-runtime'

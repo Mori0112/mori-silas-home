@@ -9,19 +9,19 @@ from app.whole_mind.scene_runtime import SceneComposition
 from app.whole_mind.recall_runtime import RecallComposition
 from app.whole_mind.recall import RecallQuery
 from app.whole_mind.budget_repository import BudgetRepository
-from tests.test_context_search import ContextSearchTests, TwoPhaseAdapter
+from tests import test_context_search as search_fixture
 from tests import test_scene_dispatch as fixture
 
 
 class ContextModeTests(unittest.IsolatedAsyncioTestCase):
-    setUp=ContextSearchTests.setUp
-    body=ContextSearchTests.body
-    send=ContextSearchTests.send
-    seed=ContextSearchTests.seed
+    setUp=search_fixture.ContextSearchTests.setUp
+    body=search_fixture.ContextSearchTests.body
+    send=search_fixture.ContextSearchTests.send
+    seed=search_fixture.ContextSearchTests.seed
 
     async def late(self,mode,accepted,*,scene_only=False):
         await self.seed();entered,release=Event(),Event()
-        class Paused(TwoPhaseAdapter):
+        class Paused(search_fixture.TwoPhaseAdapter):
             failure=None
             def dispatch(adapter,request):
                 receipt=super().dispatch(request)
