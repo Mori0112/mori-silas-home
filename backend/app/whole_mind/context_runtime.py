@@ -84,6 +84,10 @@ class ContextExecution(SceneExecution):
             return False  # no switch to C1 or a different use after capture
         if not self.composition.context.permits(self,action) or not super().accepting(action):
             return False
+        if self.search_request is not None:
+            from .decision_scope import DecisionScopeRepository
+            if not DecisionScopeRepository(self.connection).current(self.access.subject,self.home.id,
+                    self.search_request['scope_pins']): return False
 
         if action in ('admit','cancel') or self.refs is None: return True
         try:

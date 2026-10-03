@@ -191,7 +191,9 @@ def search_then_answer(e,output,messages,evidence):
     with immediate_transaction(e.connection):
         allowed=e.accepting('recall_accept')
         if allowed:
-            e.subjective_pins=DecisionScopeRepository(e.connection).snapshot(e.access.subject,e.home.id)
+            scopes=DecisionScopeRepository(e.connection)
+            scopes.initialize(e)
+            e.subjective_pins=scopes.snapshot(e.access.subject,e.home.id)
             scope=e.composition.recall.issue(e,RecallQuery.parse(output['query']))
             e.search_request=RecallRepository(e.connection).append(e,output,scope)
     require(allowed,'Context query acceptance refused')
