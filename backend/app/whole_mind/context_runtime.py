@@ -84,9 +84,6 @@ class ContextExecution(SceneExecution):
         if not self.composition.context.permits(self,action) or not super().accepting(action):
             return False
 
-    def profile_current(self):
-        return ((self.read_profile is not None) ==
-                (getattr(self.composition.context,'recent_disclosure',False) is True))
         if action in ('admit','cancel') or self.refs is None: return True
         try:
             values,self.read_stats=self.reader.validate(self.refs)
@@ -98,6 +95,10 @@ class ContextExecution(SceneExecution):
             self.last_denial=str(error)
             self.composition.phase_hook('context_denied:'+str(error))
             return False
+
+    def profile_current(self):
+        return ((self.read_profile is not None) ==
+                (getattr(self.composition.context,'recent_disclosure',False) is True))
 
     def request_scope(self):
         return dict(scene=self.permit.scene.encode(),attempt=self.permit.attempt.encode(),fence=self.permit.fence,
