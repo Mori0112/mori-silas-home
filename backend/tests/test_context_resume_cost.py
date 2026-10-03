@@ -8,12 +8,12 @@ import json
 import sqlite3
 import time
 import unittest
-import uuid
 from unittest.mock import patch
 
 from app.db.repositories import DEFAULT_SESSION_ID
 from tests.asgi import request
 from tests import test_recent_disclosure as fixture
+from tests import test_scene_dispatch as legacy
 from tests.recent_work_meter import Work, Connection
 
 
@@ -23,10 +23,6 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
     body=fixture.RecentDisclosureTests.body
 
     async def test_same_window_unrelated_processed_history(self):
-        other=str(uuid.uuid4())
-        # Home's ordinary Session shape, not a forged Scene/Memory/coverage.
-        self.c.execute('INSERT INTO sessions(id,kind,title,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?)',
-                       (other,'chat','synthetic other session',1,1))
         connect=sqlite3.connect
         def measured(*args,**kwargs):
             return connect(*args,**kwargs,factory=Connection)
@@ -60,7 +56,17 @@ class ContextResumeCostTests(unittest.IsolatedAsyncioTestCase):
             async with app.router.lifespan_context(app):
                 for _ in range(16): await turn(app,DEFAULT_SESSION_ID,'warmup')
                 await turn(app,DEFAULT_SESSION_ID,'before',True)
-                for _ in range(48): await turn(app,other,'unrelated')
+            # Public Home intentionally supports only its default session.
+            # Separate legacy calls consume their own current batch (no recent
+            # ancestor). Their intervening history makes the first Context
+            # chain unrelated to the next chain without rewriting any owner.
+            from app.whole_mind.budget_dispatch import ControlledFixedAdapter
+            old=legacy.SceneDispatchTests.app(self,adapter=ControlledFixedAdapter())
+            async with old.router.lifespan_context(old):
+                for _ in range(48): await turn(old,DEFAULT_SESSION_ID,'independent-history')
+            app=self.app()
+            async with app.router.lifespan_context(app):
+                for _ in range(16): await turn(app,DEFAULT_SESSION_ID,'warmup-after')
                 await turn(app,DEFAULT_SESSION_ID,'after',True)
         self.assertEqual([r['sources'] for r in observations],[31,31])
         self.assertEqual(self.provider.calls,0)
