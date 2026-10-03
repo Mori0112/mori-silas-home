@@ -66,7 +66,7 @@ class ContextModeTests(unittest.IsolatedAsyncioTestCase):
                 # Disabled worker may not advance the Scene/Home delegated
                 # failure state either; preserved pending is recovery-required.
                 self.assertEqual(result['data']['turn']['status'],'failed' if scene_only else 'pending',result)
-                self.assertTrue(result['data']['recovery_required'])
+                self.assertEqual(result['data']['recovery_required'],not scene_only)
                 self.assertFalse(result['data']['silas_messages'])
                 self.assertEqual(self.c.execute('SELECT count(*) FROM mind_context_uses').fetchone()[0],0)
                 self.assertEqual(self.provider.calls,0)
