@@ -98,7 +98,7 @@ class FormationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with closing(connect_existing_database(target)) as c:
             for table,rows in before.items():
                 self.assertEqual([tuple(r) for r in c.execute('SELECT * FROM '+table)],rows)
-            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0],18)
+            self.assertEqual(c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0], 28)
         _,revision=create_clean_test_checkout(root)
         self.assertEqual(audit_database(target,repository_revision=revision).counts['whole_mind_memory_versions'],1)
         # Migration preserves the restore marker; the real admitted startup

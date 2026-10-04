@@ -95,7 +95,7 @@ class MemoryMigrationTests(unittest.IsolatedAsyncioTestCase):
                 'SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY name')], before_schema)
             print('FAILED MIGRATION: old history, schema and registration fully rolled back', flush=True)
             raise
-        self.assertEqual(upgraded.applied_versions, (16, 17, 18))
+        self.assertEqual(upgraded.applied_versions, tuple(range(16, 29)))
         self.assertEqual(self.history(), before)
         self.assertEqual(list(self.c.execute('PRAGMA foreign_key_check')), [])
         self.assertEqual(DecisionRepository(self.c).audit_recovery_state(), (2, 2, 2))
@@ -119,7 +119,7 @@ class MemoryMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.pinned.stop()
         root = Path(self.tmp.name)
         target = root / 'fresh.sqlite3'
-        self.assertEqual(migrator.initialize_database(target).current_version, 18)
+        self.assertEqual(migrator.initialize_database(target).current_version, 28)
         self.assertEqual(migrator.upgrade_database(target).applied_versions, ())
         source = migrator.MIGRATIONS_DIR / '0016_memory_core.sql'
         raw = source.read_bytes()

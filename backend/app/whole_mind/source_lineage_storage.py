@@ -188,6 +188,17 @@ class SourceLineageStorage:
         return tuple(records)
 
     def record_source_change(self, request: SourceChangeRequest) -> SourceLineageRecord:
+        return self._record_source_change(request, basis_only=False)
+
+    def record_basis_correction(self, request: SourceChangeRequest) -> SourceLineageRecord:
+        """Named controlled source protocol; never inferred from revision/text.
+
+        The same source authority must separately approve disclosure semantics.
+        Old changes cannot be relabelled; formal source restrictions are unchanged.
+        """
+        return self._record_source_change(request, basis_only=True)
+
+    def _record_source_change(self, request, *, basis_only):
         """Own a short transaction. Reject *after* committing source quarantine.
 
         No current-use permission is returned, including on historical replay.
@@ -205,6 +216,9 @@ class SourceLineageStorage:
             authorization = self._source_change_authority.resolve(request.operation_id)
             if type(authorization) is not AuthorizedSourceChange:
                 raise SourceChangeRejected("No exact source operation authorization.")
+            if basis_only:
+                from .recent_source_change import require_basis_authority
+                require_basis_authority(self, request, authorization)
             SubjectIdentityRepository(self.connection).get_by_id(request.subject_id)
             existing = self.connection.execute(
                 "SELECT * FROM mind_evidence_source_lineage WHERE operation_id = ?",
@@ -215,6 +229,10 @@ class SourceLineageStorage:
                 if result.authorization != authorization or result.authorization.request != request:
                     raise SourceChangeConflict("Operation replay payload/authority differs.")
                 self.source_lineage_history(request.original.evidence_id)
+                if basis_only:
+                    from .recent_source_change import read_basis
+                    if not read_basis(self.connection, existing):
+                        raise SourceChangeRejected('An old ambiguous change cannot become basis-only')
             else:
                 if authorization.request != request:
                     raise SourceChangeRejected("No exact source operation authorization.")
@@ -250,6 +268,9 @@ class SourceLineageStorage:
                     if rejected is None:
                         result = self._append_source_lineage(authorization, original.record,
                                                              replacement.record if replacement else None)
+                        if basis_only:
+                            from .recent_source_change import accept_basis
+                            accept_basis(self, request, authorization)
         if rejected is not None:
             raise rejected
         return result

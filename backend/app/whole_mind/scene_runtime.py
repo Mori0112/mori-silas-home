@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import logging
+import sqlite3
 from threading import Event, Thread
 from types import SimpleNamespace
 import time
@@ -21,12 +23,12 @@ from .dependency_gate import DependencyGate
 from .identity import SubjectIdentityRepository
 from .raw_evidence_repository import RawEvidenceRepository
 from .source_lineage import EvidenceUsePurpose, EvidenceVersionPin
-from .scene import CONTRACT, MAX_ATTEMPTS, SceneError, SceneId, attempt_id, require, scene_id, context_declarations
+from .scene import CONTRACT, MAX_ATTEMPTS, SceneError, SceneId, attempt_id, require, scene_id, context_declarations, ContextEntry
 from .scene_repository import SceneAccess, SceneRepository
 
 
 class SceneComposition:
-    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None, recall=None):
+    def __init__(self, *, enabled=False, lease_ms=60000, heartbeat_ms=5000, clock=None, phase_hook=None, action=None, memory=None, formation=None, recall=None, context=None):
         require(type(lease_ms) is int and type(heartbeat_ms) is int
                 and 10 <= lease_ms <= 300000 and 1 <= heartbeat_ms <= lease_ms // 3, "Invalid Scene liveness policy")
         self.enabled, self.lease_ms, self.heartbeat_ms = enabled, lease_ms, heartbeat_ms
@@ -37,6 +39,7 @@ class SceneComposition:
         self.memory = memory
         self.formation = formation
         self.recall = recall
+        self.context = context
 
     def startup(self, connection, budget):
         require(self.enabled is True and budget.enabled is True and budget.epoch is not None, "Scene startup not admitted")
@@ -44,6 +47,9 @@ class SceneComposition:
         require(self.path == budget.path, "Foreign Scene database")
         self.budget = budget
         self.capability = budget.adapter.capability
+        if self.capability == 'controlled-context-v1':
+            require(self.context is not None and self.context.enabled is True, 'Context readers not installed')
+            require(self.context.profile() is not None, 'Context recent profile not installed')
         if self.capability == 'controlled-recall-v1':
             require(self.recall is not None and self.recall.enabled is True,'Recall owner/readers not installed')
         if self.capability == 'controlled-formation-v1':
@@ -156,7 +162,34 @@ class _Heartbeat:
         self.execution = execution
         self.stop = Event()
         self.lost = Event()
+        self.first_failure = None
         self.thread = Thread(target=self._run, name="scene-heartbeat", daemon=True)
+
+    def _record_failure(self, stage, error):
+        """Best-effort technical observation only; never query or restore authority."""
+        if self.first_failure is not None:
+            return
+        permit = self.execution.permit
+        reasons = {
+            'Scene clock discontinuity': 'clock_discontinuity',
+            'Home execution no longer pending': 'home_not_pending',
+            'Stale Scene author': 'stale_scene_author',
+            'Scene deployment authority lost': 'deployment_lost',
+            'Scene ingress authority lost': 'ingress_lost',
+        }
+        reason = 'exception'
+        if isinstance(error, SceneError):
+            reason = reasons.get(error.args[0], 'scene_rejected') if error.args and type(error.args[0]) is str else 'scene_rejected'
+        code = getattr(error, 'sqlite_errorcode', None) if isinstance(error, sqlite3.Error) else None
+        name = getattr(error, 'sqlite_errorname', None) if isinstance(error, sqlite3.Error) else None
+        self.first_failure = dict(contract='scene-heartbeat-diagnostic-v1', stage=stage,
+            exception_type=type(error).__name__[:80], reason=reason,
+            sqlite_errorcode=code if type(code) is int else None,
+            sqlite_errorname=name if type(name) is str and name.startswith('SQLITE_') and name.replace('_', '').isalnum() and len(name)<=80 else None,
+            scene=permit.scene.encode(), attempt=permit.attempt.encode(), fence=permit.fence,
+            monotonic_ns=time.monotonic_ns())
+        # No exception message, locals, SQL, content, paths or traceback payload.
+        logging.getLogger(__name__).warning('SCENE_HEARTBEAT_FIRST=%s', json.dumps(self.first_failure, sort_keys=True))
 
     def _run(self):
         e = self.execution
@@ -164,19 +197,30 @@ class _Heartbeat:
         wall, mono = e.composition.clock(), time.monotonic_ns() // 1000000
         while not self.stop.wait(interval):
             connection = None
+            stage = 'clock'
             try:
                 current, tick = e.composition.clock(), time.monotonic_ns() // 1000000
                 require(current >= wall and abs((current-wall)-(tick-mono)) <= e.composition.lease_ms,
                         "Scene clock discontinuity")
                 wall, mono = current, tick
+                stage = 'connect_configure'
                 connection = connect_existing_database(e.composition.path, timeout_seconds=0.25)
                 repo = SceneRepository(connection,clock=e.composition.clock,lease_ms=e.composition.lease_ms)
+                stage = 'begin_immediate'
                 with immediate_transaction(connection):
+                    stage = 'pending'
                     require(e.pending(connection), "Home execution no longer pending")
+                    stage = 'renew'
                     state = repo.advance(e.access,e.permit,"renew",dict(lease_ms=e.composition.lease_ms))
+                    stage = 'home_extend'
                     e.extend_home(connection,state)
-            except Exception:
+                    stage = 'commit'
+            except Exception as error:
                 self.lost.set()
+                try:
+                    self._record_failure(stage, error)
+                except Exception:
+                    pass  # Observation cannot change the original lost/return.
                 return
             finally:
                 if connection is not None:
@@ -383,10 +427,15 @@ class HomeSceneRuntime:
         return SceneAccess(SubjectIdentityRepository(self.connection).resolve_silas().id,"chat",turn.id,
             "home-turn:"+turn.id,self.composition.budget.policy.configuration,self.composition.capability,
             self.composition.budget.epoch,str(uuid.uuid4()),
-            lambda c:self.composition.enabled is True and self.ingress_guard(c),turn.id,turn.attempt_no,True,turn.attempt_no>1)
+            lambda c:self.composition.enabled is True and self.ingress_guard(c),turn.id,turn.attempt_no,True,turn.attempt_no>1,
+            ContextEntry() if self.composition.capability=='controlled-context-v1'
+            and self.composition.context.profile() is not None else None)
 
     def execution(self, turn):
         implementation = SceneExecution
+        if self.composition.capability == 'controlled-context-v1':
+            from .context_runtime import ContextExecution
+            implementation = ContextExecution
         if self.composition.capability == 'controlled-formation-v1':
             from .formation_runtime import FormationExecution
             implementation = FormationExecution
@@ -414,6 +463,11 @@ class HomeSceneRuntime:
                 self.composition.phase_hook("claimed")
                 coordinator, prepared = self.admission
                 evidence = coordinator.settle(prepared)
+                if execution.access.capability == 'controlled-context-v1':
+                    from .context_runtime import run_context
+                    run_context(execution, home, begin.snapshot.mori_messages, evidence)
+                    snapshot = home.snapshot(turn.session_id,turn.client_turn_id)
+                    return TurnOperationResult(snapshot,False,snapshot.turn.status=='pending',created)
                 subjective = execution.access.capability in ("controlled-subjective-v1", "controlled-action-v1", "controlled-memory-v1", "controlled-formation-v1", "controlled-recall-v1")
                 output = commit = None
                 if subjective:

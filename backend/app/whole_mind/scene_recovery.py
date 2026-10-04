@@ -91,7 +91,7 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(state is not None, "Missing recovery Scene")
     snapshot = repo.snapshot(identity)
     observations = [EffectReadback("scene","home-scene-v1",state["id"],True,"present",(state["attempt"],))]
-    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1","controlled-recall-v1"),"Unknown recovery capability")
+    require(state["capability"] in ("controlled-provider-v1","controlled-subjective-v1","controlled-action-v1","controlled-memory-v1","controlled-formation-v1","controlled-recall-v1","controlled-context-v1"),"Unknown recovery capability")
     action_capability = state["capability"] == "controlled-action-v1"
     formation_capability = state['capability'] == 'controlled-formation-v1'
     memory_capability = state['capability'] in ('controlled-memory-v1','controlled-formation-v1')
@@ -101,13 +101,37 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     recall_result = None
     recall_events = []
     delivery = None
-    if state['capability']=='controlled-recall-v1':
+    if state['capability']=='controlled-context-v1':
+        from .context_repository import ContextRepository
+        context=ContextRepository(connection)
+        uses=context.use(state['id'])
+        require(state['status']!='completed' or uses is not None,'Missing completed Context use')
+        calls=[]
+        for row in connection.execute('SELECT phase,attempt FROM mind_context_calls WHERE scene_id=? ORDER BY phase,attempt',
+                                      (state['id'],)):
+            require(row['phase'] in ('g0','g1'),'Context recovery profile not installed')
+            from .context_history import audit_call
+            call=audit_call(connection,state['id'],*tuple(row)); calls.append(call['reservation'])
+            if row['phase']=='g1':
+                from .context_search import historical_input_refs
+                from .identity import SubjectId
+                historical_input_refs(connection,call,SubjectId.from_database(state['subject']))
+        observations.append(EffectReadback('context_calls','context-call-v1',state['id'],True,
+                            'present' if calls else 'verified_absent',tuple(calls)))
+        observations.append(EffectReadback('context_use','context-use-v1',state['id'],True,
+                            'present' if uses else 'verified_absent',(uses['scene'],) if uses else ()))
+        from .recent_audit import RecentAudit
+        covered=RecentAudit(connection).audit_scene(state['id'])
+        observations.append(EffectReadback('recent_disclosure','recent-owner-coverage-v2',state['id'],True,
+                            'present' if covered else 'verified_absent',covered))
+    if state['capability'] in ('controlled-recall-v1','controlled-context-v1'):
         from .recall_repository import RecallRepository
         owner=RecallRepository(connection)
         recall_result=owner.for_scene(identity)
         if recall_result is not None:
             _,recall_events=owner.audit_request(recall_result['id'])
-        require(state['status']!='completed' or recall_result is not None,'Completed Recall is missing its accepted query/result')
+        require(state['capability']!='controlled-recall-v1' or state['status']!='completed' or recall_result is not None,
+                'Completed Recall is missing its accepted query/result')
         observations.append(EffectReadback('recall_request','recall-acceptance-v1',state['id'],True,
             'present' if recall_result else 'verified_absent',(recall_result['id'],) if recall_result else ()))
         observations.append(EffectReadback('recall_pages','recall-page-event-v1',state['id'],True,
@@ -256,6 +280,9 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
     require(snapshot is None or (chain is not None and snapshot["chain"]==chain_id),"Missing Scene budget chain")
     reservations = []
     attempts=tuple(attempts)+tuple(v['attempt'] for v in recall_events if v['stage']=='started')
+    if state['capability']=='controlled-context-v1':
+        attempts=tuple('context:'+phase+':'+str(n) for n in range(1,count+1) for phase in ('g0','g1'))+tuple(
+            v['attempt'] for v in recall_events if v['stage']=='started')
     for attempt in attempts:
         r = budget.read(issued("reservation",[chain_id,attempt]))
         if r is None:
@@ -283,6 +310,11 @@ def _inspect_effects(connection, identity, *, required_readers, readers, budget)
         stage = "completed"
     elif state['status']=='completed' and (processing is not None or recall_result is not None):
         stage = 'completed'
+    elif state['capability']=='controlled-context-v1' and any(r['state'] in ('handed_off','unknown') for r in reservations):
+        stage = 'unknown' # query acceptance is not proof of a later call's outcome
+    elif state['capability']=='controlled-context-v1' and any(
+            r['state']=='settled' and r['binding']['attempt'].startswith('context:g1:') for r in reservations):
+        stage = 'result_missing' # no persisted accepted reply; never regenerate blindly
     elif committed is not None or processing is not None or recall_result is not None:
         # Known accepted zero-effect processing is resumable, but is not a
         # canonical subjective Commit. The observation above keeps that split.

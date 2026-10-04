@@ -41,26 +41,11 @@ def walk_expression(walk, item, depth):
     height = 0
     try:
         if producer['status'] == 'complete':
-            manifest = InputManifest.decode(producer['manifest'])
-            gate.require_profile(manifest)
-            if semantic and manifest.interpretation == 'expression-only':
-                raise _Denied('producing_expression_scope_cannot_upgrade_to_fact')
-            height = 1 + max(walk.walk(child,depth+1) for child in manifest.inputs)
-            commit = producer['commit']
-            if commit:
-                row = gate.connection.execute('SELECT data_json,digest FROM mind_subjective_commits WHERE id=?',
-                                               (commit['id'],)).fetchone()
-                if row is None or row['digest'] != commit['digest']:
-                    raise _Denied('producing_commit_missing')
-                accepted = json.loads(row['data_json'])
-                if semantic and not prior[4] and accepted.get('cause'):
-                    from .cause_receipt import CauseReceiptId
-                    from .cause_repository import CauseRepository
-                    repository = CauseRepository(gate.connection)
-                    receipt = repository.bound(CauseReceiptId.parse(accepted['cause']))
-                    if (repository.receipt_version(receipt) != accepted['cause_version']
-                            or repository.revoked(receipt.request,receipt.roots,receipt.id)):
-                        raise _Denied('producing_cause_restricted')
+            if 'context' in producer:
+                from .context_producer import walk_producer
+                height=walk_producer(walk,producer,depth,semantic)
+            else:
+                height = walk_legacy_producer(walk,producer,depth,semantic,prior[4])
         inherited = dict(walk.roots)
         nested = dict(walk.anchors)
     finally:
@@ -80,6 +65,31 @@ def walk_expression(walk, item, depth):
         for identity, root in inherited.items():
             if walk.roots.setdefault(identity,root) != root:
                 raise _Denied('conflicting_root_versions')
+    return height
+
+
+def walk_legacy_producer(walk,producer,depth,semantic,was_historical):
+    gate=walk.gate
+    manifest = InputManifest.decode(producer['manifest'])
+    gate.require_profile(manifest)
+    if semantic and manifest.interpretation == 'expression-only':
+        raise _Denied('producing_expression_scope_cannot_upgrade_to_fact')
+    height = 1 + max(walk.walk(child,depth+1) for child in manifest.inputs)
+    commit = producer['commit']
+    if commit:
+        row = gate.connection.execute('SELECT data_json,digest FROM mind_subjective_commits WHERE id=?',
+                                      (commit['id'],)).fetchone()
+        if row is None or row['digest'] != commit['digest']:
+            raise _Denied('producing_commit_missing')
+        accepted = json.loads(row['data_json'])
+        if semantic and not was_historical and accepted.get('cause'):
+            from .cause_receipt import CauseReceiptId
+            from .cause_repository import CauseRepository
+            repository = CauseRepository(gate.connection)
+            receipt = repository.bound(CauseReceiptId.parse(accepted['cause']))
+            if (repository.receipt_version(receipt) != accepted['cause_version']
+                    or repository.revoked(receipt.request,receipt.roots,receipt.id)):
+                raise _Denied('producing_cause_restricted')
     return height
 
 

@@ -31,8 +31,12 @@ class RecallMigrationTests(unittest.IsolatedAsyncioTestCase):
         fixture.FormationRuntimeTests.setUp(self)
 
     def history(self):
-        return {r[0]:[tuple(v) for v in self.c.execute('SELECT * FROM "'+r[0]+'" ORDER BY 1,2')]
-                for r in self.c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        tables=[r[0] for r in self.c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        orders={t:','.join(str(i+1) for i,_ in enumerate(
+            self.c.execute('PRAGMA table_info("'+t+'")'))) for t in tables}
+        return {t:[tuple(v) for v in self.c.execute('SELECT * FROM "'+t+'" ORDER BY '+orders[t])]
+                for t in tables}
 
     async def test_nonempty_forward_failure_rollback_and_old_bytes(self):
         app=self.app()
@@ -48,7 +52,7 @@ class RecallMigrationTests(unittest.IsolatedAsyncioTestCase):
             migrator.upgrade_database(self.path,migrations_dir=broken)
         self.assertEqual(self.history(),old)
         self.assertEqual([tuple(r) for r in self.c.execute('SELECT * FROM sqlite_master ORDER BY name')],schema)
-        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,(18,))
+        self.assertEqual(migrator.upgrade_database(self.path).applied_versions,tuple(range(18, 29)))
         now=self.history()
         for table,rows in old.items():
             self.assertEqual(now[table][:len(rows)] if table=='schema_migrations' else now[table],rows,table)
@@ -72,7 +76,7 @@ class RecallMigrationTests(unittest.IsolatedAsyncioTestCase):
 
     def test_new_checkout_lf_registration_repeat_and_checksum_negative(self):
         self.pinned.stop(); root=Path(self.tmp.name); path=root/'fresh.sqlite3'
-        self.assertEqual(migrator.initialize_database(path).current_version,18)
+        self.assertEqual(migrator.initialize_database(path).current_version, 28)
         source=migrator.MIGRATIONS_DIR/'0018_recall.sql'; raw=source.read_bytes()
         self.assertNotIn(b'\r',raw)
         repo=Path(__file__).resolve().parents[2]; checkout=root/'checkout'; checkout.mkdir()

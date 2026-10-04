@@ -10,7 +10,8 @@ from ..db.connection import immediate_transaction
 from .identity import SubjectId, SubjectIdentityRepository
 from .budget_repository import BudgetRepository
 from .scene import (ACTIVE, CONTRACT, SceneError, SceneId, ScenePermit, canonical,
-                    decode, digest, integer, require, scene_id, transition, validate_snapshot)
+                    decode, digest, integer, require, scene_id, transition, validate_snapshot,
+                    CONTEXT_ENTRY_CONTRACT, ContextEntry, context_entry)
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class SceneAccess:
     home_attempt: int | None = None
     enabled: bool = False
     retry_authorized: bool = False
+    context_entry: ContextEntry | None = None
 
 
 class SceneRepository:
@@ -49,6 +51,12 @@ class SceneRepository:
             return None
         command, state = self.event(row)
         require(row["data_json"] == row["state_json"] and state["id"] == identity.encode(), "Corrupt Scene projection")
+        if context_entry(state) is not None:
+            first=self.connection.execute('SELECT * FROM mind_scene_events WHERE scene_id=? ORDER BY seq LIMIT 1',
+                                          (identity.encode(),)).fetchone()
+            issued,initial=self.event(first)
+            require(issued['action']=='claim' and transition(issued,None)==initial
+                    and context_entry(initial)==state['entry_protocol'],'Context entry lacks first-claim acceptance')
         return state
 
     @staticmethod
@@ -57,6 +65,10 @@ class SceneRepository:
         require(command["scene"] == row["scene_id"] == state["id"]
                 and command["subject"] == row["subject_id"] == state["subject"]
                 and digest([row["seq"], command, state]) == row["digest"], "Corrupt Scene event")
+        require(command['contract'] in (CONTRACT,CONTEXT_ENTRY_CONTRACT)
+                and (command['contract']==CONTEXT_ENTRY_CONTRACT)==('entry_protocol' in state),
+                'Scene entry protocol/event mismatch')
+        context_entry(state)
         return command, state
 
     def snapshot(self, identity):
@@ -88,6 +100,11 @@ class SceneRepository:
         require(state is not None and all(state[key] == getattr(access, key) for key in
                 ("entry", "key", "work", "configuration", "capability", "home_turn"))
                 and state["subject"] == access.subject.to_database(), "Foreign Scene scope")
+        binding=context_entry(state)
+        if binding is not None:
+            require(type(access.context_entry) is ContextEntry and binding==access.context_entry.bind(
+                access.subject.to_database(),state['id'],access.home_turn,access.work,access.configuration),
+                'Context entry protocol access mismatch')
 
     def check(self, access, permit, *, sealed=False):
         self._access(access)
@@ -104,7 +121,8 @@ class SceneRepository:
 
     def _append(self, old, identity, subject, action, args):
         require(self.connection.in_transaction, "Scene owner requires accepting transaction")
-        command = dict(contract=CONTRACT, scene=identity.encode(), subject=subject.to_database(), action=action,
+        protocol=CONTEXT_ENTRY_CONTRACT if 'entry_protocol' in (old if old is not None else args) else CONTRACT
+        command = dict(contract=protocol, scene=identity.encode(), subject=subject.to_database(), action=action,
                        now=integer(self.clock()), expected=old["version"] if old else 0, args=args)
         state = transition(command, old)
         seq = self.connection.execute("SELECT COALESCE(MAX(seq),0)+1 FROM mind_scene_events").fetchone()[0]
@@ -118,6 +136,8 @@ class SceneRepository:
         with immediate_transaction(self.connection):
             self._access(access)
             old = self.read(identity)
+            if old is None and access.capability=='controlled-context-v1':
+                require(type(access.context_entry) is ContextEntry,'Current Context claim requires typed entry protocol')
             if old:
                 self._bound(access, old)
                 if old["status"] == "completed":
@@ -144,6 +164,10 @@ class SceneRepository:
                     epoch=access.epoch, lease_ms=self.lease_ms, home_attempt=access.home_attempt, assessment=assessment))
             else:
                 args = {key: getattr(access, key) for key in ("entry", "key", "work", "configuration", "capability", "home_turn", "home_attempt", "holder", "epoch")}
+                if access.context_entry is not None:
+                    require(type(access.context_entry) is ContextEntry,'Typed Context entry required')
+                    args['entry_protocol']=access.context_entry.bind(access.subject.to_database(),identity.encode(),
+                        access.home_turn,access.work,access.configuration)
                 state = self._append(None, identity, access.subject, "claim", dict(args, lease_ms=self.lease_ms))
             return ScenePermit.of(state)
 

@@ -113,7 +113,7 @@ class SceneRecoveryTests(unittest.IsolatedAsyncioTestCase):
             if int(source.name[:4])<=12:shutil.copy2(source,old/source.name)
         path=root/"upgrade.sqlite3"
         self.assertEqual(initialize_database(path,migrations_dir=old).current_version,12)
-        self.assertEqual(upgrade_database(path).applied_versions,(13, 14, 15, 16, 17, 18))
+        self.assertEqual(upgrade_database(path).applied_versions,tuple(range(13, 29)))
         self.assertEqual(upgrade_database(path).applied_versions,())
         source=MIGRATIONS_DIR/"0013_scene_runtime.sql";repo=Path(__file__).resolve().parents[2]
         blob=subprocess.run(["git","-C",str(repo),"show","HEAD:backend/app/db/migrations/0013_scene_runtime.sql"],
