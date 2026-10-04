@@ -23,7 +23,7 @@ FROZEN={
  'test_context_candidate_boundaries.ContextCandidateBoundaryTests.test_immutable_keys_missing_child_and_mixed_scope_audit':
     ('Old runtime fixture frozen; nonempty immutable/history obligations moved, not waived', 'test_context_pinned_history.ContextPinnedHistoryTests.test_pinned_history_immutability_and_corruption_refusal'),
  'test_context_candidate_boundaries.ContextCandidateBoundaryTests.test_legacy_profile_and_home_replace_barrier':
-    ('Old proof runtime assertion frozen; provider provenance/current change barrier remain mandatory', 'test_recent_disclosure.RecentDisclosureTests.test_v1_legacy_provider_ancestry_is_not_an_independent_leaf'),
+    ('Old proof runtime assertion frozen; provenance: test_recent_disclosure.RecentDisclosureTests.test_v1_legacy_provider_ancestry_is_not_an_independent_leaf; exact unchanged Home REPLACE obligation separately retained', 'test_context_claim_binding.ContextClaimBindingTests.test_same_content_home_replace_advances_barrier_without_c1'),
 }
 
 

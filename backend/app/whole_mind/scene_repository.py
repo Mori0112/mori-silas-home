@@ -51,6 +51,12 @@ class SceneRepository:
             return None
         command, state = self.event(row)
         require(row["data_json"] == row["state_json"] and state["id"] == identity.encode(), "Corrupt Scene projection")
+        if context_entry(state) is not None:
+            first=self.connection.execute('SELECT * FROM mind_scene_events WHERE scene_id=? ORDER BY seq LIMIT 1',
+                                          (identity.encode(),)).fetchone()
+            issued,initial=self.event(first)
+            require(issued['action']=='claim' and transition(issued,None)==initial
+                    and context_entry(initial)==state['entry_protocol'],'Context entry lacks first-claim acceptance')
         return state
 
     @staticmethod
@@ -130,6 +136,8 @@ class SceneRepository:
         with immediate_transaction(self.connection):
             self._access(access)
             old = self.read(identity)
+            if old is None and access.capability=='controlled-context-v1':
+                require(type(access.context_entry) is ContextEntry,'Current Context claim requires typed entry protocol')
             if old:
                 self._bound(access, old)
                 if old["status"] == "completed":

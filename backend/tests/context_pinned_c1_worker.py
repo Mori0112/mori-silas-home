@@ -37,13 +37,13 @@ async def run(path, pending=False):
         if pending:
             body=f.body('旧未完成执行不得换档案重新派发')
             def stop(phase):
-                if phase=='context_before_reply':
+                if phase==('sealed' if pending=='sealed' else 'context_before_reply'):
                     print('PINNED_C1_PENDING='+json.dumps(body),flush=True)
-                    os._exit(0)  # real process exit, accepted call + paid usage, no Home reply
+                    os._exit(0)  # either sealed unsent, or paid + missing reply
             app=f.app();f.scene.phase_hook=stop
             async with app.router.lifespan_context(app):await f.send(app,body)
             raise AssertionError('Old controlled exit was not reached')
     finally:f.c.close()
 
 
-if __name__=='__main__':asyncio.run(run(sys.argv[1],len(sys.argv)>2))
+if __name__=='__main__':asyncio.run(run(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else False))
