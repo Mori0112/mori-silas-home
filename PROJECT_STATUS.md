@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
-> 最后更新：2026-10-03
-> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2 COMPLETE；F2-3 已由 PR #42 合入固定 main `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 缓存/runner停点获准解除后完成剩余接线与定向补证；冻结完整回归 @5d78a2b 为982 run /34 failure /12 error /1 skipped，近期披露96轮用例第46请求接受前失权，按最新授权§2.4停止并交回。B1/B2 PARTIAL / NOT APPROVED。C1冻结、不作兜底。F2整体未完成；production durable Active BLOCKED；Stage2D INCOMPLETE，D-1C延至Move-in Gate；F3未开始。
+> 最后更新：2026-10-04
+> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2/F2-3 已合并，固定 main 为 `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 约定的受控工程范围终审通过，APPROVED FOR PR CLOSEOUT／待合并；本轮仅两份状态文档与 PR 收尾，代码冻结。F2 整体尚未完成，F3 未开始；production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C deferred to Move-in Gate。C1 冻结、不作当前运行退路；旧第39/46轮自然失权首因仍 UNKNOWN。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,9 +9,15 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前在原隔离工位交回F2-4剩余B1/B2实现与冻结回归失败检查点，等待外部复核，不继续扩展或开放生产。
+> 长期成长路线见 `docs/ROADMAP.md`；当前在原隔离工位完成 F2-4 文档与 PR 收尾，合并须 Mori 单独授权，不继续扩展或开放生产。
 
 ## 现在在哪
+
+2026-10-04 外部终审通过：已审 HEAD `d27253db132d4348e5e5f34d26aa7e55a5d6e1be`，四项 P2 已闭合。原 `140a2f5132902f95e396ed8912cde9e5407e5ef4` 的 450 run /449 pass /1 ERROR 保留；`e842261f173abe0d4495f8be5a9c87b58729598b` 精确续验 715/715。两版本 backend tree 同为 `04f2290170eaee8f161c7fd313fa355ee7ce6087`，449 与715不相交，覆盖现行1164个唯一ID；这是同一实现的分段成功证据，**不是一次连续进程的1164/1164完整回归**。8个冻结实验单列原状态／未运行，不计通过或skip。pinned旧版真实恢复、当前入口隔离与历史兼容已有对应证据；旧自然失权UNKNOWN不因新成功倒推关闭。详见 [唯一实施与审查记录](docs/whole-mind/F2_4_CONTEXT_REVIEW.md) 末节。
+
+当前为 **APPROVED FOR PR CLOSEOUT／待合并**，不是 F2-4 已进入 main 或 COMPLETE；不自动合并、不启用生产、不开始后续包。本轮不重跑测试，只核对仓库卫生、两份文档差异及 backend tree 不变。
+
+### 历史检查点（保留当时版本、失败与停止状态）
 
 2026-10-03 最新续工交回：原clean `b6806b9053f949ee4a9efd2c07f75863960128cf` 至冻结 `5d78a2be5a5e916a01cef2fbe2665d20833cb077`。完成同Scene/原预算根G0→S0→G1、已供给正文丢失后的付费精确再取、完整产生关系消费者、v13严格近期披露清单/独立审计、8个真实退出断点及pinned v11/v12真实age恢复/quarantine。一次只读预审2 Medium先红后窄修、同代理限定复核关闭；21/21与4/4等相互重叠，详见唯一记录。最后runtime `1ebeb2c`，之后仅测试。0001–0028、F0、前端和生产配置本次续工不改。
 
@@ -99,7 +105,7 @@ F1 foundation 已完成一次独立 GPT-6 red-team：接受 1 个 BLOCKER、2 �
 
 ## 下一步施工
 
-当前边界：F2-4剩余接线与恢复定向已交回，但冻结回归再次遇到近期披露接受前失权，按最新授权§2.4停止；B1/B2 PARTIAL / NOT APPROVED。先复核真实第46请求失败及未完成兼容/环境补证，不自行重跑或扩大设计。不push/PR/merge、不启用生产、不开始后续包/F3。下方旧阶段说明及上方历次交回记录保留原版本归属，其旧“尚未开始/待合并”不覆盖现行已核实状态。
+当前边界：F2-4 受控工程范围 APPROVED FOR PR CLOSEOUT／待合并。只提交两份状态文档、推送原分支并创建或更新指向 main 的 PR；随后停止，等待 Mori 单独授权合并。不改运行代码、SQL、测试、限额或心跳，不重跑长测试，不启用 production Active、不开始后续包/F3。下方旧阶段说明及上方历次交回记录保留原版本归属，其旧“尚未开始/待合并”不覆盖现行已核实状态。
 
 1. **Stage 2D 保持 INCOMPLETE，但 D-1C 冻结到 Move-in Gate**。D-1B 已保留真实 B2／故障注入／5GB multipart／独立终审等恢复底座价值；当前不继续建设 VM、第二个 U 盘或追加 recovery ceremony。Private Raw Evidence 与新的 durable authority 在 D-1C 真正通过前不得进入生产 Active。
 2. **F1-3B｜Scoped Accepted-Occurrence Admission 已完成**；durable production Active 继续受 Move-in Gate 阻断，不因代码合并而开放正式私人／durable authority。
@@ -114,6 +120,8 @@ F1-8 建立 `ActionId`、`OutboxId`、`OutcomeId` 及其 canonical owner boundar
 F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake policy 仍属后续实现。F1 只提供 `ContextSlot`、`RecallPermission` 与 authority-critical-minimum seam，F2 负责真实 Recall 和 Current Context assembly。Goal／Commitment／Ongoing Thread 不属于 F1，本轮不为它们新指定精确后续阶段。真实 model／provider production integration 不是 F1 完成条件；F1 只建立安全 typed ports 与 authority／transaction／recovery boundary。
 
 ## 最近完成
+
+- 2026-10-04：F2-4 受控工程范围通过外部终审，四项 P2 闭合，接受同一 backend 实现的449＋715分段覆盖；原ERROR、冻结实验和旧UNKNOWN保留。仅获准 PR 收尾，尚未合并。
 
 - 2026-09-26 CR-R1 与最终终审：真实临时 Home 已复现根撤销接受（8192）与恢复审计（4096）的工作量限额不一致；仅统一 CauseReceipt 历史读回与根撤销审计的既有受支持上限，普通运行预算及权限不变。保留 `2bac3e7` 红测；实现 `c1a41aa5d6c9bcdb5c11bf42da821a531987f859` 定向 5/5（含真实加密恢复）、相关回归 158/158 通过；一次只读差异复核无新 finding。第三小包 CauseReceipt 与 CR-R1 已通过最终终审（APPROVED for merge closeout），本轮 PR 合并后 F1-4 整体 COMPLETE。旧 693/693 仍只属于 `a2d2cc67`，本轮未重跑全量。production durable Active blocked；Stage 2D INCOMPLETE，D-1C 延至 Move-in Gate；F1-5 尚未开始。详见 CauseReceipt 审查记录 CR-R1 补充节。
 - 2026-09-26：F1-4 第三小包 CauseReceipt 本地实现及预审修补完成，待终审 / NOT APPROVED。独立只读预审发现 1 项 P2（受支持高深度签发后的恢复读回限额不一致），已保留红测并最小修复；最终实现 `a2d2cc6717074eb54061dea39fb06a24d0506726` 定向 41/41、完整后端 693/693 通过。新增前向迁移 0011 与严格恢复清单 v4；无生产签发 adapter 或心理 owner，不代表 F1-4 整体完成。未 push／PR／合并／启用生产，未开始 F1-5；Stage 2D 仍 INCOMPLETE，D-1C 延后至 Move-in Gate。
@@ -164,6 +172,10 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 - 2026-09-25：F1-3B Scoped Accepted-Occurrence Admission 完成 final merge review；定向 276 项、完整后端 587 项、前端 130 项及构建通过，R1/R2 终审补丁复核通过。Production Active 继续受 Stage 2D／Move-in Gate 阻断；F1-4 尚未开始。
 
 ## 正在进行
+
+F2-4 仅文档与 PR 收尾，APPROVED FOR PR CLOSEOUT／待合并；F1 有限工程 COMPLETE，F2-1/F2-2/F2-3 已合并。生产、Stage 2D 与 D-1C 门禁保持，F2 整体未完成、F3 未开始。
+
+### 历史阶段说明（保留原文，不覆盖上述现行状态）
 
 - 阶段 0–2B-3B 已完成；服务端是正式消息、turn、版本、分页、动作与搜索权威。
 - Whole Mind F0、F1-1、F1-2、F1-3A1、F1-3A2 与 F1-3B 已完成；F1-3B 将 accepted Mori `text/link` occurrence 接入 canonical Home `/turns` 路径，但 production Active Raw Evidence admission 仍被 Move-in Gate 阻断。
@@ -251,6 +263,8 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 SQLite 只保存媒体元数据、SHA-256 和受控存储引用。原始聊天永久保留；摘要、长期记忆和向量索引以后独立设计，不能替代原始聊天。
 
 ## 最近一次验证
+
+2026-10-04：原450项中的449成功与精确715项续验覆盖1164个支持ID，属于相同 backend tree 的两段执行，不是一次完整回归；8个冻结实验另列。版本、原ERROR与证据指纹见 F2-4 审查记录末节。此次纯文档收尾不重跑测试；以下验证表保留历史归属。
 
 | 日期 | 验证项 | 结果 |
 | --- | --- | --- |

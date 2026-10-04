@@ -1,6 +1,6 @@
 # F2-4 Current Context — implementation / review record
 
-> 当前：2026-10-04剩余验收收口前置仍阻断：导入发现1156唯一ID、九个offsite模块本轮176/176；pinned-v10在Git身份检查处1 ERROR，尚未运行恢复；初始缺少近期档案仍可进入C1，未做测试排除或运行策略修补，未启动完整回归。原39/46自然失权UNKNOWN和所有旧红测保留。B1/B2 PARTIAL / NOT APPROVED；production BLOCKED。详见末节。
+> 当前：2026-10-04 外部终审通过，F2-4 受控工程范围 APPROVED FOR PR CLOSEOUT／待合并。四项 P2、pinned 旧版恢复及当前入口与冻结 C1 隔离已有对应证据；接受相同 backend 实现的449＋715分段覆盖1164个支持ID，不是一次连续完整回归。8个冻结实验不计通过或skip；原ERROR与第39/46轮自然失权UNKNOWN保留。代码冻结，本轮仅两份文档及PR收尾，合并须Mori单独授权。F2整体未完成、F3未开始；production durable Active BLOCKED；Stage 2D INCOMPLETE；D-1C deferred to Move-in Gate。下文旧停点均为历史状态，最新结论见末节。
 
 ## 2026-10-02 C1 candidate checkpoint — FAILED / NOT APPROVED
 
@@ -1956,3 +1956,45 @@ docs-only已测后差异；无数据库、密钥、环境文件、依赖或整�
 运行后仅追加本记录，本地提交；无新的未跑runtime/SQL/test修改。
 F2-4 NOT APPROVED /待外部终审；production durable Active BLOCKED；
 Stage2D INCOMPLETE；D-1C deferred to Move-in Gate。无push/PR/merge/生产启用/F3。
+
+## 2026-10-04 外部终审通过 — APPROVED FOR PR CLOSEOUT／待合并
+
+本条承接 Mori 转交的《受控工程范围终审结论与 PR 收尾》。外部复核关闭本次受控工程范围的提交阻点，不是生产许可、已合并、F2整体完成或F3开工授权。此前全部历史章节、红测、错误及停止记录保留原版本归属，不回写为绿。
+
+### 固定版本与证据定位
+
+- main/base：`676665600934ac2119db036c808d5a51ae338dfc`；原分支 `agent/whole-mind-f2-4-current-context-20261002`，原工位 `.worktrees/f2-4-current-context`。
+- 外部终审的最终 HEAD：`d27253db132d4348e5e5f34d26aa7e55a5d6e1be`；tree：`2404d55a1a6c536bf0e7fa7d1faa06a5222ff3eb`。
+- 最后运行代码：`f8995964ca1086ecee6eef261357d0281166b24d`；原段已测代码/测试：`140a2f5132902f95e396ed8912cde9e5407e5ef4`；715续段被测：`e842261f173abe0d4495f8be5a9c87b58729598b`。
+- 两段 backend tree 均为 `04f2290170eaee8f161c7fd313fa355ee7ce6087`。已测版本至终审 HEAD 仅本记录变化；本轮收尾仅允许本记录与 `PROJECT_STATUS.md`，没有新增 runtime/SQL/迁移/tests/依赖/限额变更。
+- `F2-4-remaining715-review.zip`：570469 bytes，SHA-256 `457e4cb657319f080dc348f9f07e174b0b05a59fa6a00709efe40c42fbb4d44e`。含精确715清单、原450与续715日志、coverage-map、起止backend文件哈希、runner差异与本轮版本证据。
+- 完整实现及前段引用 `F2-4-claim-binding-review.zip`：1918621 bytes，SHA-256 `8c4149328b3cf0b99fc05cee87805accd24f084c45febfad5b6fe2248e2c7492`。保留累计patch、四项P2红绿与限定复核、历史失败及当前/冻结范围清单。原证据和Dropbox权限不改。
+
+### 最终执行证据：明确分段，不拼造一次全绿
+
+| 实际执行 | 被测提交 | 结果及边界 |
+| --- | --- | --- |
+| `supported-full-once.log`／原样 `original450-unchanged.log` | `140a2f5132902f95e396ed8912cde9e5407e5ef4` | 450 run /449 pass /1 ERROR /0 FAIL /0 SKIP，1183.414s；v9 Git前置ERROR保留，后714项当时未执行。 |
+| `resume715-once.log` | `e842261f173abe0d4495f8be5a9c87b58729598b` | 715 run /715 pass /0 FAIL /0 ERROR /0 SKIP，2898.510s，exit0；从原ERROR项续跑，未重复原449项。 |
+| 现行支持范围 | 相同 backend tree | 449与715不相交，并集恰为1164个唯一ID，每项均有成功证据；不是一次连续进程1164/1164，不能证明全部同进程交互。 |
+| 冻结实验 | 精确8个旧实验ID | 单列未运行／原历史状态，不计通过或skip；当前替代安全义务及非空旧历史兼容仍在支持验收内。 |
+
+v9由固定 `191cc679` 旧owner实际造库、age恢复、前向升级及quarantine；pinned-v10真实恢复另有对应版本证据，不再是“仅Git预检”。九个offsite业务模块176项与dependency-locks5项在续段实际执行，不借用旧成绩。96轮加新进程2轮为一个测试：PID19276完成0–95，PID21624完成96–97，98次精确后缀核对及接受、Home回复/settled均98；此样本无自然first_failure，不替代5秒续期正例，也不证明任意长历史恒时。
+
+外部复核接受上述同实现、同范围、未改断言的精确分段覆盖；本轮纯文档不重跑449、715、96、146、176或全后端，不运行迁移/模型。原46项FAIL/ERROR、单独SKIP、原450的ERROR、冻结C1失败与第39/46轮UNKNOWN均保留。
+
+### 通过范围、关闭项与未授予能力
+
+获准的当前输入、连续完整近期原话、范围/遗漏说明进入实际受控生成；普通近期披露与正式事实/语义采用分开，Context不成为Memory或独立事实源。具名owner核对来源版本、完整影响关系及当前撤回/披露限制，不能凭旧回复或历史标签绕过。
+
+无搜索G0与一次有界G0→S0→G1，最终生成实际消费获准Recall切片；同query/Scene/预算根有限恢复、付费精确再取，不重演已接受结果或安装自动工具循环。首次claim绑定当前入口协议，合法派发前失败可续行；旧未绑定/NULL-profile实验不能借当前配置换轨，已完成历史仍按原字节/协议审计。四项P2（重试绑定、FK/历史损坏覆盖、Home同内容REPLACE义务、旧未绑定隔离负例）均已限定关闭。
+
+同事务历史前像复用仅降低重复工作，容量、写入失效、退出清空保持；当前权限、时间、fence、披露及实际wire仍校验。逐调用G0/G1完整来源、预算、进程退出、旧版升级、严格清单/独立读回及本地age恢复有对应证据。C1不作当前入口/恢复/错误退路；非空proof/edge/pending/done历史安全义务未随冻结实验移除。
+
+限制：第39/46轮自然失权首因仍UNKNOWN；后来成功和受控锁竞争不倒推旧因已定位/根治，风险留到Move-in/真实使用验收。受控替身、合成数据及有限支持形状不证明真实模型记忆体验、全部歧义理解、任意长历史成本或线上长期可用。自动capsule、自然浮现、Attention/Thought、心理域、通用工具循环、任意全文扩展、多前端任意接入、真实生产模型均不在本次范围。
+
+### 本轮文档与 PR 收尾边界
+
+仅更新两份现有状态文档，核对clean、远端main、docs-only差异、backend tree及 `git diff --check` 后提交文档、普通push原分支并创建或更新main PR。PR保持Open，禁止自动合并；最终文档提交及实际GitHub CI状态在交回中报告，不拿本地分段测试冒充CI。
+
+F1有限工程COMPLETE；F2-1/F2-2/F2-3已合并；F2-4 **APPROVED FOR PR CLOSEOUT／待合并**，尚未写入main或宣称COMPLETE。F2整体未完成、F3未开始；production durable Active BLOCKED；Stage 2D INCOMPLETE；D-1C deferred to Move-in Gate。完成本轮后停止，等待Mori单独授权合并。
