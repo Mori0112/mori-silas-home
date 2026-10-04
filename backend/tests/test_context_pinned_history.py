@@ -39,7 +39,11 @@ class ContextPinnedHistoryTests(unittest.IsolatedAsyncioTestCase):
                 if mutation=='missing-edge':
                     self.c.execute('DELETE FROM mind_context_check_edges WHERE check_id=(SELECT id FROM mind_context_checks LIMIT 1)')
                 elif mutation=='missing-child':
-                    self.c.execute('DELETE FROM mind_context_checks WHERE id=(SELECT child_id FROM mind_context_check_edges WHERE child_id IS NOT NULL LIMIT 1)')
+                    # Even with immutability triggers removed on this rolled-
+                    # back corrupt-store probe, the real FK blocks a dangling
+                    # child. Do not disable it to pretend this was a reader case.
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        self.c.execute('DELETE FROM mind_context_checks WHERE id=(SELECT child_id FROM mind_context_check_edges WHERE child_id IS NOT NULL LIMIT 1)')
                 elif mutation=='missing-page':
                     self.c.execute('DELETE FROM mind_context_rechecks WHERE sequence=1 AND id IN (SELECT id FROM mind_context_rechecks WHERE sequence=2)')
                 elif mutation=='changed-job':
@@ -49,7 +53,9 @@ class ContextPinnedHistoryTests(unittest.IsolatedAsyncioTestCase):
                     self.c.execute('UPDATE mind_context_rechecks SET data_json=?,digest=? WHERE id=? AND sequence=?',
                         (canonical(value),digest(value),row['id'],row['sequence']))
                 else:self.c.execute("UPDATE mind_context_checks SET digest=?",('0'*64,))
-                with self.assertRaises(ValueError,msg=mutation):audit.audit_recovery_state()
+                if mutation=='missing-child':self.assertEqual(audit.audit_recovery_state(),before)
+                else:
+                    with self.assertRaises(ValueError,msg=mutation):audit.audit_recovery_state()
             finally:self.c.rollback()
             self.assertEqual(audit.audit_recovery_state(),before)
 
