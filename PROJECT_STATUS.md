@@ -1,7 +1,7 @@
 # Mori & Silas｜项目状态
 
 > 最后更新：2026-10-04
-> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2/F2-3 已合并，固定 main 为 `676665600934ac2119db036c808d5a51ae338dfc`。F2-4 约定的受控工程范围终审通过，APPROVED FOR PR CLOSEOUT／待合并；本轮仅两份状态文档与 PR 收尾，代码冻结。F2 整体尚未完成，F3 未开始；production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C deferred to Move-in Gate。C1 冻结、不作当前运行退路；旧第39/46轮自然失权首因仍 UNKNOWN。
+> 当前施工：F1 有限工程 COMPLETE；F2-1/F2-2/F2-3/F2-4 均已合并，F2｜Memory + Recall + Current Context 的有限工程范围 COMPLETE；当前 main 为 `0c8006641676339fdb5f26dcd6ab0bcba629cfef`。本轮只做 F2 合并后纯文档收口，不改运行代码、不重跑测试；F3 尚未开始。production durable Active BLOCKED；Stage 2D INCOMPLETE，D-1C deferred to Move-in Gate。C1 冻结、不作当前运行退路；旧第39/46轮自然失权首因仍 UNKNOWN。
 > 文档用途：记录当前施工位置、下一步和已确认的关键约束。  
 > 阶段 2 数据层设计见 `docs/stage-2-server-data-design.md`。
 > 阶段 2B-2 设置契约见 `docs/stage-2b2-sync-settings-contract.md`。
@@ -9,13 +9,15 @@
 > 阶段 2B-3B 消息权威切换契约见 `docs/stage-2b3b-message-authority-contract.md`。
 > Whole Mind F0 normative package 见 `docs/whole-mind/F0_*.md`。
 > 跨阶段工程能力与技术边界见 `docs/ENGINEERING_FOUNDATION.md`。
-> 长期成长路线见 `docs/ROADMAP.md`；当前在原隔离工位完成 F2-4 文档与 PR 收尾，合并须 Mori 单独授权，不继续扩展或开放生产。
+> 长期成长路线见 `docs/ROADMAP.md`；F2-4 已由 PR #43 合入 main，本轮仅做合并后状态收口。下一主线为 F3 开工前 challenge review；在该 review 完成前不开始 F3 代码施工，也不开放生产。
 
 ## 现在在哪
 
+2026-10-04 PR #43 已合并：F2-4 `bounded current context and recall-backed replies` 已写入 main，merge commit 为 `0c8006641676339fdb5f26dcd6ab0bcba629cfef`。本轮仅做合并后状态文档收口；不修改 runtime／SQL／migration／tests／依赖／限额，不重跑测试，也不启用 production Active。F2-1、F2-2、F2-3、F2-4 均已在 main，至此 **F2｜Memory + Recall + Current Context 的有限工程范围 COMPLETE**；这不是生产许可，也不把旧 UNKNOWN、冻结实验或 Move-in Gate 风险改写为已解决。F3 尚未开始，下一步先做 F3 开工前 challenge review。
+
 2026-10-04 外部终审通过：已审 HEAD `d27253db132d4348e5e5f34d26aa7e55a5d6e1be`，四项 P2 已闭合。原 `140a2f5132902f95e396ed8912cde9e5407e5ef4` 的 450 run /449 pass /1 ERROR 保留；`e842261f173abe0d4495f8be5a9c87b58729598b` 精确续验 715/715。两版本 backend tree 同为 `04f2290170eaee8f161c7fd313fa355ee7ce6087`，449 与715不相交，覆盖现行1164个唯一ID；这是同一实现的分段成功证据，**不是一次连续进程的1164/1164完整回归**。8个冻结实验单列原状态／未运行，不计通过或skip。pinned旧版真实恢复、当前入口隔离与历史兼容已有对应证据；旧自然失权UNKNOWN不因新成功倒推关闭。详见 [唯一实施与审查记录](docs/whole-mind/F2_4_CONTEXT_REVIEW.md) 末节。
 
-当前为 **APPROVED FOR PR CLOSEOUT／待合并**，不是 F2-4 已进入 main 或 COMPLETE；不自动合并、不启用生产、不开始后续包。本轮不重跑测试，只核对仓库卫生、两份文档差异及 backend tree 不变。
+该段记录的是 PR #43 合并前的终审停点；现已由上方合并后状态覆盖。F2-4 在其获准的受控工程范围内 COMPLETE，F2 有限工程范围随之收口；原分段测试口径、旧失败／ERROR／冻结实验和 UNKNOWN 仍按各自版本保留，不因合并而重写。
 
 ### 历史检查点（保留当时版本、失败与停止状态）
 
@@ -173,7 +175,7 @@ F1 Scene recovery 只恢复同一个 Scene；F5 Background ActivityChain／Wake 
 
 ## 正在进行
 
-F2-4 仅文档与 PR 收尾，APPROVED FOR PR CLOSEOUT／待合并；F1 有限工程 COMPLETE，F2-1/F2-2/F2-3 已合并。生产、Stage 2D 与 D-1C 门禁保持，F2 整体未完成、F3 未开始。
+F2 合并后纯文档收口：F1 与 F2 的有限工程范围均 COMPLETE，F2-1/F2-2/F2-3/F2-4 均已合入 main。production durable Active、Stage 2D 与 D-1C 门禁保持不变；F3 尚未施工，下一步是 F3｜Current Cognition / Motivation 的开工前 challenge review，而不是直接写代码。
 
 ### 历史阶段说明（保留原文，不覆盖上述现行状态）
 
