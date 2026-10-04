@@ -1,12 +1,11 @@
 """Explicitly installed bounded Context composition. Not production activation."""
 import json
 import uuid
-from contextlib import nullcontext
 
 from ..db.connection import immediate_transaction
 from .budget_dispatch import BudgetExecution, ControlledFixedAdapter, FrozenRequest
 from .budget import UNIT
-from .scene import canonical, require
+from .scene import canonical, require, scene_id
 from .scene_runtime import SceneExecution
 from .context_input import RecentReader
 from .context_repository import ContextRepository, CAPABILITY
@@ -60,8 +59,14 @@ class ContextComposition:
     def __init__(self, authorize, *, enabled=False):
         require(callable(authorize),'Named Context authority required')
         self.authorize,self.enabled=authorize,enabled
-        from .context_checks import CheckRuntime
-        self.checks=CheckRuntime()
+
+    def profile(self):
+        # Exact app-owned installer for this single supported protocol. Missing,
+        # false and arbitrary strings/dicts are not an experimental selector.
+        if getattr(self,'recent_disclosure',None) is not True:
+            return None
+        return dict(contract='context-call-profile-v1',
+            read='recent-conversation-disclosure-v1',purpose='recent-conversation')
 
     def permits(self,e,operation):
         return (self.enabled is True and e.access.capability==CAPABILITY and e.home is not None
@@ -77,9 +82,18 @@ class ContextExecution(SceneExecution):
         self.search_scope=None
         # Named application composition is sampled for this execution, not
         # inferred later from a mutable flag while reading historical calls.
-        self.read_profile=(dict(contract='context-call-profile-v1',
-            read='recent-conversation-disclosure-v1',purpose='recent-conversation')
-            if getattr(self.composition.context,'recent_disclosure',False) is True else None)
+        self.read_profile=self.composition.context.profile()
+
+    def claim(self,assessment=None):
+        with immediate_transaction(self.connection):
+            require(self.profile_current(),'Context recent profile not installed')
+            # History remains readable; it is not permission to resume an old
+            # NULL-profile dispatch under a new profile or revive frozen C1.
+            identity=scene_id(self.access.subject,'chat',self.home.id).encode()
+            legacy=self.connection.execute('SELECT 1 FROM mind_context_calls '
+                'WHERE scene_id=? AND profile_json IS NULL LIMIT 1',(identity,)).fetchone()
+            require(legacy is None,'Context legacy execution unsupported; history retained')
+            super().claim(assessment)
 
     def accepting(self,action):
         if not self.profile_current():
@@ -107,8 +121,7 @@ class ContextExecution(SceneExecution):
             return False
 
     def profile_current(self):
-        return ((self.read_profile is not None) ==
-                (getattr(self.composition.context,'recent_disclosure',False) is True))
+        return self.read_profile is not None and self.read_profile==self.composition.context.profile()
 
     def request_scope(self):
         return dict(scene=self.permit.scene.encode(),attempt=self.permit.attempt.encode(),fence=self.permit.fence,
@@ -175,8 +188,7 @@ def run_context(e,home,messages,evidence):
         phases.append(['g1',e.home.attempt_no])
     final=_normalize_provider_output(output['reply'])
     e.composition.phase_hook('context_before_reply')
-    with immediate_transaction(e.connection), (e.reader.check_service.reply_reads()
-            if e.read_profile is not None else nullcontext()):
+    with immediate_transaction(e.connection), e.reader.check_service.reply_reads():
         allowed=e.accepting('reply')
         if allowed:
             done=home.complete(e.home.id,e.home.attempt_no,final,_scene_guard=lambda c,r,op:e.accepting('reply'))

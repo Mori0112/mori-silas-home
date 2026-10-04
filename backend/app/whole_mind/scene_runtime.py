@@ -49,6 +49,7 @@ class SceneComposition:
         self.capability = budget.adapter.capability
         if self.capability == 'controlled-context-v1':
             require(self.context is not None and self.context.enabled is True, 'Context readers not installed')
+            require(self.context.profile() is not None, 'Context recent profile not installed')
         if self.capability == 'controlled-recall-v1':
             require(self.recall is not None and self.recall.enabled is True,'Recall owner/readers not installed')
         if self.capability == 'controlled-formation-v1':

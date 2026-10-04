@@ -23,6 +23,7 @@ class ContextEarlyTests(unittest.IsolatedAsyncioTestCase):
     def app(self):
         self.adapter=ContextAdapter()
         self.context=ContextComposition(lambda c,s,scene,op:True,enabled=True)
+        self.context.recent_disclosure=True
         self.scene=SceneComposition(enabled=True,context=self.context)
         return fixture.SceneDispatchTests.app(self,adapter=self.adapter,scene=self.scene)
 

@@ -41,11 +41,11 @@ class ContextProfileTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_profile_gain_after_claim_refuses_unbound_disclosure(self):
         app=self.app()
-        self.context.recent_disclosure=False
         def hook(phase):
             if phase=='claimed': self.context.recent_disclosure=True
         self.scene.phase_hook=hook
         async with app.router.lifespan_context(app):
+            self.context.recent_disclosure=False
             _,result=await self.send(app,self.body('执行创建后不得换读取协议'))
         print('PROFILE_REVERSE='+json.dumps(dict(status=result['data']['turn']['status'],
               controlled=self.adapter.calls,calls=self.c.execute('SELECT count(*) FROM mind_context_calls').fetchone()[0])),flush=True)

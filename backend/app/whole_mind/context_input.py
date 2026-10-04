@@ -192,13 +192,9 @@ class RecentReader:
         upper=max((m['created_at_ms'],m['id']) for m in snapshot['messages'])
         self.grant=RecentGrant(e.access.subject.to_database(),e.permit.scene.encode(),e.permit.attempt.encode(),
             e.permit.fence,e.home.session_id,e.home.id,now,now+300000,upper,e.access.configuration,snapshot['chain'])
-        if e.read_profile is not None:
-            from .recent_disclosure import DisclosureService
-            self.check_service=DisclosureService(self)
-            self.check_service.maintain()
-        else:
-            from .context_checks import CheckService
-            self.check_service=CheckService(self)
+        from .recent_disclosure import DisclosureService
+        self.check_service=DisclosureService(self)
+        self.check_service.maintain()
 
     def authority(self):
         e,g=self.e,self.grant
@@ -236,8 +232,6 @@ class RecentReader:
         return ref,value
 
     def capture(self, fits):
-        if self.e.read_profile is None:
-            return self._capture(fits)
         # One bounded header/complete-unit capture; <=32 selected inputs. No model
         # or network work. Current authority/time is still checked per source;
         # only unchanged synchronization enumeration is shared within the lock.
