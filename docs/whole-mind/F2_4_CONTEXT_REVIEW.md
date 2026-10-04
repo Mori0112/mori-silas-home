@@ -1,6 +1,6 @@
 # F2-4 Current Context — implementation / review record
 
-> 当前：2026-10-03按失败复核§5完成限定诊断/前置补验；唯一一次原96+重启2通过，但原第46轮首因仍UNKNOWN。原982 run /34 failure /12 error /1 skipped @5d78a2b不改写。B1/B2 PARTIAL / NOT APPROVED；production BLOCKED。详见末节；不自动恢复B2/全量权限。
+> 当前：2026-10-04剩余验收收口前置仍阻断：导入发现1156唯一ID、九个offsite模块本轮176/176；pinned-v10在Git身份检查处1 ERROR，尚未运行恢复；初始缺少近期档案仍可进入C1，未做测试排除或运行策略修补，未启动完整回归。原39/46自然失权UNKNOWN和所有旧红测保留。B1/B2 PARTIAL / NOT APPROVED；production BLOCKED。详见末节。
 
 ## 2026-10-02 C1 candidate checkpoint — FAILED / NOT APPROVED
 
@@ -1636,3 +1636,82 @@ C1冷例正式归属及未运行的offsite/v10范围；本轮不执行这些下�
 最终仍 B1/B2 PARTIAL / NOT APPROVED / 待外部复核；
 production durable Active BLOCKED；Stage2D INCOMPLETE；D-1C Move-in Gate。
 未重复全量、146/48、未扩展B2，未push/PR/merge。
+
+## 2026-10-04 剩余验收收口 — A通过，B/C阻断，仅九模块补验
+
+执行Mori转交《限定排障复核与剩余验收收口》§4，未重新扩展功能。
+开始main仍676665600934ac2119db036c808d5a51ae338dfc；原工位/分支，
+HEAD57ec9239e6e4f10955d93665f8c0219f979c700b，
+tree ac669a8bc9d9e668622b91b276f817877479921f，clean。
+本节下列运行均绑定57ec9239，整个运行期间代码/测试冻结，起止clean。
+本轮仓库唯一改变是本记录，runtime/SQL/tests/F0/迁移/配置未改；未调心跳或限额。
+
+### A / B 的真实结果
+
+同已有解释器、依赖路径与spawn-safe runner做一次导入/发现预检：
+import-preflight.log：1156 discovered /1156 unique /0 duplicate /0 loader errors。
+它不运行suite，不是1156/1156。六个实际依赖子模块路径/loader均记录，
+没有安装、mock cryptography/b2sdk、改ACL或全局Git配置。
+
+原pinned-v10测试只运行一次，pinned-v10-once.log：1 ERROR /0.395s/exit1。
+第39行子进程git -C <原F2-2工位> rev-parse HEAD返回128；未到旧owner造库、
+age或恢复。一次同解释器/同环境的只读Git诊断保存stderr，确切原因是
+dubious ownership：现有wrapper进程safe.directory只列F2-4，没有列F2-2。
+不是缺少旧对象、业务恢复失败或新SKIP。按§4B停止，没有改配置后重跑。
+原受信用户只读核对旧工位仍ebca514149a7b65691b1c597d5bfa5b9155b4d31 /
+tree d4db79f49a406fb7646cf5273b9a4d4095efc6e0，clean；不冒充测试子进程成功。
+待授权最小处理是原runner进程配置精确包含两个核对过的工位，不需全局通配信任。
+
+### C 的只读接线核对：不能仅排除旧96基准
+
+明确recent=true的新G0/G1沿DisclosureService；profile_current拒绝执行中
+true/false变化，G1恢复要求精确档案。持久新profile策略缺JSON也会拒绝。
+但是**新执行初始就缺/false档案**与这些负例不同：
+
+- SceneComposition.startup（scene_runtime.py:44–51）对受控Context只要求
+  context存在且enabled；真实main/routes传入受信组合，不额外验证该档案。
+- HomeSceneRuntime.execution:431–442选择ContextExecution；
+  context_runtime.py:80–82捕获read_profile=None，:109–111 false==false成立。
+- RecentReader（context_input.py:188–201）在原Subject/mode/Scene/授权合法时
+  选择CheckService。无显式实验身份隔离；ContextEarly的相同create_app入口
+  可构造这一组合。不只凭CheckRuntime被构造就推定执行，而是核对完整选择链。
+
+这是固定源码的可达分支分析，本轮没跑新应用负例；不宣称HTTP caller可自授权，
+更不宣称production已启用。也不存在已true绑定后异常被吞并转C1的证据。
+最小隔离建议是正常受控组合启动/新执行要求命名近期档案，缺/未知先拒绝；
+历史NULL档案仍可audit，旧实验/固定旧runtime需显式独立组合。
+这需要运行策略变化，§4C不授权本轮改动，因此原测试发现未改、未做skip/xfail。
+
+另有必经历史夹具：test_context_candidate_recovery.py:30–37仍借当前
+ContextEarly.rounds(24)先生成proof/edges，再做真实age。它不能满足本轮
+固定旧runtime真实owner造非空proof/进度/边的要求，不能靠删除整个恢复模块解卡。
+只读确认ff0165ed9121497ed969e3b45c575e1988a9b728旧对象可用；未运行或宣称
+其样本已被新audit接受。c128的0019两次调用无proof，不能替代此兼容义务。
+后续应限定修改历史夹具起点并保留原严格读回、损坏拒绝、升级、加密/quarantine。
+
+外部scope清单精确标出授权指定的旧96冷基准（历史FAIL/OPEN，本轮NOT RUN），
+并列其余1155发现ID及必须保留的历史兼容。1155只是隔离尚未完成的待定清单，
+不是批准后的支持范围。其它C1运行用例不笼统排除；缺初始档案拒绝仍缺实际见证。
+
+### D：一次原九模块本地补验，不启动全量
+
+A通过，B/C阻断，依§4D只运行不依赖上述阻点的原九模块。
+offsite-nine-once.log：176 run /176 pass /0 FAIL /0 ERROR /0 SKIP，1635.401s；
+UTC03:51:45.1656314Z–04:19:03.0442175Z，HEAD57ec9239起止clean。
+模块数依序cli10、contracts11、discovery33、handoff9、producer25、
+reconciliation27、supervisor16、transport34、transport_recovery11。
+176唯一方法ID与原日志逐一保存。这是新成绩，不挪用旧176、发现1156或旧982。
+真实依赖与本地合成adapter/loopback、一次性材料，不接真实B2/云端/私人数据。
+
+仓库外原scoped_runner仅加显式--failfast，默认路径、__main__、连接清理与
+退出码保留；原件/两处diff/hash附包。预检与v10单项runner哈希e694f29a…，
+九模块4e0c3e97…；不是新建运行器。无失败后重跑。
+证据整理脚本一次false字面量错误及一次只读Git所有权拒绝另留原件/记录，
+不计业务失败，也没因此重跑测试；只在原用户上下文完成Git只读索引。
+
+原46项标题/原因/上一轮状态保留，九项导入错误追加实际业务通过；原SKIP
+单列并追加当前v10 ERROR。原982/34FAIL/12ERROR/1SKIP不改写，
+前轮96+真正重启2成功归4ee76d76，旧39/46首因仍UNKNOWN。
+本轮未启动完整回归、未单跑96/146、未复活C1、未扩B2。
+当前候选NOT APPROVED / 待外部复核；production durable Active BLOCKED；
+Stage2D INCOMPLETE；D-1C deferred to Move-in Gate。无push/PR/merge。
