@@ -46,6 +46,7 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
         adapter = ContextAdapter() if context else self.adapter
         scene = SceneComposition(enabled=True, phase_hook=hook,
             context=ContextComposition(lambda *args: True, enabled=True) if context else None)
+        if context: scene.context.recent_disclosure=True
         app = fixture.SceneDispatchTests.app(self, adapter=adapter, scene=scene)
         self.app_instance = app
         body = self.body('确切旧输入')
@@ -116,6 +117,7 @@ class ContextReviewTests(unittest.IsolatedAsyncioTestCase):
         prior_turn = self.turn
         app = fixture.SceneDispatchTests.app(self, adapter=adapter, scene=SceneComposition(
             enabled=True,context=ContextComposition(lambda *args: True,enabled=True)))
+        self.scene.context.recent_disclosure=True
         capture = RecentReader.capture
         observations = []
         def cross(reader, fits):

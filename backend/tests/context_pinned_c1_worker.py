@@ -3,6 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+import os
 
 from app.db.migrator import initialize_database
 from app.db.connection import connect_existing_database
@@ -11,7 +12,7 @@ from tests import test_context_early as fixture
 from tests.test_whole_mind_accepted_occurrence import RecordingProvider
 
 
-async def run(path):
+async def run(path, pending=False):
     f=fixture.ContextEarlyTests();f.path=Path(path);f.provider=RecordingProvider()
     initialize_database(f.path);f.c=connect_existing_database(f.path)
     try:
@@ -33,7 +34,16 @@ async def run(path):
         print('PINNED_C1_HISTORY='+json.dumps(dict(writer=context_checks.__file__,
             version=20,controlled=f.adapter.calls,legacy=f.provider.calls,turns=turns,
             counts=counts,progress=states)),flush=True)
+        if pending:
+            body=f.body('旧未完成执行不得换档案重新派发')
+            def stop(phase):
+                if phase=='context_before_reply':
+                    print('PINNED_C1_PENDING='+json.dumps(body),flush=True)
+                    os._exit(0)  # real process exit, accepted call + paid usage, no Home reply
+            app=f.app();f.scene.phase_hook=stop
+            async with app.router.lifespan_context(app):await f.send(app,body)
+            raise AssertionError('Old controlled exit was not reached')
     finally:f.c.close()
 
 
-if __name__=='__main__':asyncio.run(run(sys.argv[1]))
+if __name__=='__main__':asyncio.run(run(sys.argv[1],len(sys.argv)>2))

@@ -90,9 +90,12 @@ class ContextExecution(SceneExecution):
             # History remains readable; it is not permission to resume an old
             # NULL-profile dispatch under a new profile or revive frozen C1.
             identity=scene_id(self.access.subject,'chat',self.home.id).encode()
-            legacy=self.connection.execute('SELECT 1 FROM mind_context_calls '
-                'WHERE scene_id=? AND profile_json IS NULL LIMIT 1',(identity,)).fetchone()
-            require(legacy is None,'Context legacy execution unsupported; history retained')
+            repo=ContextRepository(self.connection)
+            calls=self.connection.execute('SELECT phase,attempt FROM mind_context_calls WHERE scene_id=?',
+                (identity,)).fetchall()
+            old=self.repo.read(scene_id(self.access.subject,'chat',self.home.id))
+            require(old is None or (calls and all(repo.profile(identity,*tuple(row))==self.read_profile
+                for row in calls)), 'Context unbound/legacy execution unsupported; history retained')
             super().claim(assessment)
 
     def accepting(self,action):

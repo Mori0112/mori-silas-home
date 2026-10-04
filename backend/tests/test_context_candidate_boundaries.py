@@ -1,5 +1,10 @@
 """C1 rejection/temporal/SQL witnesses; synthetic data and real Home owners."""
 import json
+from tests.context_test_scope import supported
+
+
+def load_tests(loader, tests, pattern):
+    return supported(tests)
 import sqlite3
 import unittest
 from contextlib import closing

@@ -34,12 +34,13 @@ class ContextCandidateRecoveryTests(unittest.IsolatedAsyncioTestCase):
     rounds=fixture.ContextEarlyTests.rounds
 
     async def test_strict_inventory_real_encrypted_restore_and_quarantine(self):
-        await self.rounds(24)
+        from tests.context_pinned_c1_support import install_history
+        historical=install_history(self)
         before=ContextCheckAudit(self.c).audit_recovery_state()
         self.assertGreater(before[3],64)
         root=Path(self.tmp.name); _,revision=create_clean_test_checkout(root)
         audited=audit_database(self.path,repository_revision=revision)
-        self.assertEqual(audited.counts['whole_mind_context_checks'],23)
+        self.assertEqual(audited.counts['whole_mind_context_checks'],len(historical['mind_context_checks']))
         tools=configured_age_tools(); self.assertIsNotNone(tools)
         key=root/'fixture-key'; recipient=generate_pq_identity(tools.keygen,key)
         artifact=root/'context.age'; receipt=root/'receipt.json'

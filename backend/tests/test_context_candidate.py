@@ -1,6 +1,11 @@
 """C1 candidate: actual Home hot/cold paths, independent owner/sink witnesses."""
 import asyncio
 import json
+from tests.context_test_scope import supported
+
+
+def load_tests(loader, tests, pattern):
+    return supported(tests)
 import time
 import unittest
 from unittest.mock import patch
