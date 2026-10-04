@@ -65,7 +65,7 @@ class ContextPinnedHistoryTests(unittest.IsolatedAsyncioTestCase):
             app=self.app()
             async with app.router.lifespan_context(app):
                 code,result=await request(app,'POST',f"/api/sessions/{DEFAULT_SESSION_ID}/turns/{self.old_pending['client_turn_id']}/retry",{'expected_attempt_no':1})
-                self.assertNotEqual(result.get('data',{}).get('turn',{}).get('status'),'completed',result)
+                self.assertNotEqual((result.get('data') or {}).get('turn',{}).get('status'),'completed',result)
             self.assertEqual((engine.call_count,service.call_count),(0,0))
         self.assertEqual((self.adapter.calls,self.provider.calls),(0,0))
         self.assertEqual(ContextCheckAudit(self.c).audit_recovery_state(),before)
