@@ -1,7 +1,7 @@
 """Scene call/use witnesses, canonical bodies remain in Home/Recall owners."""
 import uuid
 
-from .scene import canonical, digest, require, SceneId
+from .scene import canonical, digest, require, SceneId, context_entry
 from .budget import issued
 from .budget_repository import BudgetRepository
 from .scene_repository import SceneRepository
@@ -43,7 +43,9 @@ class ContextRepository:
                 and state['home_turn']==v['turn'] and state['configuration']==v['configuration'],
                 'Foreign Context call')
         require(1<=len(v['refs'])<=32 and len({r['id'] for r in v['refs']})==len(v['refs']), 'Incomplete Context sources')
-        read_profile(row,v)
+        profile=read_profile(row,v)
+        binding=context_entry(state)
+        require(binding is None or binding['profile']==profile,'Context call/entry profile mismatch')
         return v
 
     @evidence_read_snapshot
@@ -87,6 +89,8 @@ class ContextRepository:
             refs=refs,omission=omission,wire_digest=request.fingerprint,input_bytes=len(request.wire),
             policy='complete-recent-suffix-v1',output_limit=e.dispatcher.composition.policy.output_limit)
         profile=e.read_profile
+        binding=context_entry(e.repo.read(e.permit.scene))
+        require(binding is None or binding['profile']==profile,'Context call/entry profile mismatch')
         if profile is not None:
             value['policy']=PROFILE_POLICY
             import json

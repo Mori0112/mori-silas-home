@@ -5,7 +5,7 @@ import uuid
 from ..db.connection import immediate_transaction
 from .budget_dispatch import BudgetExecution, ControlledFixedAdapter, FrozenRequest
 from .budget import UNIT
-from .scene import canonical, require, scene_id
+from .scene import canonical, require, scene_id, context_entry, MAX_ATTEMPTS
 from .scene_runtime import SceneExecution
 from .context_input import RecentReader
 from .context_repository import ContextRepository, CAPABILITY
@@ -87,15 +87,22 @@ class ContextExecution(SceneExecution):
     def claim(self,assessment=None):
         with immediate_transaction(self.connection):
             require(self.profile_current(),'Context recent profile not installed')
-            # History remains readable; it is not permission to resume an old
-            # NULL-profile dispatch under a new profile or revive frozen C1.
+            # Identity is accepted with FIRST claim, including the no-call gap.
+            # Old recent calls have an explicit compatibility read; an empty
+            # old Scene cannot acquire that identity from today's live flag.
             identity=scene_id(self.access.subject,'chat',self.home.id).encode()
             repo=ContextRepository(self.connection)
-            calls=self.connection.execute('SELECT phase,attempt FROM mind_context_calls WHERE scene_id=?',
-                (identity,)).fetchall()
+            calls=self.connection.execute('SELECT phase,attempt FROM mind_context_calls WHERE scene_id=? LIMIT ?',
+                (identity,MAX_ATTEMPTS*2+1)).fetchall()
             old=self.repo.read(scene_id(self.access.subject,'chat',self.home.id))
-            require(old is None or (calls and all(repo.profile(identity,*tuple(row))==self.read_profile
-                for row in calls)), 'Context unbound/legacy execution unsupported; history retained')
+            require(len(calls)<=MAX_ATTEMPTS*2,'Context call history exceeds bound')
+            if old is not None:
+                binding=context_entry(old)
+                require(binding is not None or calls,
+                        'Context unbound/legacy execution unsupported; history retained')
+                require(binding is None or binding['profile']==self.read_profile,'Context entry profile mismatch')
+                require(all(repo.profile(identity,*tuple(row))==self.read_profile for row in calls),
+                        'Context call/entry profile mismatch')
             super().claim(assessment)
 
     def accepting(self,action):

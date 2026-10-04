@@ -23,7 +23,7 @@ from .dependency_gate import DependencyGate
 from .identity import SubjectIdentityRepository
 from .raw_evidence_repository import RawEvidenceRepository
 from .source_lineage import EvidenceUsePurpose, EvidenceVersionPin
-from .scene import CONTRACT, MAX_ATTEMPTS, SceneError, SceneId, attempt_id, require, scene_id, context_declarations
+from .scene import CONTRACT, MAX_ATTEMPTS, SceneError, SceneId, attempt_id, require, scene_id, context_declarations, ContextEntry
 from .scene_repository import SceneAccess, SceneRepository
 
 
@@ -427,7 +427,9 @@ class HomeSceneRuntime:
         return SceneAccess(SubjectIdentityRepository(self.connection).resolve_silas().id,"chat",turn.id,
             "home-turn:"+turn.id,self.composition.budget.policy.configuration,self.composition.capability,
             self.composition.budget.epoch,str(uuid.uuid4()),
-            lambda c:self.composition.enabled is True and self.ingress_guard(c),turn.id,turn.attempt_no,True,turn.attempt_no>1)
+            lambda c:self.composition.enabled is True and self.ingress_guard(c),turn.id,turn.attempt_no,True,turn.attempt_no>1,
+            ContextEntry() if self.composition.capability=='controlled-context-v1'
+            and self.composition.context.profile() is not None else None)
 
     def execution(self, turn):
         implementation = SceneExecution
