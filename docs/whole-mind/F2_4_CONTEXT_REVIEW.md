@@ -1715,3 +1715,51 @@ reconciliation27、supervisor16、transport34、transport_recovery11。
 本轮未启动完整回归、未单跑96/146、未复活C1、未扩B2。
 当前候选NOT APPROVED / 待外部复核；production durable Active BLOCKED；
 Stage2D INCOMPLETE；D-1C deferred to Move-in Gate。无push/PR/merge。
+
+## 2026-10-04 C1入口隔离限定续工 — 新retry范围问题阻断，未启动全量
+
+本次执行《验收检查点复核与C1入口隔离》§3–4；从bc10dfab起，main仍67666560。
+只改3个运行文件的组合选择、必要测试/精确范围清单及本记录；F0/SQL/迁移、
+心跳/预算/生产配置均未改。外部原wrapper仅增加继承安全的两个精确进程Git信任，
+原runner未改，不写global/system/local配置、不安装依赖。
+
+- bc10dfab同子进程Git/真实依赖/age预检通过；原pinned-v10恢复1/1、7.866秒，
+  固定ebca5141真实owner、age恢复、前向当前28与quarantine实际通过。
+- a6a9d83入口红测3方法/6failures（含4配置subtest）：缺/false/未知初始配置未拒绝，
+  移除档案仍可实际完成，正常组合仍构造C1。
+- 4ebe576窄修后11 run/10pass/1 loader ERROR（命令G1名字拼错，原日志保留）。
+  正确实际G1与同请求恢复另2/2，不拼成11/11。移除CheckRuntime构造/CheckService
+  回退，None不再因false==false允许；正常G0和现有会计语义保持局部证据。
+- 960cb59固定ff0165ed真实旧owner10轮接受：9proof/81edge/16progress(6pending/
+  10done)，21–28升级保留原行/JSON/digest、profile新增NULL，当前audit1/1。
+- eab13f3前置有限组7run/6pass/1ERROR，failfast停止。5入口检查通过，旧NULL
+  pending真实进程退出后HTTP409、11次settled保留、零新派发/回复/C1运行；但
+  该拒绝来自已有result_missing，不能作为新增claim护栏的独立证据。
+- 第7项损坏测试删除被引用child被真实FK阻止，未到reader；后续missing-page/
+  changed-job/wrong-digest、非空C1真实age、T1/T2等均未在该轮运行。
+  e340932只把该分支改为明确FK拒绝，不关闭FK；收到新retry阻点后不再运行修正。
+
+唯一独立限定复核对象bc10..eab，4项P2：
+1. OPEN：新claim要求既有Scene有非空同profile calls，误拒绝当前正常近期协议在
+   sealed后、首次bind_call前准备异常的retry。这是静态真实路径，不冒称已跑反例。
+2. FK前置ERROR已作测试修正但未验证，不标CLOSED。
+3. OPEN：精确冻结第8项的替代遗漏同内容Home REPLACE也必须推进revision的义务。
+4. OPEN：旧pending负例未到新增claim，且未锁定具体拒绝，需要真正命中边界的样本。
+
+按停止条件不再扩修、不启动全量。新增guard在未批准分支保留，不能作为已验收修补。
+最小后续问题不是恢复C1，而是首次call前档案绑定：现有Scene声明固定通用形状，
+call profile要到bind_call才写入；空calls不能区分新准备失败和旧未绑定历史。
+可评估现有Scene接受/封存的版本化精确profile及兼容读回，未经复核不偷偷添字段、
+补旧NULL或另造权限平台。REPLACE义务与被截断历史恢复测试仍必须补齐。
+
+范围整理为8个完整ID（保留原方法/ff0165ed明确实验命令），其它未知新测试默认支持；
+不笼统过滤candidate/recovery。e340932仅导入发现1156 unique/0loader error，组成是
+原1156-8+5入口+3历史，不是旧1156执行成绩。范围表仍PROVISIONAL，第8项缺口
+已明示；当前完整回归NOT RUN，冻结C1冷实验原OPEN/NOT RUN并列。
+原176/176@57ec不重复；旧39/46首因UNKNOWN、982全量失败历史和单独SKIP均保留。
+
+交回F2-4-c1-entry-isolation-checkpoint.zip：精确Git状态、有限/累计及已测后patch、
+原红绿日志、预检、逐测试范围/原46项索引、限定审查及manifest/hash；无数据库/秘密。
+最新业务测试eab13f3，此后e340932测试only未跑，之后本记录only，不挪用先前成绩。
+F2-4 NOT APPROVED；production BLOCKED；Stage2D INCOMPLETE；D-1C Move-in Gate。
+未push/PR/merge，未跑新长测、改心跳/限额或开始F3。
