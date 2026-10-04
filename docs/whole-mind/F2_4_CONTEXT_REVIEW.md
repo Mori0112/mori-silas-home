@@ -1874,3 +1874,85 @@ rows43760/43883、value bytes23689004/23765462，不等于provider token/磁盘�
 不能将本轮449或历史各组拼成全量成功。四项P2已有本地限定证据，整包仍NOT APPROVED。
 production durable Active BLOCKED；Stage2D INCOMPLETE；D-1C deferred to Move-in Gate。
 本地证据提交后停止，无push/PR/merge/生产启用/F3。
+
+## 2026-10-04 runner-only 精确715项续验 — 完成，仍待外部终审
+
+本节为最新现场；上方各检查点（包括首段的当时阻点）及所有红测保留其版本归属。
+依据《F2-4_首次绑定复核与剩余验收续跑》§4执行，不修产品代码或测试。
+授权ZIP 110385 bytes，SHA256
+daa8a8700cf6a002a9d974b8e33193aab3cab3eeb23360bf73987dda08906c1b；
+9项清单成员逐项验证。其外部复核已关闭四项P2及旧recent观察器问题，
+不是整包APPROVED。本轮未另跑预审、449项、176项、96/146或完整1164。
+
+### 精确版本、环境与选择
+
+- main起止仍676665600934ac2119db036c808d5a51ae338dfc。
+- 原分支agent/whole-mind-f2-4-current-context-20261002，原隔离工位未切换。
+- 续跑起止HEAD e842261f173abe0d4495f8be5a9c87b58729598b，tree
+  8a662a08c291500af07a7d7deaf96eb36abb61b1，起止clean。
+- 相对原已测140a2f5132902f95e396ed8912cde9e5407e5ef4仅本记录不同；
+  两者backend树均04f2290170eaee8f161c7fd313fa355ee7ce6087，包含运行代码、
+  SQL/迁移、测试/范围及固定依赖。续跑前后331个受跟踪backend文件的长度与
+  原始SHA256逐项一致；原cleanup、断言、心跳、额度、C1隔离不变。
+- 同一Python3.12.14、SQLite3.53.1、原可读依赖路径、age1.3.2、spawn-safe runner。
+  仅进程环境补入精确v9 safe.directory及HOME_FORMATION_V9_CHECKOUT；
+  保留继承键和原F2-4/v10项，不写Git配置文件、ACL、认证，不信任父目录或通配符。
+- v9固定191cc67998d89fc93c64d4d5ad13de1b621ec798/tree
+  7044755f3c951edd4b5d54b9b7ca7d887386581f，v9/SQL16、clean；v10固定
+  ebca514149a7b65691b1c597d5bfa5b9155b4d31/tree
+  d4db79f49a406fb7646cf5273b9a4d4095efc6e0，v10/SQL17、clean。
+  同测试子进程实际导入/只读Git和age前置通过，不生成前置业务库。
+- 715项所用其它固定Git对象b9ffff6e、57f843a0、7e3fb938及其迁移blob已核对；
+  未发现需要扩大真实目录信任。故意缺旧程序的负例不加入信任。
+
+仓库外仅原configure-exact-git.ps1、full_runner.py、run-full.ps1作执行增量。
+准确选择器先按原discover('tests')得到同内容/同顺序1164唯一ID，再保留原
+第450项ERROR及714项NOT_RUN，保留原测试对象、嵌套suite、fixtures、cleanup和
+failfast，不改断言。715与449成功及8冻结实验不相交。标准库假suite见证
+原对象/顺序/类及模块fixtures/cleanup/故意失败后的failfast，业务执行数为0。
+
+resume-preflight.log为零业务dry-run，精确715清单SHA256
+96516f7d108ca2fa173823632f2fa86783b2bbfc4eb1a2b6daf5844f55b40582，
+与包内原件一致；无重复、漏项、额外项或loader error。
+runner/wrapper/Git环境脚本的dry-run与实际运行指纹相同，原scoped_runner未变。
+
+### 唯一一次实际续跑
+
+命令为原run-full.ps1 -FailFast -ResumePlan <包内remaining_715.json>
+-ExpectedHead e842261f173abe0d4495f8be5a9c87b58729598b；完整解释器/路径/参数见日志。
+UTC 08:50:12.6287198Z–09:38:39.8936735Z；unittest耗时2898.510秒。
+resume715-once.log：715 run /715 pass /0 FAIL /0 ERROR /0 SKIP，exit0。
+SHA256 6ca0ddb6b6cbbc1d526d11a134787033572a37a54b4e1c6008afc8b701fc3db5。
+
+第一项pinned-v9在同一runner内真实旧owner造库、age恢复、前向升级/quarantine通过，
+随后才继续714项；未先单跑它。原96＋真正重启2用例也在本次清单内一次通过。
+九个offsite模块实际数量：cli10、contracts11、discovery33、handoff9、producer25、
+reconciliation27、supervisor16、transport34、transport_recovery11，共176；
+另dependency_locks5项实际执行。不是借用旧176或用导入发现充当业务成绩。
+
+证据解析的首次辅助脚本误取日志中子进程的“Ran 1 test in 5.504s”，
+与已逐项解析的715个结果不符而拒绝输出。只修仓库外日志摘要选择，使用末尾外层
+“Ran 715 tests in 2898.510s”，并核对715个原序ID/结果；原脚本另存，原日志未改，
+没有重跑业务或更改运行器。该整理错误不记成业务失败，也不隐藏。
+
+### 严格分段口径与剩余边界
+
+原supported-full-once.log@140a仍450 run /449 pass /1 ERROR /0 FAIL /0 SKIP，
+1183.414秒，ERROR原因为v9 Git身份前置；原始日志另原样保留，不改成绿。
+本次@e842后端等同140a，715/715是另一段实际执行。449成功＋715续验覆盖现行
+1164个唯一ID，**不是一个连续进程的1164/1164完整回归**，不证明全部共享进程交互。
+是否足以整包通过由外部终审决定，本轮不为总数再跑完整回归。
+
+原46条FAIL/ERROR、单独SKIP、准备红测、旧recent观察红测、8条冻结实验和
+39/46自然失权UNKNOWN均原样保留归属。逐项coverage-map与历史failure-index
+追加本次结果；冻结实验本轮NOT RUN/旧OPEN，不算skip或通过，不复活C1。
+原完整审查包1918621 bytes，SHA256
+8c4149328b3cf0b99fc05cee87805accd24f084c45febfad5b6fe2248e2c7492，
+作为累计代码/全部旧证据的精确引用；本次不再次嵌套整包。
+
+导出F2-4-remaining715-review.zip，仅含本轮输入/只读前置、原runner前后差异、
+原450/本次715日志、完整清单/机器逐项结果、版本/原始文件哈希、唯一记录和
+docs-only已测后差异；无数据库、密钥、环境文件、依赖或整工作区。
+运行后仅追加本记录，本地提交；无新的未跑runtime/SQL/test修改。
+F2-4 NOT APPROVED /待外部终审；production durable Active BLOCKED；
+Stage2D INCOMPLETE；D-1C deferred to Move-in Gate。无push/PR/merge/生产启用/F3。
