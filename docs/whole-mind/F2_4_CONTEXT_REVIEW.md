@@ -1998,3 +1998,23 @@ v9由固定 `191cc679` 旧owner实际造库、age恢复、前向升级及quarant
 仅更新两份现有状态文档，核对clean、远端main、docs-only差异、backend tree及 `git diff --check` 后提交文档、普通push原分支并创建或更新main PR。PR保持Open，禁止自动合并；最终文档提交及实际GitHub CI状态在交回中报告，不拿本地分段测试冒充CI。
 
 F1有限工程COMPLETE；F2-1/F2-2/F2-3已合并；F2-4 **APPROVED FOR PR CLOSEOUT／待合并**，尚未写入main或宣称COMPLETE。F2整体未完成、F3未开始；production durable Active BLOCKED；Stage 2D INCOMPLETE；D-1C deferred to Move-in Gate。完成本轮后停止，等待Mori单独授权合并。
+
+
+## 2026-10-04 PR #43 已合并 — F2-4 / F2 合并后收口
+
+PR #43（`F2-4: bounded current context and recall-backed replies`）已于 2026-10-04 合入 main。merge commit 为 `0c8006641676339fdb5f26dcd6ab0bcba629cfef`；PR head 为 `4e35f55a2d206ae8458724bce54820544b1085b8`，base 为 `676665600934ac2119db036c808d5a51ae338dfc`。
+
+本条只做合并后事实收口，不新增或改变任何运行能力。PR #43 已外部终审通过的受控工程范围、分段测试口径、四项 P2 关闭结论、C1 冻结边界、旧失败／ERROR／SKIP／第39/46轮自然失权首因 UNKNOWN、以及受控替身与有限支持形状的限制全部原样保留。合并事实不能倒推这些历史问题已经定位或把旧证据重写为一次全绿。
+
+合并后状态：
+
+- F2-1 Memory Core：已合并；
+- F2-2 Memory Formation / Recognition：已合并；
+- F2-3 Recall / Active Search：已合并；
+- F2-4 Current Context：已合并，并在外部终审批准的有限工程范围内 COMPLETE；
+- 因而 **F2｜Memory + Recall + Current Context 的有限工程范围 COMPLETE**；
+- F3｜Current Cognition / Motivation 尚未开始，下一步先做开工前 challenge review，不由本次文档收口自动授权施工；
+- production durable Active 继续 BLOCKED；Stage 2D 继续 INCOMPLETE；D-1C 继续 deferred to Move-in Gate；
+- C1 不作为当前入口、恢复或错误退路；Move-in／真实使用验收仍需面对已保留的 UNKNOWN 与线上长期可用性风险。
+
+本次合并后收口只允许更新本记录与 `PROJECT_STATUS.md`。不修改 runtime／SQL／migration／tests／依赖／限额／heartbeat，不重跑本地分段测试或完整后端，不启用模型／生产，不开始 F3。历史“APPROVED FOR PR CLOSEOUT／待合并”“F2整体未完成”等文字继续作为当时版本的历史记录，由本条覆盖当前状态而不回写历史。
