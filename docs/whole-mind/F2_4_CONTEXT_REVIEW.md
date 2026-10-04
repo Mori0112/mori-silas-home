@@ -1763,3 +1763,114 @@ call profile要到bind_call才写入；空calls不能区分新准备失败和旧
 最新业务测试eab13f3，此后e340932测试only未跑，之后本记录only，不挪用先前成绩。
 F2-4 NOT APPROVED；production BLOCKED；Stage2D INCOMPLETE；D-1C Move-in Gate。
 未push/PR/merge，未跑新长测、改心跳/限额或开始F3。
+
+## 2026-10-04 首次claim绑定与四项P2 — 限定证据闭合，条件全量遇v9 Git前置停止
+
+执行Mori转交《C1入口隔离复核与派发前重试修补》§3–5，从
+c7b2a70f5e0ef4b64eb2324964503b2d49de788d / tree e5951624d7aef55e6781de812e572d73d3a91e96
+的原工位clean起步。main只读核对仍676665600934ac2119db036c808d5a51ae338dfc。
+本轮不是F2-4整包批准，不修复/复活冻结C1，不扩G1/B2功能。
+
+### 最小运行差异与协议兼容
+
+只改scene.py、scene_repository.py、scene_runtime.py、context_runtime.py、
+context_repository.py五个运行文件；另八个测试/夹具/精确范围文件及本记录。
+F0、SQL、0001–0028、迁移/恢复格式、心跳/lease、额度/生产配置均未改。
+
+受信Home composition签发typed ContextEntry；Scene owner在首次claim原事务中接受
+闭合home-context-scene-v2 / context-entry-v1：Subject、Scene、turn、work、configuration
+与精确context-call-profile-v1近期档案。早于seal/bind_call，不钉死首次Attempt/fence。
+同事务回滚不留半份事件/投影；首次claim事件锚点及完整历史回放分别核对。
+未知/额外/缺失字段、foreign范围、call与入口档案冲突拒绝。
+
+绑定只证明初次协议，不替代当前权限/配置/披露/用途/时间/fence、Budget或实际wire。
+snapshot和实际发出格式没有为本轮额外塞入内部事件。已有home-scene-v1按旧形状原样
+回放，旧状态不补字段、不改command/state/digest；历史NULL-profile也不变当前许可。
+
+- 当前正确绑定、尚无call：按真实prepare/sealed分类恢复原Scene/turn、原触发/封存批次；
+  已存在预算根不换，没有根时不虚报已经存在。Attempt/fence依法前进。
+- 当前绑定且有call：精确profile/wire/真实阶段核对，不重复完成步骤。
+- 原近期真实非NULL call但无新绑定：命名兼容读回，未追补首次绑定。
+- 旧C1或无绑定无call：历史仍可审计，执行在具名协议边界拒绝；开关true不补历史身份。
+- unknown/handed_off/result_missing：原禁止盲重派与会计语义保持，不因新绑定退款或抹消费。
+
+### 四项P2与限定复核
+
+P2-1真实Home红绿覆盖首次claim后seal前、seal后bind_call前两处准备异常。
+红测两项HTTP409、零adapter/预留；修后同Scene/turn/批次、合法新fence、唯一回复/结算。
+另含真正sealed子进程exit73、新进程同库恢复；绑定回滚、闭合decoder、档案错配、
+初始无/false/未知档案及当前失权、正常G0/小G1/同query恢复均有对应定向证据。
+
+P2-2现已运行e340932的FK oracle：missing-child真实FK拒绝且历史不变；
+missing-edge/page、changed-job、wrong-digest核对实际修改行数并由reader拒绝，回滚恢复；
+伪done/缺root保留。ff0165ed真实owner非空样本10次接受、9proof/81edge/16progress
+（10done/6pending），升级21–28、严格inventory/schema/audit及真实age/quarantine通过。
+不是让当前入口先跑旧24/96，也不是关闭FK伪造合法旧样本。
+
+P2-3独立Home同内容REPLACE测试回到当前支持范围：真实已接受Silas message原样替换，
+revision推进、正文/身份/接受关系不变，近期audit通过，零C1；精确混合职责映射更新。
+
+P2-4固定ff旧owner首call前sealed退出，真实sink先确认sealed/无blocker，随后命中
+“Context unbound/legacy execution unsupported; history retained”，明确409领域拒绝，
+零新C1/adapter/legacy，历史消费不变。原已付费result_missing另作409/11settled保留见证，
+不再拿它替代新隔离边界。
+
+一次独立只读预审@f899无blocker/high/medium。追加旧recent兼容观察器@6155有P2：
+request线程使用另线程建立的SQLite连接；原日志缺首异常，不能断言是失败唯一原因。
+仅改hook在当前线程建立只读连接、closing后exit73，不改旧runtime/全局连接策略。
+@140a限定跟进关闭观察问题，无新增blocker/high/medium。reviewer只读源码/日志，
+未独立跑Home或完整回归，报告原文附包，不冒称整包外审APPROVED。
+
+固定c7b2旧recent runtime真实接受query后退出，当前同Scene/原链只续一次G1，
+无新G0/C1/legacy、无补写entry_protocol。旧事件前缀/snapshot/G0原始行保持；
+query比的是owner解码对象，不冒称单独原始SQL行逐列比较。
+
+### 分版本原始证据（不相加）
+
+|日志|被测SHA|真实结果|
+|---|---|---|
+|pre-dispatch-red.log|f2cd9726b1c6f196d17eeff2286fb70e504c1295|2 FAIL|
+|pre-dispatch-first-green.log|3dd9e7aefbba25cbce6e9be5ae36b96fbaa5b8e8|9/9，5.218s|
+|binding-boundaries.log|f8995964ca1086ecee6eef261357d0281166b24d|16/16，7.730s|
+|pinned-history-obligations.log|同f899|11/11，46.844s，含真实age|
+|old-recent-compat.log|6155d4755e9597ffaaf1f33984cac7a0279db8f9|1 FAIL，3.826s；观察前置错误保留|
+|old-recent-observer-fixed.log|140a2f5132902f95e396ed8912cde9e5407e5ef4|1/1，4.432s|
+|supported-preflight.log|同140a|1164唯一发现，0重复/loader；不执行业务|
+|supported-full-once.log|同140a|450 run /449 pass /1 ERROR /0 FAIL /0 SKIP；1183.414s，exit1|
+
+最后运行代码f899；其后仅两份兼容测试/观察器，最后代码/测试为140a，
+tree 050fc70304277e7e9bc7e70f3260788e79c670af。全量UTC07:53:40.1151082Z–
+08:13:26.5698363Z，起止同140a/clean，原spawn-safe runner/解释器/依赖，failfast一次。
+运行后只追加本记录，无新的未跑runtime/SQL/test修改。
+
+### 新停止点：pinned-v9尚未进入恢复
+
+首ERROR为test_formation_recovery.FormationRecoveryTests.
+test_pinned_v9_encrypted_restore_then_explicit_forward_migration，test_formation_recovery.py
+:74→34/32的旧F2-1工位git rev-parse HEAD返回128。pinned-v9-readonly-diagnostic.log
+以同解释器和原两处精确进程Git配置重取该只读命令stderr，明确dubious ownership。
+当前只信任核实过的F2-4/F2-2；本轮没有追加F2-1路径，不改全局/系统/local配置或ACL。
+该项旧owner、age、升级和quarantine未执行，不能归为恢复业务已通过或已失败。
+不临时信任任意路径、不重跑该项/全量；任何下一步精确环境扩展需另行核对/授权。
+
+本次1164发现=原1156+六项claim/binding+旧unbound+旧recent兼容；714尚未执行。
+8个冻结实验逐完整ID保留原方法/ff0165ed显式命令及旧OPEN，不skip/xfail，不过滤整个
+candidate/recovery。九个offsite业务模块176及dependency_locks五项在清单中但尚未执行；
+不拿旧176@57ec补这次成绩。96/真正重启长测尚未执行，未在失败后单跑补数。
+
+原146成本用例在此次完整发现中已通过：49/146两点均31来源；两项producing查询的
+返回量各自相同[324,6018624]、[4712,3736920]，总sampled VM1597600/1649900、
+rows43760/43883、value bytes23689004/23765462，不等于provider token/磁盘读。
+此用例背景历史区段有42条home_not_pending诊断，原每轮completed断言通过；留痕原样保留，
+不据此推断旧39/46首因，也没改心跳/lease或以重跑换绿。
+
+交回F2-4-claim-binding-review.zip含有限/累计及各已测后差异、真实红绿/停止日志、
+支持/冻结双清单、原46项逐条新状态与单独SKIP、独立限定报告、manifest/hash。
+前一完整ZIP原样嵌入，SHA256 c125c7f1f9f78b343ad58e0abcb5e7740afbd53917188a46f3a526f79c7ae478。
+整理时修正offsite派生分组前缀为实际test_recovery_offsite_，不改原日志、不跑业务。
+累计patch准确base可应用性/最终tree及ZIP逐成员哈希由导出脚本验证，现场结果随包。
+
+原982失败、旧46条、单独SKIP、C1冷96 OPEN、旧39/46自然失权UNKNOWN均保留归属，
+不能将本轮449或历史各组拼成全量成功。四项P2已有本地限定证据，整包仍NOT APPROVED。
+production durable Active BLOCKED；Stage2D INCOMPLETE；D-1C deferred to Move-in Gate。
+本地证据提交后停止，无push/PR/merge/生产启用/F3。
